@@ -7,6 +7,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -277,6 +280,111 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
             mockMvc.perform(withToken(patch("/api/v1/system/me")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"notifySms\":true,\"notifyWeekly\":true,\"notifyAlarm\":true}"), token));
+        }
+    }
+
+    @Test
+    void mePatchAcceptsSessionTimeoutAndLoginUsesIt() throws Exception {
+        String token = login("admin", "admin");
+        try {
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"sessionTimeout\":15}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.sessionTimeout").value(15));
+
+            mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.sessionTimeout").value(15));
+
+            // 重新登录：令牌 exp（毫秒）= 登录时刻 + 15 分钟
+            long before = System.currentTimeMillis();
+            String fresh = login("admin", "admin");
+            long after = System.currentTimeMillis();
+            assertThat(expOf(fresh)).isBetween(before + 15 * 60_000L, after + 15 * 60_000L);
+
+            // 越界 / 非整数 / 字符串 / null 一律 400（<= 0 会被签发链路静默回落到 12 小时）
+            for (String bad : new String[]{
+                    "{\"sessionTimeout\":0}",
+                    "{\"sessionTimeout\":-5}",
+                    "{\"sessionTimeout\":43201}",
+                    "{\"sessionTimeout\":12.5}",
+                    "{\"sessionTimeout\":\"15\"}",
+                    "{\"sessionTimeout\":null}"}) {
+                mockMvc.perform(withToken(patch("/api/v1/system/me")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bad), token))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400));
+            }
+
+            // 提权字段仍被丢弃
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"roleId\":2,\"status\":\"停用\"}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.roleId").value(1))
+                    .andExpect(jsonPath("$.data.status").value("启用"));
+        } finally {
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"sessionTimeout\":720}"), token));
+        }
+    }
+
+    /** 解出 JWT payload 的 exp（毫秒；签发契约是毫秒，不能按秒断言） */
+    private long expOf(String token) throws Exception {
+        String payload = new String(
+                Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
+        return objectMapper.readTree(payload).path("exp").asLong();
+    }
+
+    @Test
+    void userWriteRejectsInvalidSessionTimeoutAndLoginFallsBack() throws Exception {
+        String ops = login("ops", "ops");
+        Long userId = jdbc.queryForObject("SELECT id FROM users WHERE account = 'wangq'", Long.class);
+        int version = json(mockMvc.perform(withToken(get("/api/v1/system/users/" + userId), ops))
+                .andExpect(status().isOk()).andReturn()).path("data").path("version").asInt();
+        try {
+            // 写入侧：0 / 负数 / 超上限 / 小数 一律 400（12.5 由严格反序列化拦下）
+            for (String bad : new String[]{
+                    "{\"sessionTimeout\":0,\"version\":" + version + "}",
+                    "{\"sessionTimeout\":-5,\"version\":" + version + "}",
+                    "{\"sessionTimeout\":43201,\"version\":" + version + "}",
+                    "{\"sessionTimeout\":12.5,\"version\":" + version + "}"}) {
+                mockMvc.perform(withToken(patch("/api/v1/system/users/" + userId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bad), ops))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400));
+            }
+
+            // 合法值可写
+            mockMvc.perform(withToken(patch("/api/v1/system/users/" + userId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"sessionTimeout\":30,\"version\":" + version + "}"), ops))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.sessionTimeout").value(30));
+
+            int nextVersion = json(mockMvc.perform(withToken(get("/api/v1/system/users/" + userId), ops))
+                    .andExpect(status().isOk()).andReturn()).path("data").path("version").asInt();
+
+            // 不传 sessionTimeout：保持原值，不被判为非法
+            mockMvc.perform(withToken(patch("/api/v1/system/users/" + userId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"version\":" + nextVersion + "}"), ops))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.sessionTimeout").value(30));
+
+            // 签发兜底：库内非法值时登录仍成功，exp 回落到 12 小时（毫秒）
+            jdbc.update("UPDATE users SET sessionTimeout = 0 WHERE id = ?", userId);
+            long before = System.currentTimeMillis();
+            String token = login("app", "wangq");
+            long after = System.currentTimeMillis();
+            long twelveHours = 12 * 60 * 60 * 1000L;
+            assertThat(expOf(token)).isBetween(before + twelveHours, after + twelveHours);
+        } finally {
+            jdbc.update("UPDATE users SET sessionTimeout = 720 WHERE id = ?", userId);
         }
     }
 

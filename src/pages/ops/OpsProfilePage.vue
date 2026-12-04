@@ -67,6 +67,7 @@ async function loadProfile() {
     notify.sms = toBool(me.notifySms)
     notify.weekly = toBool(me.notifyWeekly)
     notify.alarm = toBool(me.notifyAlarm)
+    sessionTimeout.value = typeof me.sessionTimeout === 'number' ? me.sessionTimeout : 720
     profileSnapshot = { ...profile }
     loaded.value = true
   } catch (error) {
@@ -92,6 +93,38 @@ async function saveNotify() {
   }
   await loadProfile()
   toast.success('通知偏好已保存')
+}
+
+/** 会话超时（分钟）；number 输入框在 Vue 3 下会被自动转成 number，空值仍是 '' */
+const sessionTimeout = ref<string | number>(720)
+const savingTimeout = ref(false)
+
+/** 只接受 5 ~ 43200 的整数分钟；后端签发链路对 <= 0 会静默回落 12 小时，所以前端先挡住 */
+function parseTimeout(raw: string | number): number | null {
+  const value = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isInteger(value) || value < 5 || value > 43200) return null
+  return value
+}
+
+/** 保存会话超时；仅新签发的令牌按新值生效 */
+async function saveTimeout() {
+  if (savingTimeout.value) return
+  const minutes = parseTimeout(sessionTimeout.value)
+  if (minutes === null) {
+    toast.error('会话超时需为 5 ~ 43200 之间的整数（分钟）')
+    return
+  }
+  savingTimeout.value = true
+  try {
+    await updateMyProfile({ sessionTimeout: minutes })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  } finally {
+    savingTimeout.value = false
+  }
+  await loadProfile()
+  toast.success('会话超时已保存，下次登录生效')
 }
 
 onMounted(loadProfile)
@@ -303,8 +336,28 @@ async function changePassword() {
                 <span>未启用</span>
               </label>
             </div>
+            <div class="setting-row">
+              <div>
+                <b>会话超时（分钟）</b>
+                <div class="setting-row__desc">登录令牌有效期，5 ~ 43200 的整数；修改后下次登录生效</div>
+              </div>
+              <input
+                v-model="sessionTimeout"
+                class="input"
+                type="number"
+                min="5"
+                max="43200"
+                step="1"
+                style="width: 120px"
+              />
+            </div>
+            <div class="form-foot" style="justify-content: flex-start">
+              <button class="btn btn--primary" type="button" :disabled="savingTimeout" @click="saveTimeout">
+                {{ savingTimeout ? '保存中…' : '保存会话超时' }}
+              </button>
+            </div>
             <div class="notice" style="margin-top: 14px">
-              <span>异地登录提醒、会话超时等服务端暂未提供对应字段，暂未开放。</span>
+              <span>异地登录提醒等服务端暂未提供对应字段，暂未开放。</span>
             </div>
           </template>
 

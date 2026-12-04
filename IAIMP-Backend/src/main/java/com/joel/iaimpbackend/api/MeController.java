@@ -6,6 +6,7 @@ import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.common.security.CurrentUser;
 import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.UserMapper;
+import com.joel.iaimpbackend.support.SessionTimeout;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,8 +36,9 @@ public class MeController {
 
     @PatchMapping
     @Operation(summary = "更新本人资料",
-            description = "仅允许修改 name/phone/email/department/position/office/dutyPhone/bio "
-                    + "与通知偏好 notifySms/notifyWeekly/notifyAlarm（布尔值）")
+            description = "仅允许修改 name/phone/email/department/position/office/dutyPhone/bio、"
+                    + "通知偏好 notifySms/notifyWeekly/notifyAlarm（布尔值）"
+                    + "与会话超时 sessionTimeout（5~43200 的整数分钟，下次登录生效）")
     public ApiResult<User> update(@RequestBody Map<String, Object> body) {
         User user = currentUser();
         if (body.containsKey("name")) user.setName(str(body.get("name")));
@@ -50,6 +52,9 @@ public class MeController {
         if (body.containsKey("notifySms")) user.setNotifySms(bool(body.get("notifySms"), "notifySms"));
         if (body.containsKey("notifyWeekly")) user.setNotifyWeekly(bool(body.get("notifyWeekly"), "notifyWeekly"));
         if (body.containsKey("notifyAlarm")) user.setNotifyAlarm(bool(body.get("notifyAlarm"), "notifyAlarm"));
+        if (body.containsKey("sessionTimeout")) {
+            user.setSessionTimeout(SessionTimeout.validate(body.get("sessionTimeout"), "sessionTimeout"));
+        }
         mapper.updateById(user);
         return ApiResult.ok(mapper.selectById(user.getId()));
     }

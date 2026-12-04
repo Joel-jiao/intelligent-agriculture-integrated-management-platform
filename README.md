@@ -236,7 +236,7 @@ npm run dev
 | `DB_PASSWORD` | `password` | 数据库密码（生产必须覆盖） |
 | `AUTH_SECRET` | 空 | JWT 签名密钥。留空时启动生成一次性随机密钥（重启后令牌失效）；生产必须设置 **>= 32 字符**随机串 |
 | `AUTH_ENFORCE_SECRET` | `false` | `true` 时，密钥缺失/过短/仍是公开示例会直接拒绝启动（生产建议开启） |
-| `AUTH_TTL_MS` | `43200000` | 令牌默认有效期（12 小时，毫秒；用户可在个人设置里改会话超时） |
+| `AUTH_TTL_MS` | `43200000` | 令牌默认有效期（12 小时，毫秒）。用户级 `users.sessionTimeout`（5~43200 分钟）优先；`≤ 0` 时回落此默认值。仅新登录生效 |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 允许的前端来源，逗号分隔 |
 
 > 数据库账号已改为环境变量 `${DB_USERNAME:root}` / `${DB_PASSWORD:password}`，换机或上生产时请覆盖。

@@ -15,6 +15,8 @@ import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.AuditLogMapper;
 import com.joel.iaimpbackend.mapper.RoleMapper;
 import com.joel.iaimpbackend.mapper.UserMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +32,9 @@ import java.util.regex.Pattern;
  */
 @Service
 public class AuthService {
+
+    /** 注意：方法内已有局部变量 {@code log}（AuditLog），logger 字段不能同名，否则会被遮蔽 */
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuthService.class);
 
     private static final Map<String, String> PORTAL_NAMES = Map.of(
             "admin", "管理员端",
@@ -249,6 +254,9 @@ public class AuthService {
         if (minutes != null && minutes > 0) {
             return minutes * 60_000L;
         }
+        // 写入侧（/system/me 与 /system/users）已校验范围，这里只做兜底并留痕，不再静默
+        LOGGER.warn("账号 {} 的 sessionTimeout={} 非法，本次登录回落全局默认 12 小时",
+                entry.getAccount(), minutes);
         return 12 * 60 * 60 * 1000L;
     }
 

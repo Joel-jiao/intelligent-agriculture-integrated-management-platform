@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.joel.iaimpbackend.support.StrictIntegerDeserializer;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -30,6 +32,8 @@ public class User {
     private String office;
     private String dutyPhone;
     private String bio;
+    /** 写入侧只接受 JSON 整数（拒绝小数 / 字符串），范围校验见 SessionTimeout */
+    @JsonDeserialize(using = StrictIntegerDeserializer.class)
     private Integer sessionTimeout;
     private Boolean notifySms;
     private Boolean notifyWeekly;
