@@ -234,6 +234,52 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
+    @Test
+    void mePatchAcceptsNotifyFlagsAndDropsPrivilegeFields() throws Exception {
+        String token = login("admin", "admin");
+        try {
+            // 通知偏好：三个布尔开关可保存并回显
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"notifySms\":false,\"notifyWeekly\":true,\"notifyAlarm\":false}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.notifySms").value(false))
+                    .andExpect(jsonPath("$.data.notifyWeekly").value(true))
+                    .andExpect(jsonPath("$.data.notifyAlarm").value(false));
+
+            // 重新读取：保存值落库
+            mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.notifySms").value(false))
+                    .andExpect(jsonPath("$.data.notifyAlarm").value(false));
+
+            // 提权字段不在白名单：roleId / status / plotScope 被丢弃
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"roleId\":2,\"status\":\"停用\",\"plotScope\":\"P-01\"}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.roleId").value(1))
+                    .andExpect(jsonPath("$.data.status").value("启用"));
+
+            // 非布尔值一律 400
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"notifySms\":\"yes\"}"), token))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"notifyWeekly\":1}"), token))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        } finally {
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"notifySms\":true,\"notifyWeekly\":true,\"notifyAlarm\":true}"), token));
+        }
+    }
+
     private JsonNode createPlot(String token, String name) throws Exception {
         MvcResult result = mockMvc.perform(withToken(post("/api/v1/farm/plots")
                         .contentType(MediaType.APPLICATION_JSON)

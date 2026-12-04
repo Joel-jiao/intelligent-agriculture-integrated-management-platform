@@ -82,7 +82,7 @@ npm run generate-api # 拉取后端 /v3/api-docs → src/api/generated（需后�
 ### 后端测试与部署
 
 ```bash
-cd IAIMP-Backend && ./mvnw test              # 17 例：状态机 5 + 权限规则 4 + 集成 8
+cd IAIMP-Backend && ./mvnw test              # 32 例：状态机 5 + 权限规则 12 + 文档开关 2 + 集成 13（Api 10 / 数据范围 1 / 农户自助 2）
 docker compose up -d --build                 # 前端 nginx + 后端 + MySQL 一键起（需 .env）
 ```
 
@@ -192,7 +192,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - **只读大屏**：角色 `SCREEN` 的所有非 GET 请求一律 403；账号 `screen` 由 `ScreenAccountInitializer` 幂等补建
   （`app.screen.enabled=false` 可关闭）。改角色名时两处同步，否则保护失效。
 - **本人资料走 `GET/PATCH /api/v1/system/me`**，权限是「登录即可」。`PATCH /me` 只接受
-  `name/phone/email/department/position/office/dutyPhone/bio` 八个字段——**不要**把请求体透传给 Mapper，
+  `name/phone/email/department/position/office/dutyPhone/bio` 八个资料字段，
+  以及通知偏好 `notifySms/notifyWeekly/notifyAlarm`（**只接受 JSON 布尔值**，其它类型 400）——**不要**把请求体透传给 Mapper，
   否则任何登录用户都能把自己改成管理员。
 - 登录失败 5 次锁定 10 分钟；登录 / 写操作审计落 `auditLogs`。
 

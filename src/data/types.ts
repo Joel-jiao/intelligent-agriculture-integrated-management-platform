@@ -146,13 +146,23 @@ export interface WorkOrder {
 export interface WorkOrderExecution {
   id: string
   workOrderId: string
-  /** 执行类型（如 打卡） */
+  /** 执行类型（库约束只允许 打卡 / 用料） */
   type: string
   checkinTime?: string
   lat?: number
   lng?: number
   distanceNum?: number
   distanceUnit?: string
+  /** 工时（小时）；随 `用料` 记录提交 */
+  hours?: number
+  /** 农资（materials.id）；读边界归一为字符串，写请求传 number */
+  materialId?: string
+  /** 农资名称快照（写入时由前端按所选农资填） */
+  materialName?: string
+  /** 用量数值 */
+  amount?: number
+  /** 用量单位（默认取所选农资的 unit） */
+  amountUnit?: string
   createdAt?: string
 }
 

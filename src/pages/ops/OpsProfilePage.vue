@@ -36,6 +36,17 @@ const profile = reactive({
 let profileSnapshot = { ...profile }
 const loaded = ref(false)
 
+/** 通知偏好：后端 TINYINT(1) 可能以 boolean 或 0/1 返回，统一归一为 boolean */
+function toBool(value: unknown, fallback = true): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  if (value === null || value === undefined) return fallback
+  return Boolean(value)
+}
+
+const notify = reactive({ sms: true, weekly: true, alarm: true })
+const savingNotify = ref(false)
+
 /** 库里是 null，输入框需要 ''；否则会显示 "null" */
 const text = (value: unknown) => (value === null || value === undefined ? '' : String(value))
 
@@ -53,11 +64,34 @@ async function loadProfile() {
     profile.dutyPhone = text(me.dutyPhone)
     profile.bio = text(me.bio)
     profile.lastLogin = text(me.lastLogin)
+    notify.sms = toBool(me.notifySms)
+    notify.weekly = toBool(me.notifyWeekly)
+    notify.alarm = toBool(me.notifyAlarm)
     profileSnapshot = { ...profile }
     loaded.value = true
   } catch (error) {
     toast.error(`资料加载失败：${(error as Error).message}`)
   }
+}
+
+/** 只提交三个通知开关；保存后用服务端真值覆盖本地 */
+async function saveNotify() {
+  if (savingNotify.value) return
+  savingNotify.value = true
+  try {
+    await updateMyProfile({
+      notifySms: notify.sms,
+      notifyWeekly: notify.weekly,
+      notifyAlarm: notify.alarm,
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  } finally {
+    savingNotify.value = false
+  }
+  await loadProfile()
+  toast.success('通知偏好已保存')
 }
 
 onMounted(loadProfile)
@@ -275,8 +309,46 @@ async function changePassword() {
           </template>
 
           <template v-else>
-            <div class="notice">
-              <span>通知偏好暂无后端字段（`/system/me` 只接受 8 个资料字段），暂未开放。</span>
+            <div class="setting-row">
+              <div>
+                <b>短信通知</b>
+                <div class="setting-row__desc">接收短信提醒（通道暂未接入）</div>
+              </div>
+              <label class="switch">
+                <input v-model="notify.sms" type="checkbox" />
+                <span class="switch__track" />
+                <span>{{ notify.sms ? '已开启' : '已关闭' }}</span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <b>周报通知</b>
+                <div class="setting-row__desc">接收园区周报（通道暂未接入）</div>
+              </div>
+              <label class="switch">
+                <input v-model="notify.weekly" type="checkbox" />
+                <span class="switch__track" />
+                <span>{{ notify.weekly ? '已开启' : '已关闭' }}</span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <div>
+                <b>告警通知</b>
+                <div class="setting-row__desc">接收告警提醒（通道暂未接入）</div>
+              </div>
+              <label class="switch">
+                <input v-model="notify.alarm" type="checkbox" />
+                <span class="switch__track" />
+                <span>{{ notify.alarm ? '已开启' : '已关闭' }}</span>
+              </label>
+            </div>
+            <div class="notice" style="margin-top: 14px">
+              <span>仅记录偏好，暂未接入发送通道（短信 / 邮件 / 站内通知均未实现）。</span>
+            </div>
+            <div class="form-foot" style="justify-content: flex-start">
+              <button class="btn btn--primary" type="button" :disabled="savingNotify" @click="saveNotify">
+                {{ savingNotify ? '保存中…' : '保存通知偏好' }}
+              </button>
             </div>
           </template>
         </div>

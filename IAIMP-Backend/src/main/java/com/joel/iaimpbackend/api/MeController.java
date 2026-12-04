@@ -34,7 +34,9 @@ public class MeController {
     }
 
     @PatchMapping
-    @Operation(summary = "更新本人资料", description = "仅允许修改 name/phone/email/department/position/office/dutyPhone/bio")
+    @Operation(summary = "更新本人资料",
+            description = "仅允许修改 name/phone/email/department/position/office/dutyPhone/bio "
+                    + "与通知偏好 notifySms/notifyWeekly/notifyAlarm（布尔值）")
     public ApiResult<User> update(@RequestBody Map<String, Object> body) {
         User user = currentUser();
         if (body.containsKey("name")) user.setName(str(body.get("name")));
@@ -45,6 +47,9 @@ public class MeController {
         if (body.containsKey("office")) user.setOffice(str(body.get("office")));
         if (body.containsKey("dutyPhone")) user.setDutyPhone(str(body.get("dutyPhone")));
         if (body.containsKey("bio")) user.setBio(str(body.get("bio")));
+        if (body.containsKey("notifySms")) user.setNotifySms(bool(body.get("notifySms"), "notifySms"));
+        if (body.containsKey("notifyWeekly")) user.setNotifyWeekly(bool(body.get("notifyWeekly"), "notifyWeekly"));
+        if (body.containsKey("notifyAlarm")) user.setNotifyAlarm(bool(body.get("notifyAlarm"), "notifyAlarm"));
         mapper.updateById(user);
         return ApiResult.ok(mapper.selectById(user.getId()));
     }
@@ -63,5 +68,13 @@ public class MeController {
 
     private static String str(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    /** 通知偏好只接受 JSON 布尔值；数字 / 字符串 / null 一律 400，避免任意值被写进 TINYINT(1) */
+    private static Boolean bool(Object value, String field) {
+        if (value instanceof Boolean flag) {
+            return flag;
+        }
+        throw ApiException.badRequest(field + " 必须是布尔值");
     }
 }

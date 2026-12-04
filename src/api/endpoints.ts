@@ -568,7 +568,7 @@ export const updateFarmerPlot = (id: string, payload: Record<string, unknown>) =
 export const createFarmerDeviceControl = (payload: { deviceId: number; action: '启动' | '停止' }) =>
   apiPost<unknown>('/farmer/device-controls', payload)
 
-/** 写一条工单执行记录（GPS 打卡等；operator 由服务端按登录用户补齐） */
+/** 写一条工单执行记录（GPS 打卡 / 工时与农资用量） */
 export const createWorkOrderExecution = (payload: {
   workOrderId: number
   type: string
@@ -577,6 +577,12 @@ export const createWorkOrderExecution = (payload: {
   lng?: number
   distanceNum?: number
   distanceUnit?: string
+  hours?: number
+  /** 农资（materials.id），后端为 BIGINT，必须传 number */
+  materialId?: number
+  materialName?: string
+  amount?: number
+  amountUnit?: string
 }) =>
   callApi<WorkOrderExecution>(
     farmWorkOrderExecutionsCreate({ body: payload }),

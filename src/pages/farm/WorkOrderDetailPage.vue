@@ -6,7 +6,7 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { findPlot, plotName, workOrders as seedWorkOrders } from '@/api/store'
+import { findPlot, plotName, workOrderExecutions, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 
 const toast = useToast()
@@ -60,16 +60,71 @@ const timeline = computed(() =>
   })),
 )
 
-interface CheckinItem {
-  id: number
-  time: string
-  lat: string
-  lng: string
-  distance: string
+/** 记录时间：打卡时间优先，缺失回退填报时间 */
+function timeKey(row: { checkinTime?: string; createdAt?: string }): string {
+  return row.checkinTime ?? row.createdAt ?? ''
 }
 
-/** 打卡记录待 P1.4 接入工单执行记录，先保持空态 */
-const checkins = ref<CheckinItem[]>([])
+/** 本工单的打卡记录（库约束 type 只允许 打卡 / 用料）；后端列表无 ORDER BY，故前端按时间倒序 */
+const checkins = computed(() =>
+  workOrderExecutions
+    .filter((item) => item.workOrderId === routeId.value && item.type === '打卡')
+    .sort((a, b) => timeKey(b).localeCompare(timeKey(a))),
+)
+
+function gpsText(row: { lat?: number; lng?: number }): string {
+  if (typeof row.lat === 'number' && typeof row.lng === 'number') {
+    return `${row.lat.toFixed(5)}, ${row.lng.toFixed(5)}`
+  }
+  return '—'
+}
+
+/** 距离单位原样展示（演示数据为 m、农户端提交为「米」），缺失显示「—」 */
+function distanceText(row: { distanceNum?: number; distanceUnit?: string }): string {
+  if (typeof row.distanceNum !== 'number') return '—'
+  return `距地块中心 ${row.distanceNum} ${row.distanceUnit ?? '—'}`
+}
+
+/** 本工单的工时与农资记录（库约束 type 只允许 打卡 / 用料，工时随「用料」记录提交） */
+const usages = computed(() =>
+  workOrderExecutions.filter(
+    (item) => item.workOrderId === routeId.value && item.type === '用料',
+  ),
+)
+
+const totalHours = computed(() =>
+  usages.value.reduce((sum, row) => sum + (typeof row.hours === 'number' ? row.hours : 0), 0),
+)
+
+/** 农资按「名称 + 单位」分组合计，不同单位不相加 */
+const materialSummary = computed(() => {
+  const groups = new Map<string, { name: string; unit: string; amount: number }>()
+  for (const row of usages.value) {
+    if (typeof row.amount !== 'number') continue
+    const name = row.materialName ?? '未命名农资'
+    const unit = row.amountUnit ?? ''
+    const key = `${name}__${unit}`
+    const group = groups.get(key)
+    if (group) {
+      group.amount += row.amount
+    } else {
+      groups.set(key, { name, unit, amount: row.amount })
+    }
+  }
+  return [...groups.values()]
+})
+
+/** 去掉 DECIMAL 尾随零（工时 2 位、用量 3 位） */
+function formatDecimal(value: number, digits: number): string {
+  return String(Number(value.toFixed(digits)))
+}
+
+function usageValue(row: { hours?: number; amount?: number; amountUnit?: string }): string {
+  const parts: string[] = []
+  if (typeof row.hours === 'number' && row.hours > 0) parts.push(`${formatDecimal(row.hours, 2)} 小时`)
+  if (typeof row.amount === 'number') parts.push(`${formatDecimal(row.amount, 3)} ${row.amountUnit ?? ''}`)
+  return parts.join(' · ') || '—'
+}
 
 interface PhotoItem {
   id: number
@@ -197,7 +252,7 @@ function removePhoto(id: number) {
             <div class="card__body">
               <div class="notice notice--brand">{{ order.requirement }}</div>
               <div class="notice notice--warn" style="margin-top: 10px">
-                作业完成后需上传现场照片方可提交验收；工时与农资记录待 P1.4 接入。
+                作业完成后需上传现场照片方可提交验收。
               </div>
             </div>
           </section>
@@ -230,10 +285,35 @@ function removePhoto(id: number) {
           <section class="card">
             <div class="card__head">
               <div class="card__title">工时与农资用量</div>
-              <span class="tag tag--outline">待接入</span>
+              <span class="tag tag--outline">{{ usages.length }} 条</span>
             </div>
             <div class="card__body">
-              <div class="empty" style="padding: 20px">工时与农资记录将接入工单执行记录（P1.4），当前版本暂未开放</div>
+              <div v-if="usages.length === 0" class="empty" style="padding: 20px">暂无工时与农资记录</div>
+              <template v-else>
+                <div class="usage-summary">
+                  <div class="usage-summary__item">
+                    <span>工时合计</span>
+                    <b>{{ formatDecimal(totalHours, 2) }} 小时</b>
+                  </div>
+                  <div
+                    v-for="group in materialSummary"
+                    :key="`${group.name}-${group.unit}`"
+                    class="usage-summary__item"
+                  >
+                    <span>{{ group.name }}</span>
+                    <b>{{ formatDecimal(group.amount, 3) }} {{ group.unit }}</b>
+                  </div>
+                </div>
+                <div class="usage-list">
+                  <div v-for="row in usages" :key="row.id" class="usage-row">
+                    <div>
+                      <div class="usage-material">{{ row.materialName ?? '仅工时' }}</div>
+                      <div class="usage-time">{{ row.createdAt ?? row.checkinTime ?? '—' }}</div>
+                    </div>
+                    <span class="usage-value">{{ usageValue(row) }}</span>
+                  </div>
+                </div>
+              </template>
             </div>
           </section>
         </div>
@@ -271,19 +351,17 @@ function removePhoto(id: number) {
           <section class="card">
             <div class="card__head">
               <div class="card__title">现场打卡记录</div>
+              <span class="tag tag--outline">{{ checkins.length }} 条</span>
             </div>
             <div class="card__body">
-              <div v-if="checkins.length === 0" class="empty" style="padding: 20px">
-                打卡记录将接入工单执行记录（P1.4），当前版本暂未开放
-              </div>
+              <div v-if="checkins.length === 0" class="empty" style="padding: 20px">暂无打卡记录</div>
               <div v-else class="checkin-list">
                 <div v-for="item in checkins" :key="item.id" class="checkin-item">
                   <span class="checkin-item__dot" />
                   <div style="flex: 1; min-width: 0">
-                    <div class="checkin-item__time">{{ item.time }}</div>
-                    <div class="checkin-item__gps">GPS {{ item.lat }}, {{ item.lng }} · 距地块 {{ item.distance }}</div>
+                    <div class="checkin-item__time">{{ timeKey(item) || '—' }}</div>
+                    <div class="checkin-item__gps">GPS {{ gpsText(item) }} · {{ distanceText(item) }}</div>
                   </div>
-                  <StatusTag text="有效" tone="ok" />
                 </div>
               </div>
             </div>
@@ -328,6 +406,63 @@ function removePhoto(id: number) {
 </template>
 
 <style scoped>
+.usage-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.usage-summary__item {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.usage-summary__item span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.usage-summary__item b {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-family: var(--font-num), monospace;
+}
+
+.usage-list {
+  display: grid;
+}
+
+.usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.usage-material {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.usage-time {
+  margin-top: 1px;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-family: var(--font-num), monospace;
+}
+
+.usage-value {
+  font-size: 12px;
+  color: var(--brand-dark);
+  font-family: var(--font-num), monospace;
+}
+
 .usage-form {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;

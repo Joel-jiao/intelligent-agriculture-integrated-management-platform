@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { createWorkOrderExecution, ENDPOINTS } from '@/api/endpoints'
-import { findPlot, myProfile, plotName, reloadData, workOrderExecutions, workOrders } from '@/api/store'
+import {
+  findPlot,
+  materials,
+  myProfile,
+  plotName,
+  reloadData,
+  workOrderExecutions,
+  workOrders,
+} from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { nowDateTime, today } from '@/utils/format'
 import { haversine, polygonCentroid } from '@/utils/geo'
@@ -39,6 +47,74 @@ const executions = computed(() =>
   workOrderExecutions.filter((item) => item.workOrderId === routeId.value),
 )
 const checkin = computed(() => executions.value.find((item) => item.type === '打卡'))
+
+/** 本工单的工时与农资记录（库约束 type 只允许 打卡 / 用料，工时随「用料」记录提交） */
+const usages = computed(() => executions.value.filter((item) => item.type === '用料'))
+
+const usageForm = reactive<{ hours: string | number; materialId: string; amount: string | number }>({
+  hours: '',
+  materialId: '',
+  amount: '',
+})
+const submittingUsage = ref(false)
+const selectedMaterial = computed(() => materials.find((item) => item.id === usageForm.materialId))
+
+/** number 输入框在 Vue 3 下会被自动转成 number，空值仍是 '' */
+function toOptionalNumber(raw: string | number): number | undefined {
+  return raw === '' ? undefined : Number(raw)
+}
+
+/** 提交工时与农资用量；数值非法时不发请求，接口失败如实提示 */
+async function submitUsage() {
+  const current = order.value
+  if (!current || submittingUsage.value) return
+
+  const hours = toOptionalNumber(usageForm.hours)
+  const amount = toOptionalNumber(usageForm.amount)
+  if (hours !== undefined && (!Number.isFinite(hours) || hours <= 0)) {
+    toast.error('工时需为大于 0 的数字')
+    return
+  }
+  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) {
+    toast.error('农资用量需为大于 0 的数字')
+    return
+  }
+  if (hours === undefined && amount === undefined) {
+    toast.error('请填写工时或农资用量')
+    return
+  }
+  const material = selectedMaterial.value
+  if (amount !== undefined && !material) {
+    toast.error('填写用量时需选择农资')
+    return
+  }
+  if (material && amount === undefined) {
+    toast.error('选择农资后需填写用量')
+    return
+  }
+
+  submittingUsage.value = true
+  try {
+    await createWorkOrderExecution({
+      workOrderId: Number(current.id),
+      type: '用料',
+      hours,
+      materialId: amount !== undefined && material ? Number(material.id) : undefined,
+      materialName: amount !== undefined ? material?.name : undefined,
+      amount,
+      amountUnit: amount !== undefined ? material?.unit : undefined,
+    })
+    await reloadData(['workOrderExecutions'])
+    usageForm.hours = ''
+    usageForm.materialId = ''
+    usageForm.amount = ''
+    toast.success('工时与农资记录已提交')
+  } catch (error) {
+    toast.error(`提交失败：${(error as Error).message || '接口异常'}`)
+  } finally {
+    submittingUsage.value = false
+  }
+}
 
 async function acceptOrder() {
   const current = order.value
@@ -228,7 +304,7 @@ function executionDesc(row: {
         </div>
         <div class="mobile-card">
           <p class="requirement">{{ order.requirement }}</p>
-          <p class="requirement-note">现场照片仅本地留存（暂未上传服务端）；工时与农资记录待后续批次接入。</p>
+          <p class="requirement-note">现场照片仅本地留存（暂未上传服务端）。</p>
         </div>
       </section>
 
@@ -298,10 +374,60 @@ function executionDesc(row: {
       <section class="mobile-section">
         <div class="mobile-section__head">
           <h3>工时与农资用量</h3>
-          <span class="tag tag--outline">待接入</span>
+          <span class="tag tag--outline">{{ usages.length }} 条</span>
         </div>
         <div class="mobile-card">
-          <p class="upload-hint">工时与农资记录将接入工单执行记录（P1.4），当前版本暂未开放。</p>
+          <template v-if="order.status === '进行中'">
+            <label class="mobile-field">
+              <span>工时（小时）</span>
+              <input v-model="usageForm.hours" type="number" min="0" step="0.5" placeholder="如 2.5" />
+            </label>
+            <label class="mobile-field">
+              <span>农资</span>
+              <select v-model="usageForm.materialId">
+                <option value="">不填农资</option>
+                <option v-for="material in materials" :key="material.id" :value="material.id">
+                  {{ material.name }}（{{ material.unit }}）
+                </option>
+              </select>
+            </label>
+            <label class="mobile-field">
+              <span>用量{{ selectedMaterial ? `（${selectedMaterial.unit}）` : '' }}</span>
+              <input v-model="usageForm.amount" type="number" min="0" step="0.1" placeholder="如 30" />
+            </label>
+            <button
+              class="mobile-btn mobile-btn--full"
+              type="button"
+              :disabled="submittingUsage"
+              @click="submitUsage"
+            >
+              {{ submittingUsage ? '提交中…' : '提交工时与农资' }}
+            </button>
+            <p class="upload-hint">仅记录填报数据，不扣减农资库存。</p>
+          </template>
+          <p v-else class="upload-hint">工单当前状态不可继续填报。</p>
+
+          <div v-if="usages.length > 0" class="usage-list">
+            <div v-for="row in usages" :key="row.id" class="usage-row">
+              <div>
+                <div class="usage-material">{{ row.materialName ?? '仅工时' }}</div>
+                <div class="usage-time font-num">{{ row.createdAt ?? row.checkinTime ?? '—' }}</div>
+              </div>
+              <span class="usage-value font-num">
+                {{
+                  [
+                    row.hours ? `${row.hours} 小时` : '',
+                    row.amount !== undefined && row.amount !== null
+                      ? `${row.amount} ${row.amountUnit ?? ''}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || '—'
+                }}
+              </span>
+            </div>
+          </div>
+          <p v-else class="upload-hint">本工单暂无工时与农资记录。</p>
         </div>
       </section>
 
