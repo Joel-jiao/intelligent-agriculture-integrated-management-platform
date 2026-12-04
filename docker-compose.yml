@@ -49,6 +49,9 @@ services:
       # 使用默认/过短密钥时直接拒绝启动
       AUTH_ENFORCE_SECRET: "true"
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost}
+      # 接口文档开关：默认开启以保持与本地一致，生产请在 .env 设为 false
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-true}
+      KNIFE4J_ENABLED: ${KNIFE4J_ENABLED:-true}
       TZ: Asia/Shanghai
     expose:
       - "3001"

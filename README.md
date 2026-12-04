@@ -308,7 +308,8 @@ docker compose up -d --build
   `POST /api/v1/auth/register` 注册新账号（匿名仅农户，运维令牌可注册任意角色）。
 
 - **生产环境**：必须设置强随机 `AUTH_SECRET` 并开启 `AUTH_ENFORCE_SECRET=true`，
-  收紧 `CORS_ALLOWED_ORIGINS`，按需关闭 Knife4j 文档。
+  收紧 `CORS_ALLOWED_ORIGINS`，并设置 `API_DOCS_ENABLED=false`、`KNIFE4J_ENABLED=false` 关闭接口文档
+  （两项同开同关；关闭后 `/v3/api-docs`、`/doc.html` 与 `/webjars/**` 均返回 404；执行 `npm run generate-api` 前须临时开启）。
 - **建表与升级**：MySQL 容器 initdb 只执行 `sql/agri_platform.sql`（表 + 视图 + 初始账号）；
   `agri_platform_演示数据.sql` 为可选业务数据，按需手动导入。
   结构变更直接维护该脚本，存量库按新结构人工执行 `ALTER`（项目未引入 Flyway）。
