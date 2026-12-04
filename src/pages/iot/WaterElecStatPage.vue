@@ -1,53 +1,53 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
-import { park, plots, waterElectric } from '@/api/store'
+import { waterElectric } from '@/api/store'
 import { buildCsv, downloadText, formatNumber } from '@/utils/format'
 
 const toast = useToast()
 
-const rangeStart = ref('6月')
-const rangeEnd = ref('11月')
-const selectedPlot = ref('all')
-
-const monthLabels = waterElectric.months
-
-const startIndex = computed(() => Math.max(0, monthLabels.indexOf(rangeStart.value)))
-const endIndex = computed(() => Math.max(0, monthLabels.indexOf(rangeEnd.value)))
-const lowIndex = computed(() => Math.min(startIndex.value, endIndex.value))
-const highIndex = computed(() => Math.max(startIndex.value, endIndex.value))
-
-const plotFactor = computed(() => {
-  if (selectedPlot.value === 'all') return 1
-  const plot = plots.find((item) => item.id === selectedPlot.value)
-  return plot && park.area > 0 ? plot.area / park.area : 1
-})
-
-const plotScope = computed(() =>
-  selectedPlot.value === 'all' ? '全园区' : plots.find((item) => item.id === selectedPlot.value)?.name ?? '全园区',
+/** 后端 period 为月首日（2026-01-01），页面上转成「M月」 */
+const monthLabels = computed(() =>
+  waterElectric.months.map((period) => `${Number(period.slice(5, 7))}月`),
 )
 
 const allRows = computed(() =>
-  monthLabels.map((month, index) => ({
-    month,
+  waterElectric.months.map((_, index) => ({
+    label: monthLabels.value[index] ?? '',
+    month: monthLabels.value[index] ?? '',
     water: waterElectric.water[index] ?? 0,
     electric: waterElectric.electric[index] ?? 0,
   })),
 )
 
-const reportRows = computed(() =>
-  allRows.value.filter((_, index) => index >= lowIndex.value && index <= highIndex.value),
+const rangeStart = ref('')
+const rangeEnd = ref('')
+
+// 数据异步填充：首次与重新加载后都把区间重置到「最近 6 个月」
+watch(
+  monthLabels,
+  (labels) => {
+    if (labels.length === 0) return
+    if (!labels.includes(rangeStart.value)) {
+      rangeStart.value = labels[Math.max(0, labels.length - 6)] ?? labels[0] ?? ''
+    }
+    if (!labels.includes(rangeEnd.value)) {
+      rangeEnd.value = labels[labels.length - 1] ?? ''
+    }
+  },
+  { immediate: true },
 )
 
+const startIndex = computed(() => Math.max(0, monthLabels.value.indexOf(rangeStart.value)))
+const endIndex = computed(() => Math.max(0, monthLabels.value.indexOf(rangeEnd.value)))
+const lowIndex = computed(() => Math.min(startIndex.value, endIndex.value))
+const highIndex = computed(() => Math.max(startIndex.value, endIndex.value))
+
 const displayRows = computed(() =>
-  reportRows.value.map((row) => ({
-    ...row,
-    water: Math.round(row.water * plotFactor.value),
-    electric: Math.round(row.electric * plotFactor.value),
-  })),
+  allRows.value.filter((_, index) => index >= lowIndex.value && index <= highIndex.value),
 )
 
 const latest = computed(() => displayRows.value[displayRows.value.length - 1])
@@ -84,13 +84,13 @@ const waterMax = computed(() => Math.max(1, ...waterValues.value))
 const electricMax = computed(() => Math.max(1, ...electricValues.value))
 
 function applyFilters() {
-  toast.info(`已按「${plotScope.value} · ${rangeStart.value} 至 ${rangeEnd.value}」重新统计水电用量`)
+  toast.info(`已按「${rangeStart.value} 至 ${rangeEnd.value}」重新统计全园区水电用量`)
 }
 
 function exportCsv() {
   const rows = displayRows.value.map((row) => [row.month, row.water, row.electric])
   downloadText(
-    `水电计量统计_${plotScope.value}_${rangeStart.value}-${rangeEnd.value}.csv`,
+    `水电计量统计_${rangeStart.value}-${rangeEnd.value}.csv`,
     buildCsv(['月份', '用水量(m³)', '用电量(kWh)'], rows),
   )
   toast.info(`已导出 ${rows.length} 条月度水电记录`)
@@ -123,17 +123,9 @@ function exportCsv() {
           <option v-for="month in monthLabels" :key="month" :value="month">{{ month }}</option>
         </select>
       </div>
-      <div class="field">
-        <span class="field__label">统计地块</span>
-        <select v-model="selectedPlot" class="select" style="width: 160px">
-          <option value="all">全园区</option>
-          <option v-for="plot in plots" :key="plot.id" :value="plot.id">{{ plot.name }}</option>
-        </select>
-      </div>
-      <button class="btn btn--primary" type="button" @click="applyFilters">查询</button>
       <div class="toolbar__spacer" />
-      <span class="tag tag--brand">统计范围 {{ plotScope }}</span>
-      <span class="tag tag--info">{{ reportRows.length }} 个月</span>
+      <span class="tag tag--brand">统计范围 全园区</span>
+      <span class="tag tag--info">{{ displayRows.length }} 个月</span>
     </div>
 
     <div class="stat-grid">
@@ -141,7 +133,7 @@ function exportCsv() {
         label="本月用水量"
         :value="formatNumber(latest?.water ?? 0)"
         unit="m³"
-        :note="plotScope"
+        note="全园区"
         :trend="`较上月 ${waterChange > 0 ? '+' : ''}${waterChange}%`"
         :trend-up="waterChange <= 0"
       />
@@ -149,12 +141,12 @@ function exportCsv() {
         label="本月用电量"
         :value="formatNumber(latest?.electric ?? 0)"
         unit="kWh"
-        :note="plotScope"
+        note="全园区"
         :trend="`较上月 ${electricChange > 0 ? '+' : ''}${electricChange}%`"
         :trend-up="electricChange <= 0"
       />
       <StatCard
-        label="水电同比"
+        label="水电环比"
         :value="Math.abs(yoy)"
         unit="%"
         :trend="`${yoy > 0 ? '+' : ''}${yoy}% 环比`"
@@ -171,7 +163,7 @@ function exportCsv() {
             用水量趋势
             <span class="card__sub">单位 m³</span>
           </div>
-          <span class="tag tag--info">{{ plotScope }}</span>
+          <span class="tag tag--info">全园区</span>
         </div>
         <div class="card__body">
           <BarChart :labels="chartLabels" :values="waterValues" color="#2f7fae" :height="210" />
@@ -184,7 +176,7 @@ function exportCsv() {
             用电量趋势
             <span class="card__sub">单位 kWh</span>
           </div>
-          <span class="tag tag--warn">{{ plotScope }}</span>
+          <span class="tag tag--warn">全园区</span>
         </div>
         <div class="card__body">
           <BarChart :labels="chartLabels" :values="electricValues" color="#b8862f" :height="210" />

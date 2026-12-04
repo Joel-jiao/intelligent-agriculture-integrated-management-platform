@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
@@ -7,23 +7,38 @@ import DonutChart from '@/components/ui/DonutChart.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
+import { useAuth } from '@/composables/useAuth'
 import AppModal from '@/components/ui/AppModal.vue'
-import { ENDPOINTS, createResource } from '@/api/endpoints'
+import { ENDPOINTS, createControlLog } from '@/api/endpoints'
 import { devices, plotName, plots, reloadData } from '@/api/store'
 import type { Device } from '@/data/types'
-import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
 const router = useRouter()
+const { session } = useAuth()
 
-const deviceList = ref<Device[]>(devices.map((item) => ({ ...item })))
+/** 直接引用 store，路由 afterEach 异步填充后页面自动刷新（不要做快照拷贝） */
+const deviceList = computed<Device[]>(() => devices)
 const typeFilter = ref('全部')
 const statusFilter = ref('全部')
 const plotFilter = ref('全部')
 const keyword = ref('')
-const selectedId = ref(devices[0]?.id ?? '')
+const selectedId = ref('')
 
-const deviceTypes = ['水泵', '风机', '卷帘', '补光灯', '电磁阀', '传感器', '摄像头', '网关']
+watch(
+  deviceList,
+  (list) => {
+    if (list.length === 0) return
+    if (!list.some((item) => item.id === selectedId.value)) {
+      selectedId.value = list[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+/** 后端 devices.type 的 CHECK 取值 */
+const deviceTypes = ['传感器', '摄像头', '灌溉', '控制器', '气象站']
 const statusOptions: Array<Device['status']> = ['在线', '离线', '故障']
 
 function statusTone(status: Device['status']): 'ok' | 'mute' | 'danger' {
@@ -39,7 +54,8 @@ const filteredDevices = computed(() =>
     if (plotFilter.value !== '全部' && item.plotId !== plotFilter.value) return false
     if (keyword.value.trim() !== '') {
       const text = keyword.value.trim().toLowerCase()
-      if (!item.id.toLowerCase().includes(text) && !item.name.toLowerCase().includes(text)) return false
+      const no = (item.no ?? item.id).toLowerCase()
+      if (!no.includes(text) && !item.name.toLowerCase().includes(text)) return false
     }
     return true
   }),
@@ -95,75 +111,53 @@ function openDetail(device: Device) {
 
 async function refreshStatuses() {
   await reloadData(['devices'])
-  deviceList.value = devices.map((item) => ({ ...item }))
   toast.info(`已重新拉取后端设备数据，共 ${deviceList.value.length} 台`)
 }
 
 const { removeRow } = useResourceWrite()
 
 /**
- * 为故障设备生成维修工单。
+ * 下发启停指令：只写控制日志留痕。
  *
- * 之前只弹一句「已生成」，工单表里什么都没有。现在逐台 POST /farm/work-orders：
- * 地块、作物、负责人从 plots 带出，缺失时给可读提示而不是写脏数据。
+ * `devices` 表已删除 `running` 列（运行语义由 status 表达），且平台尚无网关回执，
+ * 因此这里不再伪造「运行中/已停止」，只如实记录一条受理日志并提示下发能力待接入。
  */
-async function reportFaults() {
-  const faults = faultDevices.value
-  if (faults.length === 0) {
-    toast.info('当前没有故障设备')
+async function sendControl(device: Device, action: '启动' | '停止') {
+  if (device.status !== '在线') {
+    toast.error(`${device.name} 当前${device.status}，指令无法下发`)
     return
   }
-  let ok = 0
-  const failures: string[] = []
-  for (const device of faults) {
-    const plot = plots.find((item) => item.id === device.plotId)
-    if (!plot) {
-      failures.push(`${device.name}（未找到所属地块）`)
-      continue
-    }
-    try {
-      // 不提交空串：deadline 是 DATETIME，空值用「不传」表达（缺省即 null）
-      await createResource(ENDPOINTS.workOrders, {
-        title: `设备维修：${device.name}`,
-        plot: plot.id,
-        crop: plot.crop,
-        type: '设备维修',
-        assignee: plot.manager || '待指派',
-        phone: '—',
-        status: '待接单',
-        priority: device.status === '故障' ? '高' : '中',
-        progress: 0,
-        requirement: `${device.name}（${device.type}）状态异常，请现场排查线路与通信。设备编号 ${device.id}，所属地块 ${plot.name}。`,
-      })
-      ok += 1
-    } catch (error) {
-      failures.push(`${device.name}（${(error as Error).message}）`)
-    }
+  const operator = session('admin').value?.name ?? '管理员'
+  try {
+    await createControlLog({
+      deviceId: Number(device.id),
+      action,
+      result: '成功',
+      operator,
+    })
+  } catch (error) {
+    toast.error(`指令记录失败：${(error as Error).message}`)
+    return
   }
-  if (ok > 0) {
-    void reloadData(['workOrders'])
-    toast.success(`已生成 ${ok} 张维修工单`)
-  }
-  if (failures.length > 0) {
-    toast.error(`${failures.length} 台设备派单失败：${failures.join('；')}`)
-  }
+  void reloadData(['controlLogs'])
+  toast.success(`${device.name} 的「${action}」指令已记录，网关下发待接入`)
 }
 
 function exportCsv() {
   const rows = filteredDevices.value.map((item) => [
-    item.id,
+    item.no ?? item.id,
     item.name,
     item.type,
     plotName(item.plotId),
     item.status,
-    item.running ? '运行' : '停止',
+    `${item.collectInterval ?? 60}s`,
     item.protocol,
     item.lastSeen,
     item.power,
   ])
   downloadText(
     '设备状态监控_20261106.csv',
-    buildCsv(['设备编号', '设备名称', '类型', '所属地块', '状态', '运行状态', '通信协议', '最后在线', '功率(kW)'], rows),
+    buildCsv(['设备编号', '设备名称', '类型', '所属地块', '状态', '采集周期', '通信协议', '最后在线', '功率(kW)'], rows),
   )
   toast.success(`已导出 ${rows.length} 条设备记录`)
 }
@@ -171,10 +165,6 @@ function exportCsv() {
 function control(device: Device) {
   toast.info(`正在跳转至「${device.name}」远程控制`)
   router.push('/control/device')
-}
-
-function editDevice(device: Device) {
-  toast.info(`「${device.name}」的参数编辑入口已打开`)
 }
 
 // 删除是破坏性操作，先确认再落库
@@ -193,7 +183,7 @@ function removeDevice(device: Device) {
 async function confirmRemove() {
   const device = deleteTarget.value
   if (!device) return
-  const ok = await removeRow(ENDPOINTS.devices, device.id, [deviceList.value, devices], {
+  const ok = await removeRow(ENDPOINTS.devices, device.id, [devices], {
     success: `设备「${device.name}」已删除`,
   })
   if (!ok) return
@@ -201,18 +191,6 @@ async function confirmRemove() {
     selectedId.value = deviceList.value[0]?.id ?? ''
   }
   deleteTarget.value = null
-}
-
-function toggleRunning() {
-  const device = selectedDevice.value
-  if (!device) return
-  if (device.status !== '在线') {
-    toast.error(`${device.name} 当前离线，指令无法下发`)
-    return
-  }
-  device.running = !device.running
-  device.lastSeen = nowDateTime()
-  toast.success(`${device.name} 已${device.running ? '启动' : '停止'}`)
 }
 
 function batteryText(device: Device): string {
@@ -268,7 +246,7 @@ function batteryText(device: Device): string {
                   <th>设备 / 位置</th>
                   <th>编号</th>
                   <th>状态</th>
-                  <th>电量 / 运行</th>
+                  <th>电量 / 采集周期</th>
                   <th>最后上报</th>
                   <th class="cell-actions">操作</th>
                 </tr>
@@ -285,7 +263,7 @@ function batteryText(device: Device): string {
                     <div class="cell-strong">{{ device.name }}</div>
                     <div class="cell-sub">{{ plotName(device.plotId) }}</div>
                   </td>
-                  <td class="num cell-muted">{{ device.id }}</td>
+                  <td class="num cell-muted">{{ device.no ?? device.id }}</td>
                   <td>
                     <span class="pill" :class="`pill--${statusTone(device.status)}`">
                       <i class="dot" :class="`dot--${statusTone(device.status) === 'mute' ? 'mute' : statusTone(device.status)}`" />
@@ -293,12 +271,9 @@ function batteryText(device: Device): string {
                     </span>
                   </td>
                   <td>
-                    <div class="running-cell">
+                    <div class="meter-cell">
                       <span>{{ batteryText(device) }}</span>
-                      <span class="running-cell__state">
-                        <i class="dot" :class="device.running ? 'dot--ok' : 'dot--mute'" />
-                        {{ device.running ? '运行中' : '已停止' }}
-                      </span>
+                      <span class="meter-cell__state">采集 {{ device.collectInterval ?? 60 }}s</span>
                     </div>
                   </td>
                   <td class="num cell-muted">{{ device.lastSeen }}</td>
@@ -306,7 +281,6 @@ function batteryText(device: Device): string {
                     <div class="table-actions" @click.stop>
                       <button class="link-action" type="button" @click="openDetail(device)">查看详情</button>
                       <button class="link-action" type="button" @click="control(device)">远程控制</button>
-                      <button class="link-action link-action--muted" type="button" @click="editDevice(device)">编辑</button>
                       <button class="link-action link-action--danger" type="button" @click="removeDevice(device)">删除</button>
                     </div>
                   </td>
@@ -330,7 +304,7 @@ function batteryText(device: Device): string {
           <div class="side-panel__head">
             <div>
               <div class="side-panel__title">{{ selectedDevice.name }}</div>
-              <div class="side-panel__sub">{{ selectedDevice.id }} · {{ selectedDevicePlot }}</div>
+              <div class="side-panel__sub">{{ selectedDevice.no ?? selectedDevice.id }} · {{ selectedDevicePlot }}</div>
             </div>
             <span class="pill" :class="`pill--${statusTone(selectedDevice.status)}`">
               {{ selectedDevice.status === '故障' ? '告警' : selectedDevice.status }}
@@ -344,7 +318,11 @@ function batteryText(device: Device): string {
                 <div class="kv__item"><span>通信协议</span><b>{{ selectedDevice.protocol }}</b></div>
                 <div class="kv__item"><span>额定功率</span><b>{{ selectedDevice.power }} kW</b></div>
                 <div class="kv__item"><span>供电方式</span><b>{{ batteryText(selectedDevice) }}</b></div>
-                <div class="kv__item"><span>运行状态</span><b>{{ selectedDevice.running ? '运行中' : '已停止' }}</b></div>
+                <div class="kv__item"><span>采集周期</span><b>{{ selectedDevice.collectInterval ?? 60 }} 秒</b></div>
+                <div class="kv__item">
+                  <span>{{ selectedDevice.resolution ? '分辨率' : '数据主题' }}</span>
+                  <b>{{ selectedDevice.resolution ?? selectedDevice.topic ?? '—' }}</b>
+                </div>
                 <div class="kv__item"><span>最后上报</span><b>{{ selectedDevice.lastSeen.slice(11) }}</b></div>
               </div>
             </div>
@@ -357,20 +335,27 @@ function batteryText(device: Device): string {
             <div class="side-panel__section">
               <div class="side-panel__section-title">远程控制</div>
               <div class="control-row">
-                <button class="btn btn--primary" type="button" :disabled="selectedDevice.status !== '在线'" @click="toggleRunning">
-                  {{ selectedDevice.running ? '停止设备' : '启动设备' }}
+                <button
+                  class="btn btn--primary"
+                  type="button"
+                  :disabled="selectedDevice.status !== '在线'"
+                  @click="sendControl(selectedDevice, '启动')"
+                >
+                  下发启动
+                </button>
+                <button
+                  class="btn"
+                  type="button"
+                  :disabled="selectedDevice.status !== '在线'"
+                  @click="sendControl(selectedDevice, '停止')"
+                >
+                  下发停止
                 </button>
                 <button class="btn" type="button" @click="control(selectedDevice)">进入控制台</button>
               </div>
-              <button
-                class="btn btn--danger btn--full"
-                type="button"
-                style="margin-top: 8px"
-                @click="toast.warn('重启指令需二次确认，已发送确认请求')"
-              >
-                重启设备
-              </button>
-              <div class="side-panel__note">指令经网关下发，响应时长未接入采集，操作全程留痕。</div>
+              <div class="side-panel__note">
+                当前仅记录指令受理，真实下发需等待网关接入；操作全程留痕。
+              </div>
             </div>
           </div>
         </template>
@@ -395,9 +380,12 @@ function batteryText(device: Device): string {
                 <span>{{ device.name }}</span>
                 <StatusTag text="故障" tone="danger" dot />
               </div>
-              <button class="btn btn--sm btn--full" type="button" style="margin-top: 10px" @click="reportFaults">
-                生成维修工单
-              </button>
+              <RouterLink class="btn btn--sm btn--full" to="/farm/work-orders" style="margin-top: 10px">
+                去农事工单创建维修单
+              </RouterLink>
+              <div class="side-panel__note">
+                平台未向设备接口开放执行人候选，维修单请在农事工单中按地块创建并指派。
+              </div>
             </div>
           </div>
         </template>
@@ -409,7 +397,7 @@ function batteryText(device: Device): string {
         <span>删除后该设备的采集数据与控制记录将无法再关联，请确认已停止作业并完成交接。</span>
       </div>
       <div class="kv" style="margin-top: 14px">
-        <div class="kv__item"><span>设备编号</span><b>{{ deleteTarget?.id }}</b></div>
+        <div class="kv__item"><span>设备编号</span><b>{{ deleteTarget?.no ?? deleteTarget?.id }}</b></div>
         <div class="kv__item"><span>设备名称</span><b>{{ deleteTarget?.name }}</b></div>
         <div class="kv__item"><span>所属地块</span><b>{{ deleteTarget ? plotName(deleteTarget.plotId) : '—' }}</b></div>
         <div class="kv__item"><span>当前状态</span><b>{{ deleteTarget?.status }}</b></div>
@@ -453,7 +441,7 @@ function batteryText(device: Device): string {
   background: var(--primary-softer);
 }
 
-.running-cell {
+.meter-cell {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -461,7 +449,7 @@ function batteryText(device: Device): string {
   color: var(--text-secondary);
 }
 
-.running-cell__state {
+.meter-cell__state {
   display: flex;
   align-items: center;
   gap: 5px;

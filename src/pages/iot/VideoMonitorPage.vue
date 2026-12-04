@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import dayjs from 'dayjs'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import VideoStage from '@/components/ui/VideoStage.vue'
 import { useToast } from '@/composables/useToast'
-import { devices, plotName, videoReplays as replayRecordsSeed, cloneRows, reloadData } from '@/api/store'
+import { devices, plotName, reloadData, videoReplays } from '@/api/store'
 import type { Device } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
 
@@ -13,7 +14,7 @@ const toast = useToast()
 const cameraList = computed(() => devices.filter((item) => item.type === '摄像头'))
 const selectedId = ref(cameraList.value[0]?.id ?? '')
 const viewMode = ref<'single' | 'grid'>('single')
-const period = ref<'today' | '3d' | '7d'>('today')
+const period = ref<'today' | '3d' | '7d'>('7d')
 
 const hues = [145, 165, 182, 120, 205, 132]
 
@@ -30,6 +31,10 @@ function hueOf(id: string): number {
   return hues[index] ?? 145
 }
 
+function cameraName(cameraId: string): string {
+  return devices.find((item) => item.id === cameraId)?.name ?? `摄像头#${cameraId}`
+}
+
 function selectCamera(camera: Device) {
   selectedId.value = camera.id
   if (camera.status !== '在线') {
@@ -40,33 +45,44 @@ function selectCamera(camera: Device) {
 }
 
 async function refreshCameras() {
-  await reloadData(['devices'])
-  toast.info('已重新拉取摄像头状态')
+  await reloadData(['devices', 'videoReplays'])
+  toast.info('已重新拉取摄像头与录像记录')
 }
 
-interface ReplayRecord {
+/** 后端 videoReplays 行（adapters 已把 cameraId 转成字符串） */
+interface ReplayRow {
   id: string
+  no: string
   cameraId: string
-  cameraName: string
   start: string
-  duration: string
-  size: string
-  daysAgo: number
+  sizeMB: number
+  durationMin: number
 }
 
-const replayRecords: ReplayRecord[] = cloneRows<ReplayRecord>(replayRecordsSeed)
+const replayRecords = computed(() => videoReplays as ReplayRow[])
 
 const thresholdDays = computed(() => {
   if (period.value === 'today') return 0
-  if (period.value === '3d') return 2
+  if (period.value === '3d') return 3
   return 7
 })
 
-const filteredRecords = computed(() => replayRecords.filter((item) => item.daysAgo <= thresholdDays.value))
+function daysAgoOf(start: string): number {
+  if (!start) return Number.MAX_SAFE_INTEGER
+  return dayjs().startOf('day').diff(dayjs(start).startOf('day'), 'day')
+}
+
+const filteredRecords = computed(() =>
+  replayRecords.value.filter((item) => {
+    if (!item.start) return false
+    const days = daysAgoOf(item.start)
+    return days >= 0 && days <= thresholdDays.value
+  }),
+)
 
 function exportList() {
   const rows = cameraList.value.map((camera) => [
-    camera.id,
+    camera.no ?? camera.id,
     camera.name,
     plotName(camera.plotId),
     camera.status,
@@ -114,7 +130,7 @@ function exportList() {
             </span>
             <span class="camera-item__text">
               <b>{{ camera.name }}</b>
-              <small>{{ camera.id }} · {{ plotName(camera.plotId) }}</small>
+              <small>{{ camera.no ?? camera.id }} · {{ plotName(camera.plotId) }}</small>
             </span>
             <StatusTag :text="camera.status" :tone="camera.status === '在线' ? 'ok' : 'danger'" />
           </button>
@@ -134,7 +150,7 @@ function exportList() {
           <div class="card__head">
             <div class="card__title">
               实时画面
-              <span class="card__sub">{{ selectedCamera?.id }} · {{ selectedCamera?.protocol }}</span>
+              <span class="card__sub">{{ selectedCamera?.no ?? selectedCamera?.id }} · {{ selectedCamera?.protocol }}</span>
             </div>
             <div class="segmented">
               <button type="button" :class="{ 'is-active': viewMode === 'single' }" @click="viewMode = 'single'">单画面</button>
@@ -192,20 +208,18 @@ function exportList() {
                   <th>开始时间</th>
                   <th>时长</th>
                   <th>文件大小</th>
-                  <th>状态</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="record in filteredRecords" :key="record.id">
-                  <td class="num cell-strong">{{ record.id }}</td>
-                  <td>{{ record.cameraName }}</td>
+                  <td class="num cell-strong">{{ record.no }}</td>
+                  <td>{{ cameraName(record.cameraId) }}</td>
                   <td class="num">{{ record.start }}</td>
-                  <td>{{ record.duration }}</td>
-                  <td class="num cell-muted">{{ record.size }}</td>
-                  <td><StatusTag text="已归档" tone="info" /></td>
+                  <td>{{ record.durationMin }} 分钟</td>
+                  <td class="num cell-muted">{{ record.sizeMB }} MB</td>
                 </tr>
                 <tr v-if="filteredRecords.length === 0">
-                  <td colspan="6"><div class="empty">该时间段暂无录像文件</div></td>
+                  <td colspan="5"><div class="empty">该时间段暂无录像文件</div></td>
                 </tr>
               </tbody>
             </table>

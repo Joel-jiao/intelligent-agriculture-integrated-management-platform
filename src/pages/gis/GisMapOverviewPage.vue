@@ -4,7 +4,7 @@ import GisMap from '@/components/ui/GisMap.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useTheme } from '@/composables/useTheme'
-import { devices, envSeries, park, plots } from '@/api/store'
+import { devices, envLabels, envSeries, plots } from '@/api/store'
 import type { Plot } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 import {
@@ -69,8 +69,10 @@ const selectedPlotIrrigation = computed(() => {
 })
 
 const onlineCount = (list: typeof devices) => list.filter((item) => item.status === '在线').length
-const irrigationDevices = computed(() => devices.filter((item) => item.type === '水泵' || item.type === '电磁阀'))
-const sensorDevices = computed(() => devices.filter((item) => item.type === '传感器'))
+const irrigationDevices = computed(() => devices.filter((item) => item.type === '灌溉' || item.type === '控制器'))
+const sensorDevices = computed(() => devices.filter((item) => item.type === '传感器' || item.type === '气象站'))
+
+const envUpdatedAt = computed(() => envLabels[envLabels.length - 1] ?? '—')
 
 const envNow = computed(() => ({
   temperature: envSeries.temperature[envSeries.temperature.length - 1] ?? 0,
@@ -314,8 +316,8 @@ function exportSelection() {
           </div>
         </div>
         <div class="weather-foot">
-          <span>气象站 {{ park.plots }} 号点位</span>
-          <span>09:42 更新</span>
+          <span>传感器 {{ sensorDevices.length }} 台</span>
+          <span>{{ envUpdatedAt }} 更新</span>
         </div>
       </div>
     </section>

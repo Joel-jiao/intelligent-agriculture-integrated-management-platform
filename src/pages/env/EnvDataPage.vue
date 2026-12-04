@@ -1,31 +1,59 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { devices, envLabels, envSeries, plots, reloadData } from '@/api/store'
-import { nowDateTime } from '@/utils/format'
+import { devices, envReadings, plots, reloadData } from '@/api/store'
+import type { EnvReadingRow } from '@/data/types'
 
 type MetricKey = 'temperature' | 'humidity'
 
 const toast = useToast()
 
 const selectedPlotId = ref(plots[0]?.id ?? '')
+
+// 路由数据异步填充：地块到达后再补默认值，避免首屏为空
+watch(
+  plots,
+  (list) => {
+    if (!selectedPlotId.value && list.length > 0) selectedPlotId.value = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
 const selectedPlot = computed(() => plots.find((item) => item.id === selectedPlotId.value))
 const plotDevices = computed(() => devices.filter((item) => item.plotId === selectedPlotId.value))
 const onlineCount = computed(() => plotDevices.value.filter((item) => item.status === '在线').length)
 
 const activeMetric = ref<MetricKey>('temperature')
-const updatedAt = ref(nowDateTime())
+
+/** 后端时序明细：取所选地块最新采集日的数据 */
+const rows = computed(() => envReadings as EnvReadingRow[])
+const plotRows = computed(() => rows.value.filter((row) => row.plotId === selectedPlotId.value))
+const latestDate = computed(() => {
+  const dates = plotRows.value.map((row) => row.collectedAt.slice(0, 10)).filter(Boolean)
+  return dates.sort((a, b) => b.localeCompare(a))[0] ?? ''
+})
+const latestRows = computed(() =>
+  plotRows.value
+    .filter((row) => row.collectedAt.startsWith(latestDate.value))
+    .sort((a, b) => a.collectedAt.localeCompare(b.collectedAt)),
+)
+
+const labels = computed(() => latestRows.value.map((row) => row.collectedAt.slice(11, 16)))
+const updatedAt = computed(() => latestRows.value[latestRows.value.length - 1]?.collectedAt ?? '—')
+
+function pickMetric(key: keyof EnvReadingRow): number[] {
+  return latestRows.value.map((row) => Number(row[key] ?? 0))
+}
 
 const live = computed(() => ({
-  temperature: envSeries.temperature,
-  humidity: envSeries.humidity,
-  soilTemperature: envSeries.soilTemperature,
-  soilMoisture: envSeries.soilMoisture,
-  co2: envSeries.co2,
-  light: envSeries.light,
-  ph: envSeries.ph,
+  temperature: pickMetric('temperature'),
+  humidity: pickMetric('humidity'),
+  soilTemperature: pickMetric('soilTemperature'),
+  soilMoisture: pickMetric('soilMoisture'),
+  co2: pickMetric('co2'),
+  light: pickMetric('light'),
+  ph: pickMetric('ph'),
 }))
 
 function lastValue(list: number[], digits = 0): string {
@@ -82,8 +110,7 @@ const indicators = computed(() => [
 ])
 
 async function refresh() {
-  await reloadData(['envSeries', 'devices'])
-  updatedAt.value = nowDateTime()
+  await reloadData(['envReadings', 'devices'])
   toast.info('已重新拉取后端监测数据')
 }
 </script>
@@ -136,7 +163,7 @@ async function refresh() {
         </div>
       </div>
       <div class="mobile-card">
-        <LineChart :labels="envLabels" :series="chartSeries" :unit="chartUnit" :height="200" />
+        <LineChart :labels="labels" :series="chartSeries" :unit="chartUnit" :height="200" />
       </div>
     </section>
 

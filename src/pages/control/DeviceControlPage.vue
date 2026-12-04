@@ -5,14 +5,11 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import {useToast} from '@/composables/useToast'
 import {useAuth} from '@/composables/useAuth'
-import {useResourceWrite} from '@/composables/useResourceWrite'
-import {devices, plotName, plots, controlLogs as logsSeed, cloneRows, reloadData} from '@/api/store'
+import {controlLogs, devices, plotName, plots, reloadData} from '@/api/store'
 import {createControlLog} from '@/api/endpoints'
 import type {Device} from '@/data/types'
-import {nowDateTime} from '@/utils/format'
 
 const toast = useToast()
-const { patchRow } = useResourceWrite()
 
 interface ControlDevice extends Device {
   selected: boolean
@@ -26,15 +23,23 @@ interface DeviceGroup {
 
 type ControlAction = '启动' | '停止'
 
-const controlTypes = ['水泵', '风机', '卷帘', '补光灯', '电磁阀']
+/** 后端 devices.type 中可远程控制的类型（水泵/风机等旧类型已不在 CHECK 内） */
+const controlTypes = ['灌溉', '控制器']
 
 function isControllable(device: Device): boolean {
   return controlTypes.includes(device.type)
 }
 
-const controllables = ref<ControlDevice[]>(
-    devices.filter((item) => isControllable(item)).map((item) => ({...item, selected: false})),
-)
+function buildControllables(): ControlDevice[] {
+  return devices.filter((item) => isControllable(item)).map((item) => ({...item, selected: false}))
+}
+
+const controllables = ref<ControlDevice[]>(buildControllables())
+
+// 路由数据在 afterEach 异步填充，store 变化时重建本地列表（保留勾选状态会跨刷新失效，属预期）
+watch(devices, () => {
+  controllables.value = buildControllables()
+})
 
 const plotFilter = ref('all')
 const typeFilter = ref('all')
@@ -44,6 +49,7 @@ const operator = computed(() => {
   const u = session('admin').value
   return u ? `${u.name}（${u.role}）` : '管理员'
 })
+const operatorName = computed(() => session('admin').value?.name ?? '管理员')
 
 watch(safetyLock, (value) => {
   if (value) {
@@ -76,7 +82,7 @@ const groups = computed<DeviceGroup[]>(() => {
 })
 
 const selectedCount = computed(() => filteredDevices.value.filter((item) => item.selected).length)
-const runningCount = computed(() => controllables.value.filter((item) => item.running).length)
+const onlineCount = computed(() => controllables.value.filter((item) => item.status === '在线').length)
 const allSelected = computed(
     () => filteredDevices.value.length > 0 && filteredDevices.value.every((item) => item.selected),
 )
@@ -107,9 +113,9 @@ function blockedByLock(): boolean {
   return false
 }
 
-function requestToggle(device: ControlDevice) {
+function requestToggle(device: ControlDevice, action: ControlAction) {
   if (blockedByLock()) return
-  pending.value = {devices: [device], action: device.running ? '停止' : '启动'}
+  pending.value = {devices: [device], action}
   confirmOpen.value = true
 }
 
@@ -123,35 +129,34 @@ function requestBatch(action: ControlAction) {
   confirmOpen.value = true
 }
 
-interface ControlLog {
+/** 控制日志行（后端 deviceControlLogs；deviceId 已由适配层转成字符串） */
+interface ControlLogRow {
   id: string
-  time: string
-  device: string
+  deviceId: string
   action: string
-  result: '成功' | '失败'
+  result: string
+  operator?: string
+  time: string
 }
 
-const logs = ref<ControlLog[]>(cloneRows<ControlLog>(logsSeed))
+const sortedLogs = computed(() =>
+  (controlLogs as ControlLogRow[]).slice().sort((a, b) => String(b.time ?? '').localeCompare(String(a.time ?? ''))),
+)
+
+function deviceNameOf(deviceId: string): string {
+  return devices.find((item) => item.id === deviceId)?.name ?? `设备#${deviceId}`
+}
+
+function latestLogOf(device: ControlDevice): ControlLogRow | undefined {
+  return sortedLogs.value.find((log) => log.deviceId === device.id)
+}
 
 /**
- * 控制日志：内存插入先保证 UI 即时反馈，随后异步落库。
- * 落库失败只提示一次（批量下发时逐条报错会刷屏），不影响设备状态更新——
- * 设备状态本身也是"平台侧受理"，真实执行要等网关回执（见 AGENTS §5 批次 C）。
+ * 下发控制指令：只写 deviceControlLogs 留痕。
+ *
+ * `devices` 表没有 running 列（运行语义由 status 表达），平台也尚无网关回执，
+ * 因此不再 PATCH 设备状态假装「已启动/已停止」。
  */
-let logSeq = 0
-
-function appendLog(deviceName: string, action: ControlAction, result: '成功' | '失败') {
-  const row: ControlLog = {
-    id: `LOG-${Date.now()}-${++logSeq}`,
-    time: nowDateTime(),
-    device: deviceName,
-    action,
-    result,
-  }
-  logs.value.unshift(row)
-  void createControlLog({ device: deviceName, action, result, time: row.time }).catch(() => undefined)
-}
-
 async function confirmControl() {
   const task = pending.value
   if (!task) return
@@ -164,30 +169,23 @@ async function confirmControl() {
   let succeeded = 0
   let failed = 0
 
-  // 逐台落库：此前只改内存里的 target.running，刷新就回到原状，
-  // 而页面却提示「设备状态已更新」——等于假动作。
   for (const device of task.devices) {
     const target = controllables.value.find((item) => item.id === device.id)
-    if (!target || target.status !== '在线') {
-      appendLog(device.name, task.action, '失败')
+    const result = target && target.status === '在线' ? '成功' : '失败'
+    try {
+      await createControlLog({
+        deviceId: Number(device.id),
+        action: task.action,
+        result,
+        operator: operatorName.value,
+      })
+    } catch (error) {
+      toast.error(`「${device.name}」指令记录失败：${(error as Error).message}`)
       failed += 1
       continue
     }
-    const running = task.action === '启动'
-    const ok = await patchRow(
-      '/iot/devices',
-      target.id,
-      { running, lastSeen: nowDateTime() },
-      [controllables.value, devices],
-      { success: '', silent: true },
-    )
-    if (!ok) {
-      appendLog(device.name, task.action, '失败')
-      failed += 1
-      continue
-    }
-    appendLog(device.name, task.action, '成功')
-    succeeded += 1
+    if (result === '成功') succeeded += 1
+    else failed += 1
   }
 
   confirmOpen.value = false
@@ -195,24 +193,29 @@ async function confirmControl() {
   controllables.value.forEach((item) => {
     item.selected = false
   })
+  try {
+    await reloadData(['controlLogs'])
+  } catch {
+    // 日志列表刷新失败不影响本次指令结果提示
+  }
 
   if (succeeded > 0) {
-    toast.success(`已成功下发 ${succeeded} 条${task.action}指令，设备状态已更新`)
+    toast.success(`已记录 ${succeeded} 条${task.action}指令，网关下发待接入`)
   }
   if (failed > 0) {
-    toast.error(`${failed} 台设备离线或故障，指令下发失败并已记录日志`)
+    toast.error(`${failed} 台设备离线或故障，指令未受理并已记录失败日志`)
   }
 }
 
 async function refreshDevices() {
-  // 真的从服务端重拉设备状态，不再只把 lastSeen 改成当前时间
   try {
-    await reloadData(['devices'])
+    await reloadData(['devices', 'controlLogs'])
   } catch (error) {
     toast.error(`设备状态刷新失败：${(error as Error).message}`)
     return
   }
-  toast.success('可控设备状态已刷新')
+  controllables.value = buildControllables()
+  toast.success('可控设备与指令日志已刷新')
 }
 </script>
 
@@ -221,7 +224,7 @@ async function refreshDevices() {
     <PageHeader
         eyebrow="CONTROL · DEVICE"
         title="设备远程控制"
-        description="水泵、风机、卷帘、补光灯与电磁阀远程启停 · 所有指令均记录操作日志"
+        description="灌溉控制器等可控设备远程启停 · 所有指令均记录操作日志"
     >
       <template #actions>
         <button class="btn" type="button" @click="refreshDevices">刷新设备状态</button>
@@ -254,8 +257,7 @@ async function refreshDevices() {
     </section>
 
     <div class="notice" style="margin-bottom: 14px">
-      当前可控设备 {{ controllables.length }} 台，运行中 {{ runningCount }} 台。控制指令下发后需经网关回执确认，平均响应
-      0.4 秒。
+      当前可控设备 {{ controllables.length }} 台，在线 {{ onlineCount }} 台。指令会写入控制日志，真实下发需等待网关接入。
     </div>
 
     <div class="toolbar">
@@ -302,7 +304,7 @@ async function refreshDevices() {
             <div class="device-card__top">
               <label class="device-check">
                 <input v-model="device.selected" type="checkbox"/>
-                <span>{{ device.id }}</span>
+                <span>{{ device.no ?? device.id }}</span>
               </label>
               <StatusTag
                   :text="device.status"
@@ -312,8 +314,10 @@ async function refreshDevices() {
             </div>
             <div class="device-card__name">{{ device.name }}</div>
             <div class="row" style="gap: 6px; margin-top: 6px">
-              <i class="dot" :class="device.running ? 'dot--ok' : 'dot--info'"/>
-              <span style="font-size: 11.5px; color: var(--muted)">{{ device.running ? '运行中' : '已停止' }}</span>
+              <i class="dot" :class="latestLogOf(device) ? 'dot--info' : 'dot--mute'"/>
+              <span style="font-size: 11.5px; color: var(--muted)">
+                {{ latestLogOf(device) ? `最近指令 ${latestLogOf(device)?.action} · ${latestLogOf(device)?.time?.slice(5, 16)}` : '暂无指令记录' }}
+              </span>
             </div>
             <div class="device-card__meta">
               <span>{{ device.type }}</span>
@@ -323,14 +327,14 @@ async function refreshDevices() {
             <div class="device-card__meta">
               <span style="font-family: var(--font-num), monospace">{{ device.lastSeen }}</span>
             </div>
-            <button
-                class="btn btn--sm btn--full"
-                :class="device.running ? 'btn--danger' : ''"
-                type="button"
-                @click="requestToggle(device)"
-            >
-              {{ device.running ? '停止设备' : '启动设备' }}
-            </button>
+            <div class="row" style="gap: 6px">
+              <button class="btn btn--sm" style="flex: 1" type="button" @click="requestToggle(device, '启动')">
+                启动
+              </button>
+              <button class="btn btn--sm btn--danger" style="flex: 1" type="button" @click="requestToggle(device, '停止')">
+                停止
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -342,7 +346,7 @@ async function refreshDevices() {
     <section class="card" style="margin-top: 16px">
       <div class="card__head">
         <div class="card__title">操作日志</div>
-        <span class="tag tag--brand">最近 {{ logs.length }} 条</span>
+        <span class="tag tag--brand">最近 {{ sortedLogs.length }} 条</span>
       </div>
       <div class="table-wrap" style="border: 0; border-radius: 0 0 14px 14px">
         <table class="data-table">
@@ -355,9 +359,9 @@ async function refreshDevices() {
           </tr>
           </thead>
           <tbody>
-          <tr v-for="log in logs.slice(0, 10)" :key="log.id">
+          <tr v-for="log in sortedLogs.slice(0, 10)" :key="log.id">
             <td class="num cell-strong">{{ log.time }}</td>
-            <td>{{ log.device }}</td>
+            <td>{{ deviceNameOf(log.deviceId) }}</td>
             <td>{{ log.action }}</td>
             <td>
               <StatusTag :text="log.result" :tone="log.result === '成功' ? 'ok' : 'danger'" dot/>
@@ -371,7 +375,7 @@ async function refreshDevices() {
     <AppModal v-model="confirmOpen" title="下发控制指令确认" size="lg">
       <div v-if="pending">
         <div class="notice" :class="pending.action === '停止' ? 'notice--warn' : 'notice--brand'">
-          即将对 {{ pending.devices.length }} 台设备执行「{{ pending.action }}」操作，指令将通过物联网网关实时下发。
+          即将对 {{ pending.devices.length }} 台设备执行「{{ pending.action }}」操作，指令将写入控制日志，网关下发待接入。
         </div>
         <div class="kv kv--3" style="margin-top: 14px">
           <div class="kv__item"><span>操作动作</span><b>{{ pending.action }}</b></div>
@@ -391,10 +395,10 @@ async function refreshDevices() {
             </thead>
             <tbody>
             <tr v-for="device in pending.devices" :key="device.id">
-              <td class="num cell-strong">{{ device.id }}</td>
+              <td class="num cell-strong">{{ device.no ?? device.id }}</td>
               <td>{{ device.name }}</td>
               <td>{{ plotName(device.plotId) }}</td>
-              <td>{{ device.running ? '运行中' : '已停止' }}</td>
+              <td>{{ device.status }}</td>
               <td>
                 <StatusTag :text="pending.action === '启动' ? '启动' : '停止'"
                            :tone="pending.action === '启动' ? 'ok' : 'warn'"/>

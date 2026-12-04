@@ -1,19 +1,90 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
-import { devices, envLabels, envSeries, plotName, plots, reloadData } from '@/api/store'
-import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
+import { devices, envReadings, plotName, plots, reloadData } from '@/api/store'
+import type { EnvReadingRow } from '@/data/types'
+import { buildCsv, downloadText, formatNumber } from '@/utils/format'
 
 const toast = useToast()
 
-const selectedPlot = ref('P-01')
-const selectedDevice = ref('DEV-201')
-const selectedDate = ref(today())
-const sensorDevices = computed(() => devices.filter((item) => item.type === '传感器'))
+const rows = computed(() => envReadings as EnvReadingRow[])
+
+/** 可选地块来自 plots，默认第一个；读数按地块 → 日期 → 设备过滤 */
+const selectedPlot = ref(plots[0]?.id ?? '')
+const selectedDeviceId = ref('')
+const selectedDate = ref('')
+
+function datesOf(plotId: string): string[] {
+  const dates = new Set<string>()
+  rows.value.forEach((row) => {
+    if (row.plotId === plotId && row.collectedAt) dates.add(row.collectedAt.slice(0, 10))
+  })
+  return Array.from(dates).sort((a, b) => b.localeCompare(a))
+}
+
+const plotRows = computed(() => rows.value.filter((row) => row.plotId === selectedPlot.value))
+
+const deviceOptions = computed(() => {
+  const map = new Map<string, string>()
+  plotRows.value.forEach((row) => {
+    if (!map.has(row.deviceId)) {
+      map.set(row.deviceId, devices.find((item) => item.id === row.deviceId)?.name ?? `设备#${row.deviceId}`)
+    }
+  })
+  return Array.from(map, ([id, name]) => ({ id, name }))
+})
+
+const filteredRows = computed(() =>
+  plotRows.value
+    .filter(
+      (row) =>
+        (selectedDeviceId.value === '' || row.deviceId === selectedDeviceId.value) &&
+        (selectedDate.value === '' || row.collectedAt.startsWith(selectedDate.value)),
+    )
+    .sort((a, b) => a.collectedAt.localeCompare(b.collectedAt)),
+)
+
+const labels = computed(() => filteredRows.value.map((row) => row.collectedAt.slice(11, 16)))
+
+function pickMetric(key: keyof EnvReadingRow): number[] {
+  return filteredRows.value.map((row) => Number(row[key] ?? 0))
+}
+
+const liveSeries = computed(() => ({
+  temperature: pickMetric('temperature'),
+  humidity: pickMetric('humidity'),
+  soilTemperature: pickMetric('soilTemperature'),
+  soilMoisture: pickMetric('soilMoisture'),
+  co2: pickMetric('co2'),
+  light: pickMetric('light'),
+  waterTemperature: pickMetric('waterTemperature'),
+  ph: pickMetric('ph'),
+}))
+
+function resetSelection() {
+  const dates = datesOf(selectedPlot.value)
+  selectedDate.value = dates[0] ?? ''
+  const first = plotRows.value.find((row) => row.collectedAt.startsWith(selectedDate.value))
+  selectedDeviceId.value = first?.deviceId ?? ''
+}
+
+watch(selectedPlot, resetSelection, { immediate: true })
+
+// plots / envReadings 在路由 afterEach 异步填充，首次进入时默认值要等数据到达后再设
+watch(
+  plots,
+  (list) => {
+    if (!selectedPlot.value && list.length > 0) selectedPlot.value = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+watch(plotRows, () => {
+  if (selectedPlot.value) resetSelection()
+}, { immediate: true })
 
 const metrics = [
   { key: 'temperature', label: '空气温湿度' },
@@ -24,17 +95,6 @@ const metrics = [
 
 type MetricKey = (typeof metrics)[number]['key']
 const activeMetric = ref<MetricKey>('temperature')
-
-const liveSeries = computed(() => ({
-  temperature: envSeries.temperature,
-  humidity: envSeries.humidity,
-  soilTemperature: envSeries.soilTemperature,
-  soilMoisture: envSeries.soilMoisture,
-  co2: envSeries.co2,
-  light: envSeries.light,
-  waterTemperature: envSeries.waterTemperature,
-  ph: envSeries.ph,
-}))
 
 function lastOf(list: number[], digits = 0): number {
   const value = list.length > 0 ? list[list.length - 1] ?? 0 : 0
@@ -94,14 +154,15 @@ const chartUnit = computed(() => {
 })
 
 const tableRows = computed(() =>
-  envLabels.map((label, index) => ({
-    label,
-    temperature: liveSeries.value.temperature[index] ?? 0,
-    humidity: liveSeries.value.humidity[index] ?? 0,
-    soilTemperature: liveSeries.value.soilTemperature[index] ?? 0,
-    soilMoisture: liveSeries.value.soilMoisture[index] ?? 0,
-    co2: liveSeries.value.co2[index] ?? 0,
-    light: liveSeries.value.light[index] ?? 0,
+  filteredRows.value.map((row) => ({
+    id: row.id,
+    label: row.collectedAt.slice(11, 16),
+    temperature: Number(row.temperature ?? 0),
+    humidity: Number(row.humidity ?? 0),
+    soilTemperature: Number(row.soilTemperature ?? 0),
+    soilMoisture: Number(row.soilMoisture ?? 0),
+    co2: Number(row.co2 ?? 0),
+    light: Number(row.light ?? 0),
   })),
 )
 
@@ -112,18 +173,15 @@ const pagedRows = computed(() => {
   return tableRows.value.slice(start, start + pageSize)
 })
 
-function applyFilters() {
-  page.value = 1
-  toast.info(`已切换至「${plotName(selectedPlot.value)}」 · ${selectedDate.value} 监测数据`)
-}
-
 async function refreshData() {
-  await reloadData(['envSeries', 'devices'])
+  await reloadData(['envReadings', 'devices'])
+  resetSelection()
+  page.value = 1
   toast.info('已重新拉取后端监测数据')
 }
 
 function exportCsv() {
-  const rows = tableRows.value.map((row) => [
+  const rowsToExport = tableRows.value.map((row) => [
     row.label,
     row.temperature,
     row.humidity,
@@ -134,20 +192,21 @@ function exportCsv() {
   ])
   downloadText(
     `环境监测数据_${selectedDate.value}.csv`,
-    buildCsv(['时间', '温度(℃)', '湿度(%)', '土壤温度(℃)', '土壤湿度(%)', 'CO₂(ppm)', '光照(lux)'], rows),
+    buildCsv(['时间', '温度(℃)', '湿度(%)', '土壤温度(℃)', '土壤湿度(%)', 'CO₂(ppm)', '光照(lux)'], rowsToExport),
   )
   toast.success('环境监测数据已导出为 CSV 文件')
 }
 
 const currentPlot = computed(() => plots.find((item) => item.id === selectedPlot.value))
-const currentDevice = computed(() => sensorDevices.value.find((item) => item.id === selectedDevice.value))
+const currentDevice = computed(() => devices.find((item) => item.id === selectedDeviceId.value))
 const humidityMean = computed(() => {
   const list = liveSeries.value.humidity
   if (!list.length) return '—'
   return `${Math.round(list.reduce((sum, value) => sum + value, 0) / list.length)}`
 })
 const pageDescription = computed(
-  () => `温室环境要素实时采集与趋势分析 · 采集间隔 1 小时 · 数据更新于 ${currentDevice.value?.lastSeen ?? '—'}`,
+  () =>
+    `${plotName(selectedPlot.value)} · 采集间隔 1 小时 · 数据更新于 ${currentDevice.value?.lastSeen ?? '—'}`,
 )
 </script>
 
@@ -173,16 +232,16 @@ const pageDescription = computed(
       </div>
       <div class="field">
         <span class="field__label">采集设备</span>
-        <select v-model="selectedDevice" class="select" style="width: 180px">
-          <option v-for="device in sensorDevices" :key="device.id" :value="device.id">{{ device.name }}</option>
+        <select v-model="selectedDeviceId" class="select" style="width: 180px">
+          <option value="">全部设备</option>
+          <option v-for="device in deviceOptions" :key="device.id" :value="device.id">{{ device.name }}</option>
         </select>
       </div>
       <div class="field">
         <span class="field__label">监测日期</span>
         <input v-model="selectedDate" class="input" type="date" style="width: 160px" />
       </div>
-      <button class="btn btn--primary" type="button" @click="applyFilters">查询数据</button>
-      <div class="toolbar__spacer" /> 
+      <div class="toolbar__spacer" />
     </div>
 
     <div class="stat-grid">
@@ -218,7 +277,7 @@ const pageDescription = computed(
           </div>
         </div>
         <div class="card__body">
-          <LineChart :labels="envLabels" :series="chartSeries" :unit="chartUnit" :height="250" />
+          <LineChart :labels="labels" :series="chartSeries" :unit="chartUnit" :height="250" />
         </div>
       </section>
     </div>

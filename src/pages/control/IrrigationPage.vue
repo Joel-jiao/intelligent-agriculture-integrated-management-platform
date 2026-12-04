@@ -3,14 +3,12 @@ import { computed, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { cloneRows, irrigationPlots as irrigationPlotsSeed, plots, reloadData } from '@/api/store'
+import { irrigationPlots, plots, reloadData } from '@/api/store'
 import { updateIrrigationPlot } from '@/api/endpoints'
-import type { Plot } from '@/data/types'
+import type { IrrigationStatus, Plot } from '@/data/types'
 import { formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
-
-type IrrigationStatus = '正常' | '运行中' | '待灌溉' | '已停止'
 
 interface IrrigationPlot {
   /** 灌溉记录主键：写接口按它定位 */
@@ -29,13 +27,12 @@ interface IrrigationRow {
   moisture: number
   planned: number
   status: IrrigationStatus
-  lastRun: string
+  lastRun: string | null
 }
 
-const irrigationRows = cloneRows<IrrigationRow>(irrigationPlotsSeed)
-
-const cards = reactive<IrrigationPlot[]>(
-  irrigationRows
+/** 直接由 store 派生：路由 afterEach 异步填充后自动出现，不做快照 */
+const cards = computed<IrrigationPlot[]>(() =>
+  (irrigationPlots as IrrigationRow[])
     .map((row) => {
       const plot = plots.find((item) => item.id === row.plotId)
       if (!plot) return null
@@ -45,15 +42,15 @@ const cards = reactive<IrrigationPlot[]>(
         moisture: row.moisture,
         planned: row.planned,
         status: row.status,
-        lastRun: row.lastRun,
+        lastRun: row.lastRun ?? '',
       }
     })
     .filter((item): item is IrrigationPlot => item !== null),
 )
 
-const todayWater = computed(() => cards.reduce((sum, item) => sum + item.planned, 0))
-const todayArea = computed(() => Number(cards.reduce((sum, item) => sum + item.plot.area, 0).toFixed(2)))
-const runningCount = computed(() => cards.filter((item) => item.status === '运行中').length)
+const todayWater = computed(() => cards.value.reduce((sum, item) => sum + item.planned, 0))
+const todayArea = computed(() => Number(cards.value.reduce((sum, item) => sum + item.plot.area, 0).toFixed(2)))
+const runningCount = computed(() => cards.value.filter((item) => item.status === '执行中').length)
 
 function moistureTone(moisture: number): 'ok' | 'warn' | 'danger' {
   if (moisture < 40) return 'danger'
@@ -76,7 +73,7 @@ function moistureLabel(moisture: number): string {
  */
 async function syncPlans() {
   try {
-    for (const item of cards) {
+    for (const item of cards.value) {
       await updateIrrigationPlot(item.id, { planned: item.planned })
     }
   } catch (error) {
@@ -96,31 +93,28 @@ async function start(item: IrrigationPlot) {
   // 严格模式下 MySQL 会拒写（Incorrect datetime value），按钮直接 400。
   const stamp = nowDateTime()
   try {
-    await updateIrrigationPlot(item.id, { status: '运行中', lastRun: stamp })
+    await updateIrrigationPlot(item.id, { status: '执行中', lastRun: stamp })
   } catch (error) {
     toast.error(`灌溉指令下发失败：${(error as Error).message}`)
     return
   }
-  item.status = '运行中'
-  // 写的是刚落到库里的真实时间戳；此前这里填 '刚刚'，页面显示的就不是库里的值。
-  item.lastRun = stamp
+  void reloadData(['irrigationPlots'])
   toast.success(`${item.plot.name} 已下发灌溉指令，计划灌溉 ${item.planned} m³`)
 }
 
 async function stop(item: IrrigationPlot) {
-  if (item.status !== '运行中') {
+  if (item.status !== '执行中') {
     toast.info(`${item.plot.name} 当前没有运行中的灌溉任务`)
     return
   }
   const stamp = nowDateTime()
   try {
-    await updateIrrigationPlot(item.id, { status: '已停止', lastRun: stamp })
+    await updateIrrigationPlot(item.id, { status: '已执行', lastRun: stamp })
   } catch (error) {
     toast.error(`停止灌溉失败：${(error as Error).message}`)
     return
   }
-  item.status = '已停止'
-  item.lastRun = stamp
+  void reloadData(['irrigationPlots'])
   toast.warn(`${item.plot.name} 灌溉已停止，本次用水已计入今日统计`)
 }
 
@@ -148,7 +142,7 @@ async function savePlan() {
     toast.error(`灌溉计划保存失败：${(error as Error).message}`)
     return
   }
-  target.planned = planForm.planned
+  void reloadData(['irrigationPlots'])
   planOpen.value = false
   toast.success(`${target.plot.name} 的灌溉计划已更新为 ${planForm.planned} m³ / ${planForm.duration} 分钟`)
 }
@@ -169,16 +163,16 @@ function lastRunLabel(value: string): string {
  * 改为展示真实的最近灌溉时刻。
  */
 const queue = computed(() => [
-  ...cards
-    .filter((item) => item.status === '运行中')
+  ...cards.value
+    .filter((item) => item.status === '执行中')
     .map((item) => ({
       key: `run-${item.plot.id}`,
       title: `${item.plot.name} · 灌溉中`,
       meta: `目标 ${item.planned} m³ · 最近灌溉 ${lastRunLabel(item.lastRun)}`,
       tone: 'ok' as const,
     })),
-  ...cards
-    .filter((item) => item.status === '待灌溉')
+  ...cards.value
+    .filter((item) => item.status === '待执行')
     .map((item) => ({
       key: `wait-${item.plot.id}`,
       title: `${item.plot.name} · 待灌溉`,
@@ -202,7 +196,7 @@ const queue = computed(() => [
     <!-- 今日概览 -->
     <div class="kpi-row">
       <section class="kpi">
-        <div class="kpi__label">今日用水量</div>
+        <div class="kpi__label">计划灌溉总量</div>
         <div class="kpi__value">{{ formatNumber(todayWater) }}<small>m³</small></div>
         <div class="kpi__meta">按各地块计划灌溉量汇总</div>
       </section>
@@ -212,7 +206,7 @@ const queue = computed(() => [
         <div class="kpi__meta">覆盖 {{ cards.length }} 个地块</div>
       </section>
       <section class="kpi">
-        <div class="kpi__label">运行中任务</div>
+        <div class="kpi__label">执行中任务</div>
         <div class="kpi__value">{{ runningCount }}<small>个</small></div>
         <div class="kpi__meta">队列中 {{ queue.length }} 项</div>
       </section>
@@ -227,8 +221,8 @@ const queue = computed(() => [
               <div class="irrigation-card__name">{{ item.plot.name }}</div>
               <div class="irrigation-card__crop">{{ item.plot.crop }} · {{ item.plot.area }} 亩 · {{ item.plot.manager }}</div>
             </div>
-            <span class="pill" :class="`pill--${item.status === '运行中' ? 'brand' : item.status === '待灌溉' ? 'warn' : 'ok'}`">
-              <i class="dot" :class="item.status === '运行中' ? 'dot--info' : item.status === '待灌溉' ? 'dot--warn' : 'dot--ok'" />
+            <span class="pill" :class="`pill--${item.status === '执行中' ? 'brand' : item.status === '待执行' ? 'warn' : 'ok'}`">
+              <i class="dot" :class="item.status === '执行中' ? 'dot--info' : item.status === '待执行' ? 'dot--warn' : 'dot--ok'" />
               {{ item.status }}
             </span>
           </div>
@@ -253,7 +247,7 @@ const queue = computed(() => [
 
           <div class="irrigation-card__meta">
             <span>计划灌溉量 <b>{{ item.planned }} m³</b></span>
-            <span>上次灌溉 <b>{{ item.lastRun }}</b></span>
+            <span>上次灌溉 <b>{{ lastRunLabel(item.lastRun) }}</b></span>
           </div>
 
           <div class="irrigation-card__actions">
@@ -281,7 +275,7 @@ const queue = computed(() => [
             </div>
             <div v-if="queue.length === 0" class="empty" style="padding: 24px 8px">
               <span class="empty__mark">空</span>
-              <span>当前没有运行中或待灌溉的任务</span>
+              <span>当前没有执行中或待执行的任务</span>
             </div>
           </div>
         </section>

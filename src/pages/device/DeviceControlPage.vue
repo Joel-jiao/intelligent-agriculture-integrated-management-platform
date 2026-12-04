@@ -124,7 +124,9 @@ async function confirmAction() {
     }
     if (ok === 0) return
     appendRecord(`批量停止 ${ok} 台设备`)
-    void createControlLog({ device: `${ok} 台设备`, action: '停止', result: '成功' })
+    for (const item of stopped) {
+      void createControlLog({ deviceId: Number(item.id), action: '停止', result: '成功' })
+    }
     if (ok < stopped.length) {
       toast.warn(`已停止 ${ok} 台，${stopped.length - ok} 台保存失败`)
     } else {
@@ -145,7 +147,7 @@ async function confirmAction() {
     )
     if (!ok) return
     appendRecord(`${device.name}${action}指令已保存`)
-    void createControlLog({ device: device.name, action, result: '成功' })
+    void createControlLog({ deviceId: Number(device.id), action, result: '成功' })
   }
 }
 </script>
