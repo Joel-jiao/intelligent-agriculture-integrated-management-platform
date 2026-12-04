@@ -1,0 +1,39 @@
+package com.joel.iaimpbackend.common.security;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PermissionCatalogTest {
+
+    private final PermissionCatalog catalog = new PermissionCatalog();
+
+    @Test
+    void unregisteredIsDenied() {
+        assertTrue(catalog.required("GET", "/api/v1/unknown/thing").isEmpty());
+    }
+
+    @Test
+    void farmPlotsReadableByFarm() {
+        Optional<Set<String>> required = catalog.required("GET", "/api/v1/farm/plots");
+        assertTrue(required.isPresent());
+        assertTrue(required.get().contains(Permissions.FARM));
+    }
+
+    @Test
+    void authLoginIsAuthOnly() {
+        Optional<Set<String>> required = catalog.required("POST", "/api/v1/auth/login");
+        assertTrue(required.isPresent());
+        assertTrue(required.get().isEmpty());
+    }
+
+    @Test
+    void readOnlyScreenWriteProtected() {
+        // 只读大屏的写保护在拦截器按角色判定，此处仅验证规则表可查
+        assertFalse(catalog.required("POST", "/api/v1/farm/plots").isEmpty());
+    }
+}
