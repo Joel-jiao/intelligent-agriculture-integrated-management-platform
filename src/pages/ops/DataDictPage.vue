@@ -4,10 +4,13 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { dictTypes as seedDictTypes } from '@/api/store'
 import type { DictItem, DictType } from '@/data/types'
 
 const toast = useToast()
+const { createRow, patchRow } = useResourceWrite()
 
 const dictTypes = ref<DictType[]>(cloneDictTypes())
 
@@ -55,7 +58,7 @@ function openItem(item?: DictItem) {
   itemOpen.value = true
 }
 
-function saveItem() {
+async function saveItem() {
   const type = currentType.value
   if (!type) return
   if (!itemForm.code.trim() || !itemForm.name.trim()) {
@@ -69,20 +72,33 @@ function saveItem() {
     status: itemForm.status,
     note: itemForm.note.trim() || '—',
   }
-  if (editingId.value) {
-    const target = type.items.find((item) => item.id === editingId.value)
-    if (target) Object.assign(target, payload)
-    toast.success(`字典项「${payload.name}」已更新`)
-  } else {
-    type.items.push({ id: `${type.code}-${type.items.length + 1}`, ...payload })
-    toast.success(`字典项「${payload.name}」已新增`)
-  }
+  const editing = editingId.value
+  const nextItems: DictItem[] = editing
+    ? type.items.map((item) => (item.id === editing ? { ...item, ...payload } : item))
+    : [...type.items, { id: `${type.code}-${type.items.length + 1}`, ...payload }]
+  const ok = await patchRow(
+    ENDPOINTS.dictTypes,
+    type.id,
+    { items: nextItems },
+    [dictTypes.value, seedDictTypes],
+    { success: editing ? `字典项「${payload.name}」已更新` : `字典项「${payload.name}」已新增` },
+  )
+  if (!ok) return
   itemOpen.value = false
 }
 
-function toggleItem(item: DictItem) {
-  item.status = item.status === '启用' ? '停用' : '启用'
-  toast.success(`字典项「${item.name}」已${item.status}`)
+async function toggleItem(item: DictItem) {
+  const type = currentType.value
+  if (!type) return
+  const next = item.status === '启用' ? '停用' : '启用'
+  const nextItems = type.items.map((row) => (row.id === item.id ? { ...row, status: next } : row))
+  await patchRow(
+    ENDPOINTS.dictTypes,
+    type.id,
+    { items: nextItems },
+    [dictTypes.value, seedDictTypes],
+    { success: `字典项「${item.name}」已${next}` },
+  )
 }
 
 const deleteTarget = ref<DictItem | null>(null)
@@ -93,13 +109,20 @@ const deleteOpen = computed({
   },
 })
 
-function confirmDelete() {
+async function confirmDelete() {
   const type = currentType.value
   const target = deleteTarget.value
   if (!type || !target) return
-  type.items = type.items.filter((item) => item.id !== target.id)
+  const nextItems = type.items.filter((item) => item.id !== target.id)
+  const ok = await patchRow(
+    ENDPOINTS.dictTypes,
+    type.id,
+    { items: nextItems },
+    [dictTypes.value, seedDictTypes],
+    { success: `字典项「${target.name}」已删除` },
+  )
+  if (!ok) return
   deleteTarget.value = null
-  toast.success(`字典项「${target.name}」已删除`)
 }
 
 const typeOpen = ref(false)
@@ -112,7 +135,7 @@ function openType() {
   typeOpen.value = true
 }
 
-function createType() {
+async function createType() {
   const name = typeForm.name.trim()
   const code = typeForm.code.trim()
   if (!name || !code) {
@@ -124,10 +147,15 @@ function createType() {
     return
   }
   const id = `DT-${String(dictTypes.value.length + 1).padStart(2, '0')}`
-  dictTypes.value.push({ id, code, name, desc: typeForm.desc.trim() || '未填写说明', items: [] })
+  const created: DictType = { id, code, name, desc: typeForm.desc.trim() || '未填写说明', items: [] }
+  const saved = await createRow(ENDPOINTS.dictTypes, created, [dictTypes.value, seedDictTypes], {
+    success: `字典类型「${name}」已创建，请添加字典项`,
+    local: created,
+    position: 'append',
+  })
+  if (!saved) return
   activeId.value = id
   typeOpen.value = false
-  toast.success(`字典类型「${name}」已创建，请添加字典项`)
 }
 </script>
 

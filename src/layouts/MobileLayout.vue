@@ -2,7 +2,6 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { mobileTabs } from '@/config/menus'
-import NetworkStatusBar from '@/components/ui/NetworkStatusBar.vue'
 import { pad } from '@/utils/format'
 
 const clock = ref('09:41')
@@ -30,7 +29,6 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <span style="font-size: 10px; letter-spacing: 1px">5G ▮▮▮</span>
       </div>
       <div class="phone__view">
-        <NetworkStatusBar />
         <RouterView />
       </div>
       <nav class="phone__tabbar">
@@ -39,8 +37,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
         </RouterLink>
       </nav>
     </div>
-    <RouterLink to="/portals" class="mobile-stage__exit">退出演示 · 业务端总览</RouterLink>
-    <div class="mobile-stage__hint">农户移动端 · 390 × 844 演示视口</div>
+    <RouterLink to="/portals" class="mobile-stage__exit">返回业务端总览</RouterLink>
+    <div class="mobile-stage__hint">农户移动端</div>
   </div>
 </template>
 

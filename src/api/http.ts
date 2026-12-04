@@ -15,6 +15,15 @@ const DEFAULT_TIMEOUT = 8000
 /** 登录后由后端签发的访问令牌（登录接口写入，受保护接口请求时携带） */
 export const TOKEN_KEY = 'agri_platform_token'
 
+/**
+ * 令牌过期 / 失效事件。
+ *
+ * 之前 401 只被包成 ApiError 抛给页面，结果是「满屏空表格 + 一条 toast」，
+ * 用户必须手动刷新才能重新登录。现在由 http 层广播，App.vue 统一收口：
+ * 清会话 → 跳对应门户登录页 → 带 redirect 参数回来。
+ */
+export const AUTH_EXPIRED_EVENT = 'agri:auth-expired'
+
 function getToken(): string {
   try {
     return localStorage.getItem(TOKEN_KEY) ?? ''
@@ -91,6 +100,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
 
   if (!response.ok) {
+    // 令牌过期/被踢：广播一次，由 App.vue 统一清理会话并跳到对应门户登录页。
+    // 登录接口自身的 401 是「账号或密码错误」，不能当过期处理，否则会死循环。
+    if (response.status === 401 && !path.startsWith('/auth/login')) {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
+    }
     // 尽量把后端返回的 error / message 透传给调用方（如「原密码错误」「账号或密码错误」）
     let detail = ''
     try {

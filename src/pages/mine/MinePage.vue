@@ -14,8 +14,6 @@ const accountUser = computed(() => users.find((item) => item.account === profile
 const router = useRouter()
 const toast = useToast()
 
-const completedCount = 46
-const totalHours = 128.5
 const plotCount = computed(() => plots.filter((item) => item.manager === profile.value?.name).length)
 
 interface NavRow {
@@ -40,7 +38,7 @@ const logoutOpen = ref(false)
 function confirmLogout() {
   logoutOpen.value = false
   auth.logout('app')
-  toast.success('已退出农户移动端')
+  toast.info('已退出农户移动端')
   router.push('/app/login')
 }
 </script>
@@ -65,14 +63,6 @@ function confirmLogout() {
     </section>
 
     <div class="mine-stats">
-      <div class="mobile-stat">
-        <div class="mobile-stat__label">完成任务</div>
-        <div class="mobile-stat__value font-num">{{ completedCount }}<small>项</small></div>
-      </div>
-      <div class="mobile-stat">
-        <div class="mobile-stat__label">累计工时</div>
-        <div class="mobile-stat__value font-num">{{ totalHours }}<small>h</small></div>
-      </div>
       <div class="mobile-stat">
         <div class="mobile-stat__label">负责地块</div>
         <div class="mobile-stat__value font-num">{{ plotCount }}<small>个</small></div>

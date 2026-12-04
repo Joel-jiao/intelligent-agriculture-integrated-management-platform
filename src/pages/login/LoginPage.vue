@@ -2,7 +2,7 @@
 import {ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {useAuth} from '@/composables/useAuth'
-import {park, loadAllData} from '@/api/store'
+import {park} from '@/api/store'
 
 const router = useRouter()
 const {login} = useAuth()
@@ -28,7 +28,6 @@ async function submit() {
     loading.value = false
     return
   }
-  await loadAllData()
   loading.value = false
   router.push('/app/home')
 }

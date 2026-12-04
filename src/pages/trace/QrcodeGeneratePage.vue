@@ -5,7 +5,9 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import QrCode from '@/components/ui/QrCode.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
+import { generateTraceCodes } from '@/api/endpoints'
 import { batches } from '@/api/store'
+import type { TraceBatch } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
@@ -26,6 +28,15 @@ const requestedBatch = pendingBatches.value.find((item) => item.batchNo === init
 const selectedNo = ref(requestedBatch?.batchNo ?? (pendingBatches.value[0]?.batchNo ?? ''))
 const selectedBatch = computed(() => pendingBatches.value.find((item) => item.batchNo === selectedNo.value))
 
+/**
+ * 当前展示的批次。
+ *
+ * 生成成功后后端会把批次状态改成「已赋码」，它随即从 pendingBatches 里消失，
+ * 如果直接绑 selectedBatch，刚生成完的结果区就会整块变空。这里保留一份快照兜底。
+ */
+const snapshot = ref<TraceBatch | null>(null)
+const currentBatch = computed(() => selectedBatch.value ?? snapshot.value)
+
 const quantity = ref(12)
 const remark = ref('')
 const generating = ref(false)
@@ -33,18 +44,12 @@ const progress = ref(0)
 const results = ref<GeneratedCode[]>([])
 
 const maxQuantity = computed(() => {
-  const batch = selectedBatch.value
+  const batch = currentBatch.value
   if (!batch) return 0
   return Math.max(0, Math.min(50, batch.weight - batch.qrCount))
 })
 
-const previewCode = computed(() => {
-  const first = results.value[0]
-  if (first) return first.code
-  const batch = selectedBatch.value
-  if (!batch) return ''
-  return `${batch.batchNo}-${String(batch.qrCount + 1).padStart(4, '0')}`
-})
+const previewCode = computed(() => results.value[0]?.code ?? '')
 
 let timer: ReturnType<typeof window.setInterval> | null = null
 
@@ -69,8 +74,15 @@ watch(maxQuantity, (value) => {
   if (quantity.value > value) quantity.value = Math.max(1, value)
 })
 
-function generate() {
-  const batch = selectedBatch.value
+/**
+ * 赋码改为真实落库：POST /trace/batches/{batchNo}/codes。
+ *
+ * 之前是前端拼 `${batchNo}-0001` 再走一个假进度条——码只存在于这一页，
+ * 刷新即丢、批次 qrCount 不动、扫任意码都查不到东西。
+ * 现在服务端按批次内最大 seq 继续发号（保证唯一），并同步累加 qrCount。
+ */
+async function generate() {
+  const batch = currentBatch.value
   if (!batch) {
     toast.error('请选择可赋码批次')
     return
@@ -86,22 +98,28 @@ function generate() {
   }
   stopTimer()
   generating.value = true
-  progress.value = 0
+  progress.value = 10
   results.value = []
-  timer = window.setInterval(() => {
-    progress.value = Math.min(100, progress.value + 10)
-    if (progress.value >= 100) {
-      stopTimer()
-      generating.value = false
-      results.value = Array.from({ length: total }, (_, index) => ({
-        seq: index + 1,
-        code: `${batch.batchNo}-${String(batch.qrCount + index + 1).padStart(4, '0')}`,
-        batchNo: batch.batchNo,
-        status: '待打印',
-      }))
-      toast.success(`批次 ${batch.batchNo} 已生成 ${total} 枚溯源码`)
-    }
-  }, 110)
+  try {
+    const created = await generateTraceCodes(batch.batchNo, total)
+    progress.value = 100
+    results.value = created.map((item) => ({
+      seq: item.seq,
+      code: item.code,
+      batchNo: item.batchNo,
+      status: '待打印' as const,
+    }))
+    // 批次统计与本地集合同步，避免"码生成了、批次还是待赋码"
+    batch.qrCount = batch.qrCount + total
+    batch.status = '已赋码'
+    snapshot.value = { ...batch }
+    toast.success(`批次 ${batch.batchNo} 已生成 ${total} 枚溯源码并入库`)
+  } catch (error) {
+    progress.value = 0
+    toast.error(`赋码失败：${(error as Error).message}`)
+  } finally {
+    generating.value = false
+  }
 }
 
 function downloadAll() {
@@ -109,7 +127,7 @@ function downloadAll() {
     toast.warn('请先生成溯源码后再下载')
     return
   }
-  const batchNo = selectedBatch.value?.batchNo ?? 'unknown'
+  const batchNo = currentBatch.value?.batchNo ?? 'unknown'
   const data = results.value.map((item) => [item.seq, item.code, item.batchNo, item.status])
   downloadText(
     `溯源码_${batchNo}_${today()}.csv`,
@@ -118,12 +136,23 @@ function downloadAll() {
   toast.success(`已导出 ${data.length} 枚溯源码清单`)
 }
 
-function downloadQr() {
-  if (!previewCode.value) {
-    toast.warn('请先选择批次')
+async function downloadQr() {
+  const code = previewCode.value
+  if (!code) {
+    toast.warn('请先生成溯源码')
     return
   }
-  toast.success(`二维码 ${previewCode.value}.png 已加入下载队列`)
+  try {
+    const QRCode = (await import('qrcode')).default
+    const url = await QRCode.toDataURL(code, { width: 480, margin: 2 })
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${code}.png`
+    link.click()
+    toast.success(`二维码 ${code}.png 已下载`)
+  } catch (error) {
+    toast.error(`二维码生成失败：${(error as Error).message}`)
+  }
 }
 
 function exportCodes() {
@@ -165,14 +194,14 @@ function exportCodes() {
               </select>
             </label>
 
-            <div v-if="selectedBatch" class="span-2">
+            <div v-if="currentBatch" class="span-2">
               <div class="kv kv--3">
-                <div class="kv__item"><span>批次号</span><b>{{ selectedBatch.batchNo }}</b></div>
-                <div class="kv__item"><span>作物 / 品种</span><b>{{ selectedBatch.crop }} / {{ selectedBatch.variety }}</b></div>
-                <div class="kv__item"><span>采收重量</span><b>{{ formatNumber(selectedBatch.weight) }} kg</b></div>
-                <div class="kv__item"><span>已赋码</span><b>{{ formatNumber(selectedBatch.qrCount) }} 枚</b></div>
+                <div class="kv__item"><span>批次号</span><b>{{ currentBatch.batchNo }}</b></div>
+                <div class="kv__item"><span>作物 / 品种</span><b>{{ currentBatch.crop }} / {{ currentBatch.variety }}</b></div>
+                <div class="kv__item"><span>采收重量</span><b>{{ formatNumber(currentBatch.weight) }} kg</b></div>
+                <div class="kv__item"><span>已赋码</span><b>{{ formatNumber(currentBatch.qrCount) }} 枚</b></div>
                 <div class="kv__item"><span>剩余可赋码</span><b>{{ formatNumber(maxQuantity) }} 枚</b></div>
-                <div class="kv__item"><span>当前状态</span><b>{{ selectedBatch.status }}</b></div>
+                <div class="kv__item"><span>当前状态</span><b>{{ currentBatch.status }}</b></div>
               </div>
             </div>
 
@@ -184,7 +213,7 @@ function exportCodes() {
                 type="number"
                 min="1"
                 :max="maxQuantity"
-                :disabled="!selectedBatch || generating"
+                :disabled="!currentBatch || generating"
               />
             </label>
             <div class="field">
@@ -211,7 +240,7 @@ function exportCodes() {
 
           <div class="form-foot">
             <button class="btn" type="button" :disabled="generating" @click="downloadAll">下载全部</button>
-            <button class="btn btn--primary" type="button" :disabled="!selectedBatch || generating" @click="generate">
+            <button class="btn btn--primary" type="button" :disabled="!currentBatch || generating" @click="generate">
               {{ generating ? '生成中…' : '生成溯源码' }}
             </button>
           </div>
@@ -231,8 +260,8 @@ function exportCodes() {
             <span>请选择待赋码批次</span>
           </div>
           <div class="legend" style="justify-content: center; margin-top: 10px">
-            <span>批次 {{ selectedBatch?.batchNo ?? '—' }}</span>
-            <span>作物 {{ selectedBatch?.crop ?? '—' }}</span>
+            <span>批次 {{ currentBatch?.batchNo ?? '—' }}</span>
+            <span>作物 {{ currentBatch?.crop ?? '—' }}</span>
           </div>
           <div class="preview__hint">消费者扫码进入 H5 溯源页，查看产地、检测与农事记录</div>
         </div>

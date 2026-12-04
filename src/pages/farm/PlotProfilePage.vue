@@ -10,7 +10,7 @@ import { ApiError } from '@/api/http'
 import { ENDPOINTS, createResource, deleteResource, updateResource } from '@/api/endpoints'
 import { devices, plots } from '@/api/store'
 import type { MapPoint, Plot } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, pad } from '@/utils/format'
+import { buildCsv, downloadText, formatNumber, pad, today } from '@/utils/format'
 import { formatAreaSqm, polygonAreaSqm, type DrawnBoundary } from '@/utils/geo'
 
 const toast = useToast()
@@ -94,7 +94,7 @@ function emptyForm(): PlotForm {
     stage: '苗期',
     soil: '壤土',
     manager: '',
-    plantedAt: '2026-11-06',
+    plantedAt: today(),
     expectedHarvest: '2027-02-01',
     polygon: [],
   }
@@ -282,10 +282,10 @@ function exportPlots() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="地块数量" :value="plotList.length" unit="个" :note="`温室 ${greenhouseCount} 个 · 露天 ${plotList.length - greenhouseCount} 个`" trend="档案完整率 100%" />
-      <StatCard label="档案总面积" :value="formatNumber(totalArea, 1)" unit="亩" :note="`图形量算 ${formatAreaSqm(totalGeometryArea)}`" trend="按户均分摊" />
-      <StatCard label="预警地块" :value="warningCount" unit="个" note="需重点巡查的作物地块" trend="较昨日持平" :trend-up="false" accent />
-      <StatCard label="接入设备" :value="devices.length" unit="台" note="水泵、风机、卷帘与传感器" trend="在线率 90%" />
+      <StatCard label="地块数量" :value="plotList.length" unit="个" :note="`温室 ${greenhouseCount} 个 · 露天 ${plotList.length - greenhouseCount} 个`" />
+      <StatCard label="档案总面积" :value="formatNumber(totalArea, 1)" unit="亩" :note="`图形量算 ${formatAreaSqm(totalGeometryArea)}`" />
+      <StatCard label="预警地块" :value="warningCount" unit="个" note="需重点巡查的作物地块" accent />
+      <StatCard label="接入设备" :value="devices.length" unit="台" note="水泵、风机、卷帘与传感器" />
     </div>
 
     <div class="grid grid--main">
@@ -446,15 +446,6 @@ function exportPlots() {
           </div>
         </section>
 
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">管理提示</div>
-          </div>
-          <div class="card__body" style="display: grid; gap: 10px">
-            <div class="notice notice--brand">新增或编辑地块时必须绘制闭合边界，图形面积由球面几何实时量算，可直接用于补贴与流转核算。</div>
-            <div class="notice notice--warn">预警地块需在当日完成现场巡查，并在工单中上传处置照片。</div>
-          </div>
-        </section>
       </div>
     </div>
 

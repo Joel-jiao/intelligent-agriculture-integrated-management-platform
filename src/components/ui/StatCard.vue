@@ -30,7 +30,6 @@ withDefaults(
       <span v-if="trend" class="stat__trend" :class="trendUp ? 'stat__trend--up' : 'stat__trend--down'">
         {{ trend }}
       </span>
-      <span v-if="note">{{ note }}</span>
     </div>
   </div>
 </template>

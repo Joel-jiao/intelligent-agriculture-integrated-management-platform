@@ -6,11 +6,20 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { plots, roles, users } from '@/api/store'
 import type { SysUser } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow, removeRow } = useResourceWrite()
+
+/** 后端仅在「随机生成初始密码」时返回该字段，且只返回一次 */
+function initialPasswordOf(row: unknown): string {
+  const value = (row as { initialPassword?: unknown } | null)?.initialPassword
+  return typeof value === 'string' ? value : ''
+}
 
 const rows = ref<SysUser[]>(users.map((item) => ({ ...item })))
 const roleOptions = roles.map((item) => item.name)
@@ -94,7 +103,7 @@ function openEdit(user: SysUser) {
   editOpen.value = true
 }
 
-function saveUser() {
+async function saveUser() {
   const account = form.account.trim()
   const name = form.name.trim()
   if (!account || !name) {
@@ -106,29 +115,51 @@ function saveUser() {
     toast.error(`账号 ${account} 已存在，请更换`)
     return
   }
+  const roleCode = roles.find((item) => item.name === form.role)?.code ?? ''
   const payload = {
     account,
     name,
     role: form.role,
+    // 角色编码才是后端权限依据；只传中文角色名时后端只能按门户兜底
+    roleCode,
     phone: form.phone.trim() || '—',
     plotScope: form.plotScope,
     status: form.status,
   }
   if (editingId.value) {
-    const target = rows.value.find((item) => item.id === editingId.value)
-    if (target) Object.assign(target, payload)
-    toast.success(`用户 ${name} 的资料已更新`)
+    const ok = await patchRow(ENDPOINTS.users, editingId.value, payload, [rows.value, users], {
+      success: (row) => {
+        const initial = initialPasswordOf(row)
+        return initial
+          ? `用户 ${name} 的资料已更新；历史账号已补建，初始密码 ${initial}（仅显示一次）`
+          : `用户 ${name} 的资料已更新；角色变更需本人重新登录才生效`
+      },
+    })
+    if (!ok) return
   } else {
-    const nextId = `U-${String(rows.value.length + 1).padStart(3, '0')}`
-    rows.value.unshift({ id: nextId, ...payload, lastLogin: '—', createdAt: '2026-11-06' })
-    toast.success(`用户 ${name} 已创建，初始密码已发送至绑定手机`)
+    // 主键由服务端发号（IdService），前端不再用「长度+1」——删过一条就会撞号
+    const created: SysUser = { id: '', ...payload, lastLogin: '—', createdAt: '—' }
+    const saved = await createRow(ENDPOINTS.users, payload, [rows.value, users], {
+      // 后端同事务创建登录账号；未指定密码时随机生成，仅在响应里返回一次
+      success: (row) => {
+        const initial = initialPasswordOf(row)
+        return initial
+          ? `用户 ${name} 已创建，登录账号 ${account}，初始密码 ${initial}（仅显示一次，请本人登录后修改）`
+          : `用户 ${name} 已创建，登录账号 ${account}`
+      },
+      local: created,
+      position: 'prepend',
+    })
+    if (!saved) return
   }
   editOpen.value = false
 }
 
-function toggleStatus(user: SysUser) {
-  user.status = user.status === '启用' ? '停用' : '启用'
-  toast.success(`用户 ${user.name} 已${user.status}`)
+async function toggleStatus(user: SysUser) {
+  const next = user.status === '启用' ? '停用' : '启用'
+  await patchRow(ENDPOINTS.users, user.id, { status: next }, [rows.value, users], {
+    success: `用户 ${user.name} 已${next}`,
+  })
 }
 
 const resetTarget = ref<SysUser | null>(null)
@@ -146,7 +177,7 @@ function openReset(user: SysUser) {
 function confirmReset() {
   const target = resetTarget.value
   if (!target) return
-  toast.success(`已重置 ${target.name} 的密码，临时密码已发送至 ${target.phone}`)
+  toast.warn('密码重置需要短信/邮件通道，当前未接入，未做任何修改')
   resetTarget.value = null
 }
 
@@ -166,12 +197,14 @@ function openDelete(user: SysUser) {
   deleteTarget.value = user
 }
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  rows.value = rows.value.filter((item) => item.id !== target.id)
+  const ok = await removeRow(ENDPOINTS.users, target.id, [rows.value, users], {
+    success: `用户 ${target.name} 已删除`,
+  })
+  if (!ok) return
   if (page.value > 1 && paged.value.length === 0) page.value -= 1
-  toast.success(`用户 ${target.name} 已删除`)
   deleteTarget.value = null
 }
 
@@ -192,10 +225,10 @@ function exportUsers() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="用户总数" :value="totalCount" unit="个" note="覆盖 4 类角色" trend="本月新增 2" trend-up />
-      <StatCard label="启用账号" :value="enabledCount" unit="个" note="可正常登录系统" trend="启用率 86%" />
-      <StatCard label="停用账号" :value="disabledCount" unit="个" note="离职或待复核账号" trend="较上月持平" />
-      <StatCard label="农户账号" :value="farmerCount" unit="个" note="绑定地块作业范围" trend="移动端在用" accent />
+      <StatCard label="用户总数" :value="totalCount" unit="个" />
+      <StatCard label="启用账号" :value="enabledCount" unit="个" note="可正常登录系统" />
+      <StatCard label="停用账号" :value="disabledCount" unit="个" note="离职或待复核账号" />
+      <StatCard label="农户账号" :value="farmerCount" unit="个" note="绑定地块作业范围" accent />
     </div>
 
     <section class="card">
@@ -286,6 +319,7 @@ function exportUsers() {
           <select v-model="form.role" class="select">
             <option v-for="role in roleOptions" :key="role" :value="role">{{ role }}</option>
           </select>
+          <small class="cell-muted">角色决定接口权限；变更后该用户需重新登录才生效</small>
         </label>
         <label class="field">
           <span class="field__label">手机号</span>

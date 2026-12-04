@@ -34,7 +34,11 @@ const previewPlot = computed<Plot | undefined>(() => {
   }
 })
 
-const plotDevices = computed(() => devices.filter((device) => device.plotId === selectedId.value))
+// 设备按地块号挂载：审核通过后地块号在 plotId 上，历史数据仍是 id
+const plotDevices = computed(() => {
+  const plotNo = selected.value?.plotId || selectedId.value
+  return devices.filter((device) => device.plotId === plotNo)
+})
 const plotGeometryArea = computed(() => polygonAreaSqm(selected.value?.polygon ?? []))
 
 watch(

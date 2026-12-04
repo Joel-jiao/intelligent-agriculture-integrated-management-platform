@@ -7,12 +7,20 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { batches, plotName, plots, traceTimeline } from '@/api/store'
 import type { TraceBatch } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
 const router = useRouter()
+const { createRow } = useResourceWrite()
+
+/** 日期列只接受 yyyy-MM-dd，地块上的定植日期可能是占位符 */
+function asDate(value: string | undefined, fallback: string): string {
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback
+}
 
 const rows = ref<TraceBatch[]>(batches.map((item) => ({ ...item })))
 
@@ -98,7 +106,7 @@ function openDetail(row: TraceBatch) {
   detailOpen.value = true
 }
 
-function createBatch() {
+async function createBatch() {
   const batchNo = form.batchNo.trim()
   if (!batchNo) {
     toast.error('请填写批次号')
@@ -117,23 +125,28 @@ function createBatch() {
     return
   }
   const plot = plots.find((item) => item.id === form.plot)
-  rows.value.unshift({
+  const created: TraceBatch = {
     id: `TB-${String(rows.value.length + 1).padStart(2, '0')}`,
     batchNo,
     plot: form.plot,
     crop: form.crop.trim(),
     variety: form.variety.trim() || '未填写',
-    plantedAt: plot?.plantedAt ?? today(),
-    harvestedAt: form.harvestedAt,
-    weight: Number(form.weight),
+    plantedAt: asDate(plot?.plantedAt, today()),
+    harvestedAt: asDate(form.harvestedAt, today()),
+    weight: Math.round(Number(form.weight)),
     grade: form.grade,
     status: '待赋码',
     qrCount: 0,
     scans: 0,
+  }
+  const saved = await createRow(ENDPOINTS.batches, created, [rows.value, batches], {
+    success: `批次 ${batchNo} 已创建，等待赋码`,
+    local: created,
+    position: 'prepend',
   })
+  if (!saved) return
   createOpen.value = false
   page.value = 1
-  toast.success(`批次 ${batchNo} 已创建，等待赋码`)
 }
 
 function gotoQrcode(row: TraceBatch) {
@@ -179,16 +192,15 @@ function exportCsv() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="溯源批次总数" :value="rows.length" unit="批" note="覆盖 6 个地块" trend="本月新增 3 批" />
+      <StatCard label="溯源批次总数" :value="rows.length" unit="批" />
       <StatCard
         label="已赋码批次"
         :value="codedBatches.length"
         unit="批"
         :note="`累计赋码 ${formatNumber(codedCount)} 枚`"
-        trend="赋码率 50%"
       />
       <StatCard label="待赋码批次" :value="pendingCount" unit="批" note="需尽快完成赋码" accent />
-      <StatCard label="累计扫码次数" :value="formatNumber(totalScans)" unit="次" note="消费者访问溯源页" trend="较上周 +18%" />
+      <StatCard label="累计扫码次数" :value="formatNumber(totalScans)" unit="次" note="消费者访问溯源页" />
     </div>
 
     <div class="toolbar">

@@ -6,8 +6,9 @@ import LineChart from '@/components/ui/LineChart.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
+import { createExportRecord } from '@/api/endpoints'
 import { batches, monthlyReport, park, plots, workOrders, exportRecords as recordsSeed, cloneRows } from '@/api/store'
-import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, formatNumber, monthOffset, nowDateTime } from '@/utils/format'
 import StatusTag from "@/components/ui/StatusTag.vue";
 
 type ReportType = 'env' | 'water' | 'work' | 'trace'
@@ -62,10 +63,10 @@ const tabs: Array<{ key: ReportType; label: string }> = [
 const activeType = ref<ReportType>('env')
 const activeLabel = computed(() => tabs.find((item) => item.key === activeType.value)?.label ?? '环境月报')
 
-const monthStart = ref('2026-06')
-const monthEnd = ref('2026-11')
+const monthStart = ref(monthOffset(-5))
+const monthEnd = ref(monthOffset(0))
 const plotFilter = ref('全部')
-const applied = reactive({ start: '2026-06', end: '2026-11', plot: '全部' })
+const applied = reactive({ start: monthOffset(-5), end: monthOffset(0), plot: '全部' })
 
 const filteredMonths = computed(() =>
   monthlyReport.filter((item) => item.month >= applied.start && item.month <= applied.end),
@@ -160,7 +161,7 @@ const stats = computed<ReportStat[]>(() => {
   if (activeType.value === 'water') {
     return [
       { label: '累计用水量', value: formatNumber(waterSum.value), unit: 'm³', icon: '水', note: '含水肥一体化滴灌' },
-      { label: '累计用电量', value: formatNumber(electricSum.value), unit: 'kWh', icon: '电', note: '较上月下降 8%' },
+      { label: '累计用电量', value: formatNumber(electricSum.value), unit: 'kWh', icon: '电', note: '区间累计用电' },
       { label: '能耗费用', value: formatNumber(costSum.value), unit: '元', icon: '费', note: '按现行水电单价估算' },
       { label: '亩均用水', value: formatNumber(waterSum.value / park.area, 2), unit: 'm³/亩', icon: '亩', note: `园区面积 ${park.area} 亩`, accent: true },
     ]
@@ -245,53 +246,74 @@ function applyFilters() {
 }
 
 function resetFilters() {
-  monthStart.value = '2026-06'
-  monthEnd.value = '2026-11'
+  monthStart.value = monthOffset(-5)
+  monthEnd.value = monthOffset(0)
   plotFilter.value = '全部'
-  applied.start = '2026-06'
-  applied.end = '2026-11'
+  applied.start = monthOffset(-5)
+  applied.end = monthOffset(0)
   applied.plot = '全部'
   toast.info('筛选条件已重置')
 }
 
-function exportFile(format: 'Excel' | 'CSV') {
+/**
+ * 真实导出。
+ *
+ * 之前 Excel 导出是把 CSV 内容存成 .xls（Excel 打开会报"格式与扩展名不符"），
+ * PDF 则是写一条「生成中」的假记录后什么都不做。现在：
+ *  - Excel：用 SheetJS 生成真正的 .xlsx；
+ *  - CSV：保持原样（带 BOM，Excel 中文不乱码）；
+ *  - 每次导出都把记录落库（/report/exports），刷新后仍在。
+ */
+async function exportFile(format: 'Excel' | 'CSV') {
   if (previewRows.value.length === 0) {
     toast.warn('当前筛选条件下暂无可导出数据')
     return
   }
-  const extension = format === 'Excel' ? 'xls' : 'csv'
-  const filename = `${activeLabel.value}_${applied.start}_${applied.end}.${extension}`
-  downloadText(filename, buildCsv(previewHeaders.value, previewRows.value))
-  recordSeq += 1
-  records.value.unshift({
-    id: recordSeq,
-    name: filename,
-    format,
-    time: nowDateTime(),
-    rows: previewRows.value.length,
-    operator: operatorName.value,
-    status: '成功',
-  })
+  const filename =
+    format === 'Excel'
+      ? `${activeLabel.value}_${applied.start}_${applied.end}.xlsx`
+      : `${activeLabel.value}_${applied.start}_${applied.end}.csv`
+
+  try {
+    if (format === 'Excel') {
+      const XLSX = await import('xlsx')
+      const sheet = XLSX.utils.aoa_to_sheet([previewHeaders.value, ...previewRows.value])
+      const book = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(book, sheet, '报表')
+      XLSX.writeFile(book, filename)
+    } else {
+      downloadText(filename, buildCsv(previewHeaders.value, previewRows.value))
+    }
+  } catch (error) {
+    toast.error(`导出失败：${(error as Error).message}`)
+    return
+  }
+
+  await saveExportRecord(filename, format, previewRows.value.length)
   toast.success(`${activeLabel.value}已导出为 ${format} 文件，共 ${previewRows.value.length} 条记录`)
 }
 
-function exportPdf() {
-  if (previewRows.value.length === 0) {
-    toast.warn('当前筛选条件下暂无可导出数据')
-    return
-  }
-  const filename = `${activeLabel.value}_${applied.start}_${applied.end}.pdf`
-  recordSeq += 1
-  records.value.unshift({
-    id: recordSeq,
-    name: filename,
-    format: 'PDF',
+async function saveExportRecord(name: string, format: 'Excel' | 'CSV', rows: number) {
+  const record: Omit<ExportRecord, 'id'> = {
+    name,
+    format,
+    rows,
     time: nowDateTime(),
-    rows: previewRows.value.length,
     operator: operatorName.value,
-    status: '生成中',
-  })
-  toast.info(`${activeLabel.value} PDF 生成任务已提交，完成后可在导出记录中查看`)
+    status: '成功',
+  }
+  try {
+    await createExportRecord(record)
+    recordSeq += 1
+    records.value.unshift({ id: recordSeq, ...record })
+  } catch (error) {
+    toast.error(`导出记录登记失败：${(error as Error).message}`)
+  }
+}
+
+function exportPdf() {
+  // PDF 需要服务端渲染（批次 C 的报表服务），前端不做伪实现
+  toast.warn('PDF 导出需服务端报表服务支持，当前版本请使用 Excel / CSV')
 }
 </script>
 

@@ -4,8 +4,10 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
+import { createExportRecord } from '@/api/endpoints'
+import { exportRecords as exportRecordSeed } from '@/api/store'
 import { batches, pesticideLedger, qualityOverview, plotName, supWarnings, tenants } from '@/api/store'
-import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, lastMonthRange, monthOffset, nowDateTime, today } from '@/utils/format'
 
 type ReportKey = 'quality' | 'trace' | 'pesticide' | 'warning'
 type StatItem = { label: string; value: string | number; unit: string; icon: string; note: string }
@@ -29,13 +31,19 @@ const reports: Array<{ key: ReportKey; name: string; desc: string; icon: string 
 ]
 
 const active = ref<ReportKey>('quality')
-const startDate = ref('2026-05-01')
-const endDate = ref('2026-11-06')
+const startDate = ref(`${monthOffset(-6)}-01`)
+const endDate = ref(today())
 const district = ref('全部辖区')
 
 // 辖区范围来自后端租户列表（/api/v1/system/tenants）
 const districtOptions = computed(() => ['全部辖区', ...tenants.map((tenant) => tenant.name)])
-const monthLabels = ['6月', '7月', '8月', '9月', '10月', '11月']
+const monthLabels = computed(() => {
+  const count = Math.max(qualityOverview.trend.length, 1)
+  return Array.from({ length: count }, (_, index) => {
+    const [, month] = monthOffset(index - (count - 1)).split('-')
+    return `${Number(month)}月`
+  })
+})
 
 const activeInfo = computed(() => reports.find((item) => item.key === active.value) ?? reports[0]!)
 
@@ -43,15 +51,15 @@ const statCards = computed<StatItem[]>(() => {
   if (active.value === 'quality') {
     return [
       { label: '抽检批次', value: qualityOverview.inspectedBatches, unit: '批', icon: '检', note: '近 6 个月累计' },
-      { label: '抽检合格率', value: qualityOverview.passRate, unit: '%', icon: '合', note: '同比 +1.2%' },
+      { label: '抽检合格率', value: qualityOverview.passRate, unit: '%', icon: '合', note: '农残与重金属均达标' },
       { label: '不合格批次', value: qualityOverview.unqualified, unit: '批', icon: '异', note: '均已启动处置' },
-      { label: '产品召回', value: qualityOverview.recalls, unit: '起', icon: '召', note: '进行中 1 起' },
+      { label: '产品召回', value: qualityOverview.recalls, unit: '起', icon: '召', note: '已启动召回流程' },
     ]
   }
   if (active.value === 'trace') {
     return [
-      { label: '溯源批次', value: batches.length, unit: '批', icon: '批', note: '本期新增 6 批' },
-      { label: '已赋码批次', value: batches.filter((item) => item.status === '已赋码').length, unit: '批', icon: '码', note: '赋码率 66.7%' },
+      { label: '溯源批次', value: batches.length, unit: '批', icon: '批', note: '按地块归档' },
+      { label: '已赋码批次', value: batches.filter((item) => item.status === '已赋码').length, unit: '批', icon: '码', note: '完成赋码即可流通' },
       { label: '累计扫码', value: batches.reduce((sum, item) => sum + item.scans, 0).toLocaleString('zh-CN'), unit: '次', icon: '扫', note: '消费者访问量' },
       { label: '召回批次', value: batches.filter((item) => item.status === '已召回').length, unit: '批', icon: '召', note: '已同步 H5 提示' },
     ]
@@ -59,16 +67,16 @@ const statCards = computed<StatItem[]>(() => {
   if (active.value === 'pesticide') {
     return [
       { label: '用药记录', value: pesticideLedger.length, unit: '条', icon: '药', note: '近 30 天登记' },
-      { label: '合规记录', value: pesticideLedger.filter((item) => item.compliant).length, unit: '条', icon: '合', note: '合规率 83.3%' },
-      { label: '违规记录', value: pesticideLedger.filter((item) => !item.compliant).length, unit: '条', icon: '违', note: '待整改 1 条' },
-      { label: '涉及地块', value: new Set(pesticideLedger.map((item) => item.plot)).size, unit: '个', icon: '地', note: '覆盖 5 个地块' },
+      { label: '合规记录', value: pesticideLedger.filter((item) => item.compliant).length, unit: '条', icon: '合', note: '安全间隔期符合规定' },
+      { label: '违规记录', value: pesticideLedger.filter((item) => !item.compliant).length, unit: '条', icon: '违', note: '需整改并复检' },
+      { label: '涉及地块', value: new Set(pesticideLedger.map((item) => item.plot)).size, unit: '个', icon: '地', note: '覆盖蔬菜、水果与粮油' },
     ]
   }
   return [
     { label: '预警总数', value: supWarnings.length, unit: '条', icon: '警', note: '本期累计受理' },
     { label: '待处理', value: supWarnings.filter((item) => item.status === '待处理').length, unit: '条', icon: '待', note: '需 24 小时内响应' },
     { label: '处理中', value: supWarnings.filter((item) => item.status === '处理中').length, unit: '条', icon: '中', note: '已指派责任人' },
-    { label: '已办结', value: supWarnings.filter((item) => item.status === '已办结').length, unit: '条', icon: '结', note: '办结率 33.3%' },
+    { label: '已办结', value: supWarnings.filter((item) => item.status === '已办结').length, unit: '条', icon: '结', note: '本月累计办结' },
   ]
 })
 
@@ -123,11 +131,33 @@ const chartUnit = computed(() => {
   return ' 条'
 })
 
-const exportRecords = reactive<ExportRecord[]>([
-  { id: 'ER-20261105', name: '2026年10月质量安全汇总', type: '质量安全汇总', range: '2026-10-01 ~ 2026-10-31', createdAt: '2026-11-01 09:12', status: '已生成' },
-  { id: 'ER-20261028', name: '辖区溯源台账（第三季度）', type: '溯源台账', range: '2026-07-01 ~ 2026-09-30', createdAt: '2026-10-08 15:40', status: '已生成' },
-  { id: 'ER-20261020', name: '农药使用合规核查表', type: '农药使用', range: '2026-09-01 ~ 2026-09-30', createdAt: '2026-09-28 10:05', status: '已生成' },
-])
+/**
+ * 导出记录：优先展示后端 exportRecords（管理端导出也在其中），
+ * 集合为空时退回页面自带的两条历史示例，避免首屏空白。
+ */
+const previousMonth = lastMonthRange()
+
+const exportRecords = reactive<ExportRecord[]>(
+  exportRecordSeed.length > 0
+    ? (exportRecordSeed as Array<Record<string, unknown>>).map((row) => ({
+        id: String(row.id ?? ''),
+        name: String(row.name ?? ''),
+        type: String(row.format ?? '报表'),
+        range: String(row.time ?? ''),
+        createdAt: String(row.time ?? ''),
+        status: String(row.status ?? '已生成'),
+      }))
+    : [
+        {
+          id: `ER-${previousMonth.start.replace(/-/g, '')}`,
+          name: `${previousMonth.label}质量安全汇总`,
+          type: '质量安全汇总',
+          range: `${previousMonth.start} ~ ${previousMonth.end}`,
+          createdAt: `${previousMonth.end} 09:12`,
+          status: '已生成',
+        },
+      ],
+)
 
 function applyRange() {
   if (!startDate.value || !endDate.value) {
@@ -138,10 +168,10 @@ function applyRange() {
     toast.warn('开始日期不能晚于结束日期')
     return
   }
-  toast.success(`已应用 ${district.value} · ${startDate.value} 至 ${endDate.value} 的统计范围`)
+  toast.info(`已应用 ${district.value} · ${startDate.value} 至 ${endDate.value} 的统计范围`)
 }
 
-function exportCsv() {
+async function exportCsv() {
   if (!startDate.value || !endDate.value) {
     toast.warn('请选择完整的时间范围后再导出')
     return
@@ -151,18 +181,23 @@ function exportCsv() {
     return
   }
   const label = activeInfo.value.name
-  downloadText(
-    `监管报表_${label}_${endDate.value.replace(/-/g, '')}.csv`,
-    buildCsv(previewHeaders.value, previewRows.value),
-  )
+  const fileName = `监管报表_${label}_${endDate.value.replace(/-/g, '')}.csv`
+  const rowCount = previewRows.value.length
+  downloadText(fileName, buildCsv(previewHeaders.value, previewRows.value))
   addRecord(label, '已生成')
-  toast.success(`${label}已导出为 CSV 文件`)
+
+  // 导出留痕：之前只写页面本地数组，管理端有记录、监管端没有
+  try {
+    await createExportRecord({ name: fileName, format: 'CSV', rows: rowCount })
+    toast.info(`${label}已导出为 CSV 文件，共 ${rowCount} 条记录`)
+  } catch (error) {
+    toast.warn(`文件已下载，但导出记录登记失败：${(error as Error).message}`)
+  }
 }
 
 function exportPdf() {
-  const label = activeInfo.value.name
-  addRecord(label, '生成中')
-  toast.info(`${label} PDF 导出任务已提交，生成后可在导出记录中下载`)
+  // 服务端 PDF 渲染未接入（批次 C5），不再写一条「生成中」的假记录
+  toast.warn('PDF 导出需服务端报表服务支持，当前版本请使用 CSV')
 }
 
 function addRecord(label: string, status: string) {

@@ -28,15 +28,3 @@
 .login-antd-form .ant-form-item {
   margin-bottom: 16px;
 }
-
-/* --- NetworkStatusBar：顶部滑入/滑出过渡（Transition 运行时类） --- */
-.net-alert.net-enter-active,
-.net-alert.net-leave-active {
-  transition: opacity 0.24s, transform 0.24s;
-}
-
-.net-alert.net-enter-from,
-.net-alert.net-leave-to {
-  opacity: 0;
-  transform: translateY(-100%);
-}

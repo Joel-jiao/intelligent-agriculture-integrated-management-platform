@@ -6,11 +6,15 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import GisMap from '@/components/ui/GisMap.vue'
 import { useToast } from '@/composables/useToast'
-import { plotAudits as seedAudits, users } from '@/api/store'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS, createResource, updateResource } from '@/api/endpoints'
+import { plotAudits as seedAudits, plots, users } from '@/api/store'
 import type { AuditStatus, Plot, PlotAudit } from '@/data/types'
 import { formatAreaSqm, isBoundaryClosed, polygonAreaSqm } from '@/utils/geo'
 
 const toast = useToast()
+const { patchRow } = useResourceWrite()
+const approving = ref(false)
 
 const rows = ref<PlotAudit[]>(seedAudits.map((item) => ({ ...item, polygon: item.polygon.map((p) => ({ ...p })) })))
 const statusTab = ref<AuditStatus | ''>('')
@@ -85,38 +89,136 @@ function openAudit(audit: PlotAudit) {
   drawerOpen.value = true
 }
 
-function auditPass() {
+/**
+ * 审核通过 = 三件事一起完成（缺任何一步，闭环都是断的）：
+ *  1. 审核单置为「已通过」；
+ *  2. 在正式地块表 plots 建一条档案（农户端「我的地块」随后能看到已通过）；
+ *  3. 回写农户提交的 farmerPlots（若存在）的审核状态。
+ *
+ * 之前只做了第 1 步，toast 却说"已正式生效"——实际上 plots 里什么都没有。
+ */
+async function auditPass() {
   const audit = selected.value
   if (!audit) return
   if (!audit.boundaryClosed || !boundaryValid.value) {
     toast.error('GIS 边界未闭合或图形退化，无法通过审核')
     return
   }
-  audit.status = '已通过'
-  toast.success(`地块「${audit.plotName}」已审核通过并正式生效`)
+  if (approving.value) return
+  approving.value = true
+  try {
+    await patchRow(
+      ENDPOINTS.plotAudits,
+      audit.id,
+      { status: '已通过' },
+      [rows.value, seedAudits],
+      { success: `地块「${audit.plotName}」已审核通过并正式生效` },
+    )
+
+    // 生成正式地块（主键由服务端发号 P-###）
+    const created = await createResource<{ id: string }>(ENDPOINTS.plots, {
+      code: audit.plotCode || '',
+      name: audit.plotName,
+      crop: audit.crop,
+      variety: audit.variety,
+      area: audit.area,
+      greenhouse: audit.greenhouse,
+      stage: '苗期',
+      soil: '壤土',
+      manager: audit.submitBy,
+      plantedAt: '',
+      expectedHarvest: '',
+      status: '正常',
+      color: '#4fae74',
+      polygon: audit.polygon,
+    })
+
+    // 农户侧状态同步：回填正式地块号（plotId），农户端「我的地块」据此关联设备与追溯
+    // 提交记录可能已不存在（农户删了草稿），失败不影响主流程
+    if (audit.plotCode) {
+      try {
+        await updateResource(ENDPOINTS.farmerPlots, audit.plotCode, {
+          auditStatus: '已通过',
+          rejectReason: '',
+          plotId: created.id,
+        })
+      } catch {
+        // 农户可能直接删除了草稿，忽略
+      }
+    }
+
+    // 本地缓存补一条，避免页面切走后地图仍看不到新地块
+    plots.push({
+      id: created.id,
+      code: created.id,
+      name: audit.plotName,
+      crop: audit.crop,
+      variety: audit.variety,
+      area: audit.area,
+      greenhouse: audit.greenhouse,
+      stage: '苗期',
+      soil: '壤土',
+      manager: audit.submitBy,
+      plantedAt: '',
+      expectedHarvest: '',
+      status: '正常',
+      color: '#4fae74',
+      polygon: audit.polygon,
+    })
+  } catch (error) {
+    toast.error(`审核落库失败：${(error as Error).message}`)
+    approving.value = false
+    return
+  }
+  approving.value = false
   drawerOpen.value = false
 }
 
-function auditReject() {
+async function auditReject() {
   const audit = selected.value
   if (!audit) return
-  if (!rejectReason.value.trim()) {
+  const reason = rejectReason.value.trim()
+  if (!reason) {
     toast.warn('请填写驳回原因')
     return
   }
-  audit.status = '已驳回'
-  audit.rejectReason = rejectReason.value.trim()
-  toast.success(`地块「${audit.plotName}」已驳回，退回农户修改`)
+  const ok = await patchRow(
+    ENDPOINTS.plotAudits,
+    audit.id,
+    { status: '已驳回', rejectReason: reason },
+    [rows.value, seedAudits],
+    { success: `地块「${audit.plotName}」已驳回，退回农户修改` },
+  )
+  if (!ok) return
+  // 农户端「我的地块」要能看到驳回原因，否则重提时无从下手
+  if (audit.plotCode) {
+    try {
+      await updateResource(ENDPOINTS.farmerPlots, audit.plotCode, {
+        auditStatus: '已驳回',
+        rejectReason: reason,
+      })
+    } catch {
+      // 草稿已被删除时忽略
+    }
+  }
   drawerOpen.value = false
 }
 
-function confirmAssign() {
+async function confirmAssign() {
   const audit = selected.value
   if (!audit) return
   const farmer = users.find((item) => item.id === assignFarmer.value)
+  const nextName = farmer?.name ?? audit.submitBy
+  const ok = await patchRow(
+    ENDPOINTS.plotAudits,
+    audit.id,
+    { farmerId: assignFarmer.value, submitBy: nextName },
+    [rows.value, seedAudits],
+    { success: `已指定归属农户：${nextName}` },
+  )
+  if (!ok) return
   audit.farmerId = assignFarmer.value
-  audit.submitBy = farmer?.name ?? audit.submitBy
-  toast.success(`已指定归属农户：${farmer?.name ?? '未命名'}`)
+  audit.submitBy = nextName
 }
 </script>
 
@@ -129,10 +231,10 @@ function confirmAssign() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="待审核" :value="pendingCount" unit="个" note="等待管理员处理" trend="今日新增 2" trend-up accent />
-      <StatCard label="超时未审" :value="unclosedCount" unit="个" note="边界未闭合需退回" trend="需优先处理" :trend-up="false" />
-      <StatCard label="已通过" :value="passedCount" unit="个" note="已正式生效" trend="审核通过率 75%" />
-      <StatCard label="已驳回" :value="rejectedCount" unit="个" note="退回农户修改" trend="较上月下降" />
+      <StatCard label="待审核" :value="pendingCount" unit="个" note="等待管理员处理" accent />
+      <StatCard label="超时未审" :value="unclosedCount" unit="个" note="边界未闭合需退回" />
+      <StatCard label="已通过" :value="passedCount" unit="个" note="已正式生效" />
+      <StatCard label="已驳回" :value="rejectedCount" unit="个" note="退回农户修改" />
     </div>
 
     <section class="card">

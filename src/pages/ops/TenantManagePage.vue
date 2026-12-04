@@ -6,10 +6,13 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { tenants as seedTenants } from '@/api/store'
 import type { Tenant } from '@/data/types'
 
 const toast = useToast()
+const { createRow, patchRow, removeRow } = useResourceWrite()
 
 const rows = ref<Tenant[]>(seedTenants.map((item) => ({ ...item })))
 const keyword = ref('')
@@ -86,7 +89,7 @@ function openEdit(tenant: Tenant) {
   editOpen.value = true
 }
 
-function saveTenant() {
+async function saveTenant() {
   const name = form.name.trim()
   const code = form.code.trim()
   if (!name || !code) {
@@ -107,20 +110,29 @@ function saveTenant() {
     status: form.status,
   }
   if (editingId.value) {
-    const target = rows.value.find((item) => item.id === editingId.value)
-    if (target) Object.assign(target, payload)
-    toast.success(`租户「${name}」已更新`)
+    const ok = await patchRow(ENDPOINTS.tenants, editingId.value, payload, [rows.value, seedTenants], {
+      success: `租户「${name}」已更新`,
+    })
+    if (!ok) return
   } else {
     const nextId = `T-${String(rows.value.length + 1).padStart(2, '0')}`
-    rows.value.unshift({ id: nextId, ...payload, userCount: 0, deviceCount: 0, createdAt: '2026-11-06' })
-    toast.success(`租户「${name}」已创建，资源隔离配置已生效`)
+    // userCount / deviceCount / createdAt 交给库默认值，不提交
+    const created: Tenant = { id: nextId, ...payload, userCount: 0, deviceCount: 0, createdAt: '—' }
+    const saved = await createRow(ENDPOINTS.tenants, { id: nextId, ...payload }, [rows.value, seedTenants], {
+      success: `租户「${name}」已创建`,
+      local: created,
+      position: 'prepend',
+    })
+    if (!saved) return
   }
   editOpen.value = false
 }
 
-function toggleStatus(tenant: Tenant) {
-  tenant.status = tenant.status === '启用' ? '停用' : '启用'
-  toast.success(`租户「${tenant.name}」已${tenant.status}`)
+async function toggleStatus(tenant: Tenant) {
+  const next = tenant.status === '启用' ? '停用' : '启用'
+  await patchRow(ENDPOINTS.tenants, tenant.id, { status: next }, [rows.value, seedTenants], {
+    success: `租户「${tenant.name}」已${next}`,
+  })
 }
 
 const deleteTarget = ref<Tenant | null>(null)
@@ -139,11 +151,13 @@ function openDelete(tenant: Tenant) {
   deleteTarget.value = tenant
 }
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  rows.value = rows.value.filter((item) => item.id !== target.id)
-  toast.success(`租户「${target.name}」已删除`)
+  const ok = await removeRow(ENDPOINTS.tenants, target.id, [rows.value, seedTenants], {
+    success: `租户「${target.name}」已删除`,
+  })
+  if (!ok) return
   deleteTarget.value = null
 }
 </script>
@@ -157,10 +171,10 @@ function confirmDelete() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="租户总数" :value="totalCount" unit="个" note="本期单园区 · 预留扩展" trend="多园区规划" />
-      <StatCard label="启用租户" :value="enabledCount" unit="个" note="可正常登录使用" trend="启用率稳定" />
-      <StatCard label="租户用户合计" :value="userTotal" unit="个" note="各租户账号汇总" trend="按配额隔离" />
-      <StatCard label="接入设备合计" :value="deviceTotal" unit="台" note="各租户设备汇总" trend="在线率 90%" accent />
+      <StatCard label="租户总数" :value="totalCount" unit="个" note="本期单园区 · 预留扩展" />
+      <StatCard label="启用租户" :value="enabledCount" unit="个" note="可正常登录使用" />
+      <StatCard label="租户用户合计" :value="userTotal" unit="个" note="各租户账号汇总" />
+      <StatCard label="接入设备合计" :value="deviceTotal" unit="台" note="各租户设备汇总" accent />
     </div>
 
     <section class="card">

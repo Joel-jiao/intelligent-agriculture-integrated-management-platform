@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import AppModal from '@/components/ui/AppModal.vue'
 import GisMap from '@/components/ui/GisMap.vue'
 import { useToast } from '@/composables/useToast'
+import { submitFarmerPlotAudit, ENDPOINTS, createResource, updateResource } from '@/api/endpoints'
 import { farmerPlots } from '@/api/store'
 import type { MapPoint, Plot } from '@/data/types'
 import { formatAreaSqm, isBoundaryClosed, polygonAreaSqm, type DrawnBoundary } from '@/utils/geo'
+import { today } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,13 +29,14 @@ const form = reactive({
   variety: sourcePlot.value?.variety ?? '',
   area: sourcePlot.value ? String(sourcePlot.value.area) : '',
   greenhouse: sourcePlot.value?.greenhouse ?? '连栋薄膜温室',
-  plantedAt: sourcePlot.value?.plantedAt ?? '2026-11-06',
+  plantedAt: sourcePlot.value?.plantedAt ?? today(),
   expectedHarvest: sourcePlot.value?.expectedHarvest ?? '',
 })
 
 const polygon = ref<MapPoint[]>(sourcePlot.value?.polygon.map((p) => ({ ...p })) ?? [])
 const photos = ref<string[]>(['现场照片-1', '现场照片-2'])
 const submitOpen = ref(false)
+const submitting = ref(false)
 const mapRef = ref<InstanceType<typeof GisMap> | null>(null)
 
 const boundaryClosed = computed(() => isBoundaryClosed(polygon.value))
@@ -111,7 +114,61 @@ function submit() {
   submitOpen.value = true
 }
 
-function confirmSubmit() {
+/**
+ * 提交审核：先落农户地块档案，再提交审核单（管理员「地块档案审核」页的数据源）。
+ *
+ * 审核单走后端专用端点：status / farmerId / submitBy / submittedAt 全部由服务端强制，
+ * 前端不再拼装——此前直接 POST /farm/plot-audits 因缺 farm 模块权限而 403，
+ * 农户以为提交了，管理员列表里永远收不到。
+ */
+async function confirmSubmit() {
+  if (submitting.value) return
+  submitting.value = true
+  const area = Number(form.area)
+
+  const plotPayload: Record<string, unknown> = {
+    name: form.name.trim(),
+    crop: form.crop.trim(),
+    variety: form.variety.trim(),
+    area,
+    greenhouse: form.greenhouse,
+    plantedAt: form.plantedAt,
+    expectedHarvest: form.expectedHarvest,
+    auditStatus: '待审核',
+    rejectReason: '',
+    polygon: polygon.value,
+  }
+
+  let plotId = editId.value
+  try {
+    if (isResubmit.value && editId.value) {
+      await updateResource(ENDPOINTS.farmerPlots, editId.value, plotPayload)
+    } else {
+      plotPayload.deviceCount = 0
+      plotPayload.envTemp = 0
+      plotPayload.envHumidity = 0
+      const created = await createResource<{ id: string }>(ENDPOINTS.farmerPlots, plotPayload)
+      plotId = created.id
+    }
+
+    await submitFarmerPlotAudit({
+      plotCode: plotId,
+      name: form.name.trim(),
+      crop: form.crop.trim(),
+      variety: form.variety.trim(),
+      area,
+      greenhouse: form.greenhouse,
+      plantedAt: form.plantedAt,
+      expectedHarvest: form.expectedHarvest,
+      polygon: polygon.value,
+    })
+  } catch (error) {
+    toast.error(`提交失败：${(error as Error).message}`)
+    submitting.value = false
+    return
+  }
+
+  submitting.value = false
   submitOpen.value = false
   toast.success(isResubmit.value ? '地块档案已重新提交审核' : '地块档案已提交，等待管理员审核')
   router.push('/app/plots')

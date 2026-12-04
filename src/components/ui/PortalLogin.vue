@@ -3,7 +3,6 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth, portalNames, type Portal } from '@/composables/useAuth'
 import { useTheme } from '@/composables/useTheme'
-import { loadAllData } from '@/api/store'
 
 const props = defineProps<{
   portal: Extract<Portal, 'admin' | 'ops' | 'sup'>
@@ -65,7 +64,6 @@ async function onFinish() {
     loading.value = false
     return
   }
-  await loadAllData()
   loading.value = false
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : props.redirect
   router.push(redirect)

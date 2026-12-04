@@ -4,12 +4,15 @@ import { useRoute } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { DETAIL_ENDPOINTS, ENDPOINTS } from '@/api/endpoints'
 import { workOrderCheckins as checkinsSeed, cloneRows, findPlot, materials, plotName, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const route = useRoute()
+const { createRow, patchRow } = useResourceWrite()
 
 const orderList = ref<WorkOrder[]>(seedWorkOrders.map((item) => ({ ...item })))
 const routeId = computed(() => String(route.params.id ?? ''))
@@ -90,40 +93,80 @@ const usageForm = ref({
   amount: '',
 })
 
-function acceptOrder() {
-  if (!order.value) return
-  order.value.status = '进行中'
-  order.value.progress = Math.max(order.value.progress, 15)
-  toast.success(`已接单，请在 ${order.value.deadline} 前完成作业`)
+async function acceptOrder() {
+  const target = order.value
+  if (!target) return
+  await patchRow(
+    ENDPOINTS.workOrders,
+    target.id,
+    { status: '进行中', progress: Math.max(target.progress, 15) },
+    [orderList.value, seedWorkOrders],
+    { success: `已接单，请在 ${target.deadline} 前完成作业` },
+  )
 }
 
-function startWork() {
-  if (!order.value) return
-  order.value.progress = Math.max(order.value.progress, 35)
-  toast.info('已开始作业，系统记录了作业开始时间')
+async function startWork() {
+  const target = order.value
+  if (!target) return
+  await patchRow(
+    ENDPOINTS.workOrders,
+    target.id,
+    { progress: Math.max(target.progress, 35) },
+    [orderList.value, seedWorkOrders],
+    { success: '已开始作业，系统记录了作业开始时间' },
+  )
 }
 
-function submitAcceptance() {
-  if (!order.value) return
-  order.value.status = '待验收'
-  order.value.progress = 100
-  toast.success('已提交验收，等待管理员确认')
+async function submitAcceptance() {
+  const target = order.value
+  if (!target) return
+  await patchRow(
+    ENDPOINTS.workOrders,
+    target.id,
+    { status: '待验收', progress: 100 },
+    [orderList.value, seedWorkOrders],
+    { success: '已提交验收，等待管理员确认' },
+  )
 }
 
-function approve() {
-  if (!order.value) return
-  order.value.status = '已完成'
-  order.value.progress = 100
-  toast.success('验收通过，工单已归档')
+async function approve() {
+  const target = order.value
+  if (!target) return
+  await patchRow(
+    ENDPOINTS.workOrders,
+    target.id,
+    { status: '已完成', progress: 100 },
+    [orderList.value, seedWorkOrders],
+    { success: '验收通过，工单已归档' },
+  )
 }
 
-function addCheckin() {
-  const lat = (29.5 + Math.random() * 0.1).toFixed(4)
-  const lng = (106.2 + Math.random() * 0.1).toFixed(4)
-  const distance = (1 + Math.random() * 9).toFixed(1)
-  const id = (checkins.value[checkins.value.length - 1]?.id ?? 0) + 1
-  checkins.value.unshift({ id, time: nowDateTime(), lat, lng, distance: `${distance} m` })
-  toast.success(`现场打卡成功，距地块中心 ${distance} 米`)
+function locate(): Promise<GeolocationPosition | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null)
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve(position),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000 },
+    )
+  })
+}
+
+async function addCheckin() {
+  const position = await locate()
+  const lat = position ? position.coords.latitude.toFixed(5) : ''
+  const lng = position ? position.coords.longitude.toFixed(5) : ''
+  const distance = position ? '—' : '定位不可用'
+  const created: CheckinItem = { id: 0, time: nowDateTime(), lat, lng, distance }
+  const saved = await createRow(DETAIL_ENDPOINTS.workOrderCheckins, created, [checkins.value, checkinsSeed], {
+    success: position ? '现场打卡成功，已记录当前位置' : '定位不可用，已记录打卡时间',
+    local: created,
+    position: 'prepend',
+  })
+  if (!saved) return
 }
 
 function onPhotoChange(event: Event) {

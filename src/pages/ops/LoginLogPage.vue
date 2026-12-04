@@ -5,18 +5,18 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { loginLogs } from '@/api/store'
+import { loginLogs, reloadData } from '@/api/store'
 import type { LogRecord } from '@/data/types'
-import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
-const todayKey = '2026-11-06'
+const todayKey = today()
 
-const rows = ref<LogRecord[]>(loginLogs.map((item) => ({ ...item })))
+const rows = computed(() => loginLogs)
 const keyword = ref('')
 const resultFilter = ref('')
 const dateFilter = ref('')
-const lastRefresh = ref('2026-11-06 09:42')
+const lastRefresh = ref(nowDateTime())
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -51,9 +51,10 @@ function failureReason(log: LogRecord | null): string {
   return '账号或密码校验失败，已计入风控失败次数，连续 5 次将锁定账号 30 分钟'
 }
 
-function refresh() {
+async function refresh() {
+  await reloadData(['loginLogs'])
   lastRefresh.value = nowDateTime()
-  toast.success('登录日志已刷新至最新记录')
+  toast.info('已重新拉取后端登录日志')
 }
 
 function exportLogs() {
@@ -73,10 +74,10 @@ function exportLogs() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="今日登录" :value="todayLogin" unit="次" note="管理员端 2 · 运维端 1" trend="较昨日 +1" trend-up />
-      <StatCard label="失败次数" :value="todayFail" unit="次" note="密码错误 1 次" trend="风控已记录" />
-      <StatCard label="独立账号" :value="uniqueAccounts" unit="个" note="覆盖 4 个业务端" trend="全部实名" />
-      <StatCard label="最近刷新" :value="lastRefresh.slice(11)" note="日志实时写入" trend="自动同步" accent />
+      <StatCard label="今日登录" :value="todayLogin" unit="次" />
+      <StatCard label="失败次数" :value="todayFail" unit="次" />
+      <StatCard label="独立账号" :value="uniqueAccounts" unit="个" />
+      <StatCard label="最近刷新" :value="lastRefresh.slice(11)" accent />
     </div>
 
     <section class="card">

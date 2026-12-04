@@ -5,11 +5,14 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import {useToast} from '@/composables/useToast'
 import {useAuth} from '@/composables/useAuth'
-import {devices, plotName, plots, controlLogs as logsSeed, cloneRows} from '@/api/store'
+import {useResourceWrite} from '@/composables/useResourceWrite'
+import {devices, plotName, plots, controlLogs as logsSeed, cloneRows, reloadData} from '@/api/store'
+import {createControlLog, createDeviceOpRecord} from '@/api/endpoints'
 import type {Device} from '@/data/types'
 import {nowDateTime} from '@/utils/format'
 
 const toast = useToast()
+const { patchRow } = useResourceWrite()
 
 interface ControlDevice extends Device {
   selected: boolean
@@ -130,17 +133,26 @@ interface ControlLog {
 
 const logs = ref<ControlLog[]>(cloneRows<ControlLog>(logsSeed))
 
+/**
+ * 控制日志：内存插入先保证 UI 即时反馈，随后异步落库。
+ * 落库失败只提示一次（批量下发时逐条报错会刷屏），不影响设备状态更新——
+ * 设备状态本身也是"平台侧受理"，真实执行要等网关回执（见 AGENTS §5 批次 C）。
+ */
+let logSeq = 0
+
 function appendLog(deviceName: string, action: ControlAction, result: '成功' | '失败') {
-  logs.value.unshift({
-    id: `LOG-${String(logs.value.length + 1).padStart(3, '0')}`,
+  const row: ControlLog = {
+    id: `LOG-${Date.now()}-${++logSeq}`,
     time: nowDateTime(),
     device: deviceName,
     action,
     result,
-  })
+  }
+  logs.value.unshift(row)
+  void createControlLog({ device: deviceName, action, result, time: row.time }).catch(() => undefined)
 }
 
-function confirmControl() {
+async function confirmControl() {
   const task = pending.value
   if (!task) return
   if (blockedByLock()) {
@@ -152,18 +164,31 @@ function confirmControl() {
   let succeeded = 0
   let failed = 0
 
-  task.devices.forEach((device) => {
+  // 逐台落库：此前只改内存里的 target.running，刷新就回到原状，
+  // 而页面却提示「设备状态已更新」——等于假动作。
+  for (const device of task.devices) {
     const target = controllables.value.find((item) => item.id === device.id)
     if (!target || target.status !== '在线') {
       appendLog(device.name, task.action, '失败')
       failed += 1
-      return
+      continue
     }
-    target.running = task.action === '启动'
-    target.lastSeen = nowDateTime()
+    const running = task.action === '启动'
+    const ok = await patchRow(
+      '/iot/devices',
+      target.id,
+      { running, lastSeen: nowDateTime() },
+      [controllables.value, devices],
+      { success: '', silent: true },
+    )
+    if (!ok) {
+      appendLog(device.name, task.action, '失败')
+      failed += 1
+      continue
+    }
     appendLog(device.name, task.action, '成功')
     succeeded += 1
-  })
+  }
 
   confirmOpen.value = false
   pending.value = null
@@ -173,14 +198,26 @@ function confirmControl() {
 
   if (succeeded > 0) {
     toast.success(`已成功下发 ${succeeded} 条${task.action}指令，设备状态已更新`)
+    // 设备操作流水（移动端与 PC 共用一张表，便于按时间复盘）
+    try {
+      await createDeviceOpRecord({ text: `${task.action} ${succeeded} 台设备（${task.devices.map((item) => item.name).join('、')}）` })
+    } catch {
+      // 流水写入失败不影响控制结果，已由控制日志兜底
+    }
   }
   if (failed > 0) {
     toast.error(`${failed} 台设备离线或故障，指令下发失败并已记录日志`)
   }
 }
 
-function refreshDevices() {
-  controllables.value = controllables.value.map((item) => ({...item, lastSeen: nowDateTime()}))
+async function refreshDevices() {
+  // 真的从服务端重拉设备状态，不再只把 lastSeen 改成当前时间
+  try {
+    await reloadData(['devices'])
+  } catch (error) {
+    toast.error(`设备状态刷新失败：${(error as Error).message}`)
+    return
+  }
   toast.success('可控设备状态已刷新')
 }
 </script>

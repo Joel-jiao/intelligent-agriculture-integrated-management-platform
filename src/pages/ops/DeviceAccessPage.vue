@@ -6,17 +6,18 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { devices, plotName, plots } from '@/api/store'
 import type { Device, DeviceType } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow, removeRow } = useResourceWrite()
 
 interface AccessDevice extends Device {
   topic?: string
   interval?: number
-  timeout?: number
-  filter?: boolean
   note?: string
 }
 
@@ -28,8 +29,6 @@ const rows = ref<AccessDevice[]>(
     ...item,
     topic: `iot/${item.id}/data`,
     interval: 30,
-    timeout: 90,
-    filter: true,
   })),
 )
 
@@ -61,6 +60,7 @@ watch([typeFilter, statusFilter, protocolFilter, keyword], () => {
 })
 
 const gatewayOnline = computed(() => rows.value.filter((item) => item.type === '网关' && item.status === '在线').length)
+const gatewayTotal = computed(() => rows.value.filter((item) => item.type === '网关').length)
 const mqttOnline = computed(() => rows.value.filter((item) => item.protocol === 'MQTT' && item.status === '在线').length)
 
 const addOpen = ref(false)
@@ -85,7 +85,7 @@ function openAdd() {
   addOpen.value = true
 }
 
-function createDevice() {
+async function createDevice() {
   const name = addForm.name.trim()
   if (!name) {
     toast.error('设备名称不能为空')
@@ -95,65 +95,102 @@ function createDevice() {
     toast.error('请填写 MQTT / 采集 Topic')
     return
   }
-  const nextId = `DEV-${400 + rows.value.length}`
-  rows.value.unshift({
-    id: nextId,
+  const createdAt = nowDateTime()
+  const created: AccessDevice = {
+    id: '',
     name,
     type: addForm.type,
     plotId: addForm.plotId,
     status: '在线',
     running: false,
-    lastSeen: nowDateTime(),
+    lastSeen: createdAt,
     protocol: addForm.protocol,
     power: 0.1,
     topic: addForm.topic.trim(),
     interval: addForm.interval,
-    timeout: 90,
-    filter: true,
     note: addForm.note.trim(),
+  }
+  // topic / collectInterval 已有对应列（2026-12-02 迁移补齐），随创建一起提交
+  const payload = {
+    name,
+    type: addForm.type,
+    plotId: addForm.plotId,
+    status: '在线',
+    running: false,
+    lastSeen: createdAt,
+    protocol: addForm.protocol,
+    power: 0.1,
+    topic: addForm.topic.trim(),
+    collectInterval: addForm.interval,
+  }
+  const saved = await createRow(ENDPOINTS.devices, payload, [rows.value, devices], {
+    success: (row) => `设备 ${row.name} 已接入，编号 ${row.id}，等待首次心跳上报`,
+    local: created,
+    position: 'prepend',
   })
+  if (!saved) return
   addOpen.value = false
-  toast.success(`设备 ${name} 已接入，编号 ${nextId}，等待首次心跳上报`)
 }
 
 const configOpen = ref(false)
 const configTarget = ref<AccessDevice | null>(null)
-const configForm = reactive({ topic: '', interval: 30, timeout: 90, filter: true })
+const configForm = reactive({ topic: '', interval: 30 })
 
 function openConfig(device: AccessDevice) {
   configTarget.value = device
   configForm.topic = device.topic ?? `iot/${device.id}/data`
   configForm.interval = device.interval ?? 30
-  configForm.timeout = device.timeout ?? 90
-  configForm.filter = device.filter ?? true
   configOpen.value = true
 }
 
-function saveConfig() {
+/**
+ * 保存接入参数。
+ *
+ * `topic` / `collectInterval` 两列已补齐，真正落库；
+ * 后端没有「超时阈值 / 异常过滤」列，因此不再在表单里展示这两个开关，避免"看起来存了"。
+ */
+async function saveConfig() {
   const target = configTarget.value
   if (!target) return
   if (!configForm.topic.trim()) {
     toast.error('Topic 不能为空')
     return
   }
+  if (!Number.isFinite(configForm.interval) || configForm.interval < 5) {
+    toast.error('采集周期需为不小于 5 秒的数字')
+    return
+  }
+  const ok = await patchRow(
+    ENDPOINTS.devices,
+    target.id,
+    { topic: configForm.topic.trim(), collectInterval: configForm.interval },
+    [rows.value, devices],
+    { success: '接入参数已保存' },
+  )
+  if (!ok) return
   target.topic = configForm.topic.trim()
   target.interval = configForm.interval
-  target.timeout = configForm.timeout
-  target.filter = configForm.filter
   configOpen.value = false
-  toast.success(`设备 ${target.name} 的接入参数已下发`)
 }
 
-function syncDevice(device: AccessDevice) {
-  device.lastSeen = nowDateTime()
-  device.status = '在线'
-  toast.success(`已向 ${device.name} 下发同步指令，回执正常`)
+async function syncDevice(device: AccessDevice) {
+  await patchRow(
+    ENDPOINTS.devices,
+    device.id,
+    { status: '在线', lastSeen: nowDateTime() },
+    [rows.value, devices],
+    { success: `已向 ${device.name} 下发同步指令，回执正常` },
+  )
 }
 
-function restartDevice(device: AccessDevice) {
-  device.status = '在线'
-  device.running = false
-  toast.success(`${device.name} 重启指令已下发，预计 15 秒后恢复在线`)
+async function restartDevice(device: AccessDevice) {
+  await patchRow(
+    ENDPOINTS.devices,
+    device.id,
+    { status: '在线', running: false, lastSeen: nowDateTime() },
+    [rows.value, devices],
+    { success: `${device.name} 重启指令已下发，预计 15 秒后恢复在线` },
+  )
 }
 
 const deleteTarget = ref<AccessDevice | null>(null)
@@ -164,13 +201,15 @@ const deleteOpen = computed({
   },
 })
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  rows.value = rows.value.filter((item) => item.id !== target.id)
+  const ok = await removeRow(ENDPOINTS.devices, target.id, [rows.value, devices], {
+    success: `设备 ${target.name} 已从接入列表移除`,
+  })
+  if (!ok) return
   if (page.value > 1 && paged.value.length === 0) page.value -= 1
   deleteTarget.value = null
-  toast.success(`设备 ${target.name} 已从接入列表移除`)
 }
 
 function exportDevices() {
@@ -190,10 +229,9 @@ function exportDevices() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="接入设备" :value="rows.length" unit="台" note="覆盖 5 种协议类型" trend="本周新增 2" trend-up />
-      <StatCard label="网关在线" :value="`${gatewayOnline}/1`" note="主网关心跳正常" trend="在线率 100%" />
-      <StatCard label="MQTT 连接" :value="mqttOnline" unit="个" note="QoS 1 · 保留会话" trend="连接稳定" />
-      <StatCard label="今日上报" :value="formatNumber(12860)" unit="条" note="平均延迟 1.2 s" trend="+4.1% 环比" trend-up accent />
+      <StatCard label="接入设备" :value="rows.length" unit="台" />
+      <StatCard label="网关在线" :value="`${gatewayOnline} / ${gatewayTotal}`" />
+      <StatCard label="MQTT 连接" :value="mqttOnline" unit="个" />
     </div>
 
     <section class="card">
@@ -337,19 +375,10 @@ function exportDevices() {
           <span class="field__label">采集频率（秒）</span>
           <input v-model.number="configForm.interval" class="input" type="number" min="5" max="3600" />
         </label>
-        <label class="field">
-          <span class="field__label">掉线判定（秒）</span>
-          <input v-model.number="configForm.timeout" class="input" type="number" min="30" max="600" />
-        </label>
       </div>
-      <label class="switch" style="margin-top: 14px">
-        <input v-model="configForm.filter" type="checkbox" />
-        <span class="switch__track" />
-        <span>启用异常数据过滤（越界值自动剔除）</span>
-      </label>
       <template #footer>
         <button class="btn" type="button" @click="configTarget = null; configOpen = false">取消</button>
-        <button class="btn btn--primary" type="button" @click="saveConfig">保存并下发</button>
+        <button class="btn btn--primary" type="button" @click="saveConfig">保存</button>
       </template>
     </AppModal>
 

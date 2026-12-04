@@ -2,9 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { MenuGroup } from '@/config/menus'
+import { can, moduleOf } from '@/config/permissions'
 import { useAuth, portalNames, type Portal } from '@/composables/useAuth'
 import { useTheme } from '@/composables/useTheme'
-import { alarms, devices, park, plots, serviceHealth, supWarnings, sysInfo } from '@/api/store'
+import { alarms, devices, park, serviceHealth, supWarnings, sysInfo } from '@/api/store'
 
 const props = defineProps<{
   portal: Extract<Portal, 'admin' | 'ops' | 'sup'>
@@ -19,6 +20,16 @@ const { theme, toggle } = useTheme()
 const user = computed(() => session(props.portal).value)
 const menuOpen = ref(false)
 
+/** 只展示当前角色有权限的菜单项；整组都无权限时连分组标题一起去掉 */
+const visibleMenu = computed<MenuGroup[]>(() =>
+  props.menu
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => can(props.portal, moduleOf(item.to))),
+    }))
+    .filter((group) => group.items.length > 0),
+)
+
 const marks: Record<string, string> = { admin: '农', ops: '运', sup: '监' }
 const loginPaths: Record<string, string> = { admin: '/login', ops: '/ops/login', sup: '/sup/login' }
 const alertPaths: Record<string, string> = { admin: '/alarms', ops: '/ops/logs/operation', sup: '/sup/warnings' }
@@ -28,7 +39,8 @@ const chips = computed<Record<string, string>>(() => {
   return {
     admin: `网关在线 ${gatewayOnline} / ${gateways.length}`,
     ops: `MQTT 吞吐 ${sysInfo.mqttMessages.toLocaleString()} 条`,
-    sup: `辖区覆盖 ${plots.length} 个地块`,
+    // 取园区概览的实时地块计数：监管端没有 farm 权限，单独拉 /farm/plots 只会 403
+    sup: `辖区覆盖 ${park.plots ?? 0} 个地块`,
   }
 })
 const alertCount = computed<Record<string, number>>(() => ({
@@ -132,7 +144,7 @@ function doLogout() {
 
       <nav class="sidebar__nav">
         <div
-          v-for="group in menu"
+          v-for="group in visibleMenu"
           :key="group.title"
           class="sidebar__group"
           :class="{ 'is-collapsed': isCollapsed(group.title), 'is-active': isActiveGroup(group.title) }"

@@ -5,11 +5,14 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { batches, inspections } from '@/api/store'
 import type { InspectReport } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, removeRow } = useResourceWrite()
 
 const rows = ref<InspectReport[]>(inspections.map((item) => ({ ...item })))
 
@@ -61,7 +64,7 @@ function openUpload() {
   uploadOpen.value = true
 }
 
-function submitUpload() {
+async function submitUpload() {
   if (!form.batchNo) {
     toast.error('请选择批次')
     return
@@ -72,7 +75,7 @@ function submitUpload() {
   }
   const batch = batches.find((item) => item.batchNo === form.batchNo)
   const batchTag = form.testedAt.replace(/-/g, '')
-  rows.value.unshift({
+  const created: InspectReport = {
     id: `IR-${String(rows.value.length + 1).padStart(2, '0')}`,
     batchNo: form.batchNo,
     crop: batch?.crop ?? '未知作物',
@@ -83,9 +86,14 @@ function submitUpload() {
     heavyMetal: form.heavyMetal.trim() || '合格',
     result: form.result === '不合格' ? '不合格' : '合格',
     file: form.file.trim(),
+  }
+  const saved = await createRow(ENDPOINTS.inspections, created, [rows.value, inspections], {
+    success: `批次 ${form.batchNo} 的检测报告已上传`,
+    local: created,
+    position: 'prepend',
   })
+  if (!saved) return
   uploadOpen.value = false
-  toast.success(`批次 ${form.batchNo} 的检测报告已上传`)
 }
 
 function askDelete(row: InspectReport) {
@@ -93,17 +101,19 @@ function askDelete(row: InspectReport) {
   deleteOpen.value = true
 }
 
-function confirmDelete() {
-  if (!deleting.value) return
-  const reportNo = deleting.value.reportNo
-  rows.value = rows.value.filter((item) => item.id !== deleting.value?.id)
+async function confirmDelete() {
+  const target = deleting.value
+  if (!target) return
+  const ok = await removeRow(ENDPOINTS.inspections, target.id, [rows.value, inspections], {
+    success: `检测报告 ${target.reportNo} 已删除`,
+  })
+  if (!ok) return
   deleteOpen.value = false
   deleting.value = null
-  toast.success(`检测报告 ${reportNo} 已删除`)
 }
 
 function viewFile(row: InspectReport) {
-  toast.info(`正在打开附件 ${row.file}`)
+  toast.warn(`报告 ${row.reportNo} 的附件二进制尚未接入，暂无法打开`)
 }
 
 function exportCsv() {
@@ -140,7 +150,7 @@ function exportCsv() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="检测报告总数" :value="rows.length" unit="份" note="覆盖 5 个批次" trend="本月新增 3 份" />
+      <StatCard label="检测报告总数" :value="rows.length" unit="份" />
       <StatCard label="合格报告" :value="qualifiedCount" unit="份" note="农残与重金属均达标" />
       <StatCard label="不合格报告" :value="unqualifiedCount" unit="份" note="需跟进召回与整改" accent />
       <StatCard
@@ -148,7 +158,6 @@ function exportCsv() {
         :value="formatNumber(passRate, 1)"
         unit="%"
         note="目标值 ≥ 98%"
-        trend="较上月 +0.4%"
       />
     </div>
 

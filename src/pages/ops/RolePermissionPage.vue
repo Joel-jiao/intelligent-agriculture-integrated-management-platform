@@ -1,12 +1,28 @@
 <script setup lang="ts">
-import {computed, reactive, ref} from 'vue'
+/**
+ * RBAC 角色权限配置。
+ *
+ * 2026-12-01 修复三处断裂：
+ *  1. 权限项不再前端硬编码（之前多了后端不认识的 `linkage`，又漏了 tenants /
+ *     sup-quality / sup-pesticide / screen / app-home / app-plot / app-mine），
+ *     改为从 `GET /system/permissions` 拉取，前后端同一份清单；
+ *  2. 「保存」真正落库（`PATCH /system/roles/{id}`），后端保存后会让权限缓存失效；
+ *  3. 新增/删除角色接后端，成员数 > 0 时由服务端拒绝删除。
+ *
+ * 注意：已登录用户的权限是**登录时**写进会话的，改完需要重新登录才在菜单上生效；
+ * 页面文案已如实标注，不再宣称"即时生效"。
+ */
+import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppModal from '@/components/ui/AppModal.vue'
-import {useToast} from '@/composables/useToast'
-import {roles} from '@/api/store'
-import type {Role} from '@/data/types'
+import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { fetchPermissionModules } from '@/api/endpoints'
+import { roles } from '@/api/store'
+import type { PermissionModuleItem, Role } from '@/data/types'
 
 const toast = useToast()
+const { createRow, patchRow, removeRow } = useResourceWrite()
 
 interface PermissionItem {
   key: string
@@ -18,84 +34,42 @@ interface PermissionModule {
   items: PermissionItem[]
 }
 
-const modules: PermissionModule[] = [
-  {
-    title: '看板与总览',
-    items: [
-      {key: 'dashboard', label: '综合数据看板'},
-      {key: 'workbench', label: '运维工作台'},
-      {key: 'sup-overview', label: '监管数据总览'},
-    ],
-  },
-  {
-    title: '物联网感知',
-    items: [
-      {key: 'iot', label: '环境与设备监测'},
-      {key: 'device-access', label: '设备接入管理'},
-      {key: 'app-env', label: '移动端环境查看'},
-      {key: 'app-device', label: '移动端设备控制'},
-    ],
-  },
-  {
-    title: '远程控制',
-    items: [
-      {key: 'control', label: '设备远程控制'},
-      {key: 'linkage', label: '自动联动策略'},
-    ],
-  },
-  {
-    title: '生产农事',
-    items: [
-      {key: 'farm', label: '农事与地块管理'},
-      {key: 'app-tasks', label: '移动端任务执行'},
-    ],
-  },
-  {
-    title: '质量溯源',
-    items: [
-      {key: 'trace', label: '溯源批次与赋码'},
-      {key: 'app-trace', label: '移动端扫码录入'},
-      {key: 'h5-trace', label: '公开溯源查询'},
-      {key: 'sup-trace', label: '辖区溯源台账'},
-    ],
-  },
-  {
-    title: 'GIS 地图',
-    items: [{key: 'gis', label: 'GIS 综合地图'}],
-  },
-  {
-    title: '告警中心',
-    items: [
-      {key: 'alarm', label: '告警信息处理'},
-      {key: 'sup-warning', label: '监管预警管理'},
-    ],
-  },
-  {
-    title: '报表中心',
-    items: [
-      {key: 'report', label: '综合报表导出'},
-      {key: 'sup-report', label: '监管报表导出'},
-    ],
-  },
-  {
-    title: '系统运维',
-    items: [
-      {key: 'users', label: '用户管理'},
-      {key: 'roles', label: '角色权限配置'},
-      {key: 'dict', label: '数据字典'},
-      {key: 'logs', label: '日志审计'},
-      {key: 'backup', label: '备份恢复'},
-      {key: 'openapi', label: '第三方接口'},
-      {key: 'files', label: '文件存储'},
-    ],
-  },
-]
+const modules = ref<PermissionModule[]>([])
+const loading = ref(false)
 
-const allKeys = modules.flatMap((module) => module.items.map((item) => item.key))
-const roleList = ref<Role[]>(roles.map((item) => ({...item, permissions: [...item.permissions]})))
-const activeId = ref(roleList.value[0]?.id ?? '')
+function groupModules(items: PermissionModuleItem[]): PermissionModule[] {
+  const groups: PermissionModule[] = []
+  for (const item of items) {
+    let group = groups.find((entry) => entry.title === item.group)
+    if (!group) {
+      group = { title: item.group, items: [] }
+      groups.push(group)
+    }
+    group.items.push({ key: item.key, label: item.label })
+  }
+  return groups
+}
 
-const currentRole = computed(() => roleList.value.find((item) => item.id === activeId.value) ?? roleList.value[0])
+const allKeys = computed(() => modules.value.flatMap((module) => module.items.map((item) => item.key)))
+const roleList = ref<Role[]>([])
+const activeId = ref('')
+
+const currentRole = computed(
+  () => roleList.value.find((item) => item.id === activeId.value) ?? roleList.value[0],
+)
+
+onMounted(async () => {
+  roleList.value = roles.map((item) => ({ ...item, permissions: [...(item.permissions ?? [])] }))
+  activeId.value = roleList.value[0]?.id ?? ''
+  loading.value = true
+  try {
+    modules.value = groupModules(await fetchPermissionModules())
+  } catch (error) {
+    toast.error(`权限模块加载失败：${(error as Error).message}`)
+  } finally {
+    loading.value = false
+  }
+})
 
 function isChecked(key: string): boolean {
   return (currentRole.value?.permissions ?? []).includes(key)
@@ -119,7 +93,7 @@ function onToggle(key: string, event: Event) {
 function selectAll() {
   const role = currentRole.value
   if (!role) return
-  role.permissions = [...allKeys]
+  role.permissions = [...allKeys.value]
   toast.info('已勾选全部权限，请记得保存')
 }
 
@@ -130,20 +104,33 @@ function clearAll() {
   toast.warn('已清空当前角色权限，请记得保存')
 }
 
-function savePermissions() {
+async function savePermissions() {
   const role = currentRole.value
   if (!role) return
-  toast.success(`角色「${role.name}」的 ${role.permissions.length} 项权限已保存`)
+  const ok = await patchRow(
+    '/system/roles',
+    role.id,
+    { permissions: [...role.permissions], description: role.description },
+    [roleList.value, roles],
+    { success: `角色「${role.name}」的 ${role.permissions.length} 项权限已保存，相关用户重新登录后生效` },
+  )
+  if (!ok) return
 }
 
-function saveDescription() {
+async function saveDescription() {
   const role = currentRole.value
   if (!role) return
-  toast.success(`角色「${role.name}」的权限说明已更新`)
+  await patchRow(
+    '/system/roles',
+    role.id,
+    { description: role.description },
+    [roleList.value, roles],
+    { success: `角色「${role.name}」的权限说明已更新` },
+  )
 }
 
 const addOpen = ref(false)
-const addForm = reactive({name: '', code: '', description: ''})
+const addForm = reactive({ name: '', code: '', description: '' })
 
 function openAdd() {
   addForm.name = ''
@@ -152,7 +139,7 @@ function openAdd() {
   addOpen.value = true
 }
 
-function createRole() {
+async function createRole() {
   const name = addForm.name.trim()
   const code = addForm.code.trim().toUpperCase()
   if (!name || !code) {
@@ -163,19 +150,23 @@ function createRole() {
     toast.error(`角色编码 ${code} 已存在`)
     return
   }
-  const id = `R-${String(roleList.value.length + 1).padStart(2, '0')}`
-  const role: Role = {
-    id,
+  const local: Role = {
+    id: '',
     name,
     code,
     members: 0,
     description: addForm.description.trim() || '未填写角色说明',
     permissions: [],
   }
-  roleList.value.push(role)
-  activeId.value = id
+  const saved = await createRow<Role>(
+    '/system/roles',
+    { name, code, members: 0, description: local.description, permissions: [] },
+    [roleList.value, roles],
+    { local, success: (row) => `角色「${row.name}」已创建，请为其分配权限` },
+  )
+  if (!saved) return
+  activeId.value = saved.id
   addOpen.value = false
-  toast.success(`角色「${name}」已创建，请为其分配权限`)
 }
 
 const deleteTarget = ref<Role | null>(null)
@@ -199,13 +190,15 @@ function openDeleteCurrent() {
   if (role) openDelete(role)
 }
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  roleList.value = roleList.value.filter((item) => item.id !== target.id)
+  const ok = await removeRow('/system/roles', target.id, [roleList.value, roles], {
+    success: `角色「${target.name}」已删除`,
+  })
+  if (!ok) return
   activeId.value = roleList.value[0]?.id ?? ''
   deleteTarget.value = null
-  toast.success(`角色「${target.name}」已删除`)
 }
 </script>
 
@@ -243,7 +236,7 @@ function confirmDelete() {
             </span>
           </button>
           <div class="notice notice--brand" style="margin-top: 12px">
-            <span>权限变更保存后对已登录用户即时生效，建议在业务低峰期调整。</span>
+            <span>权限变更保存后对「下次登录」生效（会话里的权限是登录时下发的），建议在业务低峰期调整。</span>
           </div>
         </div>
       </section>

@@ -4,8 +4,14 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { plotName, plots, linkageStrategies as strategiesSeed, linkageLogs as execLogsSeed, cloneRows } from '@/api/store'
-import { nowDateTime } from '@/utils/format'
+import { plotName, plots, linkageStrategies as strategiesSeed, linkageLogs as execLogsSeed, cloneRows, reloadData } from '@/api/store'
+import {
+  createLinkageLog,
+  createLinkageStrategy,
+  deleteLinkageStrategy,
+  updateLinkageStrategy,
+} from '@/api/endpoints'
+import { nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
 
@@ -65,29 +71,42 @@ const execLogs = ref<ExecLog[]>(cloneRows<ExecLog>(execLogsSeed))
 
 const enabledCount = computed(() => strategies.value.filter((item) => item.enabled).length)
 const plotCoverage = computed(() => new Set(strategies.value.map((item) => item.plotId)).size)
-const todayTriggerCount = computed(() => execLogs.value.filter((item) => item.time.startsWith('2026-11-06')).length)
+const todayTriggerCount = computed(() => execLogs.value.filter((item) => item.time.startsWith(today())).length)
 
-function addLog(strategy: string, detail: string, result: '成功' | '失败' = '成功') {
-  execLogs.value.unshift({
+async function addLog(strategy: string, detail: string, result: '成功' | '失败' = '成功') {
+  const row: ExecLog = {
     id: `EL-${Date.now().toString().slice(-6)}`,
     time: nowDateTime(),
     strategy,
     detail,
     result,
-  })
+  }
+  execLogs.value.unshift(row)
   if (execLogs.value.length > 12) {
     execLogs.value = execLogs.value.slice(0, 12)
   }
+  try {
+    await createLinkageLog({ strategy, detail, result })
+  } catch (error) {
+    toast.error(`执行日志写入失败：${(error as Error).message}`)
+  }
 }
 
-function toggleStrategy(strategy: Strategy) {
-  strategy.enabled = !strategy.enabled
-  if (strategy.enabled) {
-    toast.success(`「${strategy.name}」已启用，条件满足时将自动执行`)
-    addLog(strategy.name, '策略启用')
+async function toggleStrategy(strategy: Strategy) {
+  const next = !strategy.enabled
+  try {
+    await updateLinkageStrategy(strategy.id, { enabled: next })
+  } catch (error) {
+    toast.error(`策略状态保存失败：${(error as Error).message}`)
+    return
+  }
+  strategy.enabled = next
+  if (next) {
+    toast.success(`「${strategy.name}」已启用，网关下发待接入`)
+    void addLog(strategy.name, '策略启用')
   } else {
     toast.warn(`「${strategy.name}」已停用，不再触发自动控制`)
-    addLog(strategy.name, '策略停用')
+    void addLog(strategy.name, '策略停用')
   }
 }
 
@@ -131,7 +150,7 @@ function openEdit(strategy: Strategy) {
   formOpen.value = true
 }
 
-function saveStrategy() {
+async function saveStrategy() {
   if (form.name.trim() === '') {
     toast.error('请填写策略名称')
     return
@@ -145,38 +164,45 @@ function saveStrategy() {
     return
   }
 
+  const payload = {
+    name: form.name.trim(),
+    plotId: form.plotId,
+    tempMin: form.tempMin,
+    tempMax: form.tempMax,
+    humidityMin: form.humidityMin,
+    humidityMax: form.humidityMax,
+    soilMin: form.soilMin,
+    action: form.action,
+    window: form.window,
+  }
+
   if (editingId.value) {
     const target = strategies.value.find((item) => item.id === editingId.value)
-    if (target) {
-      target.name = form.name.trim()
-      target.plotId = form.plotId
-      target.tempMin = form.tempMin
-      target.tempMax = form.tempMax
-      target.humidityMin = form.humidityMin
-      target.humidityMax = form.humidityMax
-      target.soilMin = form.soilMin
-      target.action = form.action
-      target.window = form.window
+    try {
+      await updateLinkageStrategy(editingId.value, payload)
+    } catch (error) {
+      toast.error(`策略保存失败：${(error as Error).message}`)
+      return
     }
-    toast.success('联动策略已更新并同步至控制网关')
-    addLog(form.name.trim(), '编辑策略阈值与执行动作')
+    if (target) Object.assign(target, payload)
+    toast.success('联动策略已保存到平台，网关下发待接入')
+    void addLog(payload.name, '编辑策略阈值与执行动作')
   } else {
+    let created: Record<string, unknown>
+    try {
+      created = await createLinkageStrategy(payload)
+    } catch (error) {
+      toast.error(`策略创建失败：${(error as Error).message}`)
+      return
+    }
     strategies.value.unshift({
-      id: `LS-${Date.now().toString().slice(-6)}`,
-      name: form.name.trim(),
-      plotId: form.plotId,
-      tempMin: form.tempMin,
-      tempMax: form.tempMax,
-      humidityMin: form.humidityMin,
-      humidityMax: form.humidityMax,
-      soilMin: form.soilMin,
-      action: form.action,
-      window: form.window,
+      ...payload,
+      id: String(created.id ?? ''),
       enabled: true,
       lastTriggered: '—',
     })
     toast.success('新联动策略已创建并启用')
-    addLog(form.name.trim(), '新建策略并启用')
+    void addLog(payload.name, '新建策略并启用')
   }
 
   formOpen.value = false
@@ -191,14 +217,20 @@ function askDelete(strategy: Strategy) {
   deleteOpen.value = true
 }
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
+  try {
+    await deleteLinkageStrategy(target.id)
+  } catch (error) {
+    toast.error(`策略删除失败：${(error as Error).message}`)
+    return
+  }
   strategies.value = strategies.value.filter((item) => item.id !== target.id)
   deleteOpen.value = false
   deleteTarget.value = null
   toast.success(`策略「${target.name}」已删除`)
-  addLog(target.name, '删除策略')
+  void addLog(target.name, '删除策略')
 }
 
 interface SceneTemplate {
@@ -257,9 +289,35 @@ const sceneTemplates: SceneTemplate[] = [
   },
 ]
 
-function applyTemplate(template: SceneTemplate) {
+/**
+ * 应用场景模板 = 真的新增一条策略。
+ *
+ * 之前这里只往本地数组 unshift 一条、id 由前端 `LS-${Date.now()}` 拼出来，
+ * 刷新就没了，而且与后端发号规则冲突（服务端是 LS-01…），
+ * 再编辑时 PATCH 一个不存在的 id 会 404。
+ */
+async function applyTemplate(template: SceneTemplate) {
+  let created: Record<string, unknown>
+  try {
+    created = await createLinkageStrategy({
+      name: template.name,
+      plotId: template.plotId,
+      tempMin: template.tempMin,
+      tempMax: template.tempMax,
+      humidityMin: template.humidityMin,
+      humidityMax: template.humidityMax,
+      soilMin: template.soilMin,
+      action: template.action,
+      window: template.window,
+      enabled: true,
+      lastTriggered: '—',
+    })
+  } catch (error) {
+    toast.error(`应用模板失败：${(error as Error).message}`)
+    return
+  }
   strategies.value.unshift({
-    id: `LS-${Date.now().toString().slice(-6)}`,
+    id: String(created.id ?? ''),
     name: template.name,
     plotId: template.plotId,
     tempMin: template.tempMin,
@@ -273,11 +331,18 @@ function applyTemplate(template: SceneTemplate) {
     lastTriggered: '—',
   })
   toast.success(`已应用「${template.name}」场景模板，新增策略 1 条`)
-  addLog(template.name, '应用场景模板并启用')
+  void addLog(template.name, '应用场景模板并启用')
 }
 
-function refreshStatus() {
-  toast.info('联动策略状态已刷新，调度引擎运行正常')
+async function refreshStatus() {
+  // 真的重新拉一次策略，而不是只弹「已刷新」
+  try {
+    await reloadData(['linkageStrategies'])
+  } catch (error) {
+    toast.error(`刷新失败：${(error as Error).message}`)
+    return
+  }
+  toast.success('联动策略已从服务端重新加载')
 }
 </script>
 
@@ -286,7 +351,7 @@ function refreshStatus() {
     <PageHeader
       eyebrow="CONTROL · LINKAGE"
       title="自动联动策略"
-      description="基于环境阈值的设备自动联动规则 · 策略由边缘网关本地执行，断网仍可生效"
+      description="基于环境阈值的设备自动联动规则 · 策略保存在平台，网关下发能力待接入"
     >
       <template #actions>
         <button class="btn" type="button" @click="refreshStatus">刷新状态</button>
@@ -388,7 +453,6 @@ function refreshStatus() {
       <section class="card">
         <div class="card__head">
           <div class="card__title">场景模板</div>
-          <span class="tag tag--info">一键应用</span>
         </div>
         <div class="card__body template-grid">
           <div v-for="template in sceneTemplates" :key="template.key" class="template-card">

@@ -117,17 +117,91 @@ export function lngLatToPoint(position: LngLat): MapPoint {
   }
 }
 
-/** 地块边界 → Leaflet 需要的 [lat, lng][] */
+/* ------------------------------------------------------------------ *
+ * 坐标系转换：存储用 WGS84，展示用 GCJ-02
+ *
+ * 为什么必须有这一层：底图是高德瓦片（GCJ-02 火星坐标），而库里所有
+ * lng/lat、绘制结果、第三方对接（GeoJSON）都是 WGS84。直接叠加会让地块
+ * 整体偏移 100~600 米——"看着像"但一核对就错位。因此在「进出地图」的
+ * 唯一两个函数（polygonToLatLngs / latLngsToPolygon）上做转换：
+ *   - 存储层永远是 WGS84（不改历史数据、不影响面积计算与导出）
+ *   - 显示层永远是 GCJ-02（与高德底图对齐）
+ * ------------------------------------------------------------------ */
+
+const GCJ_A = 6378245.0
+const GCJ_EE = 0.00669342162296594323
+
+/** 中国大陆范围外不做偏移（境外无 GCJ-02 加密） */
+function outOfChina(lng: number, lat: number): boolean {
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271
+}
+
+function transformLat(x: number, y: number): number {
+  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x))
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0
+  ret += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0
+  ret += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0
+  return ret
+}
+
+function transformLng(x: number, y: number): number {
+  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x))
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0
+  ret += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0
+  ret += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0
+  return ret
+}
+
+/** WGS84 → GCJ-02（GPS 原始坐标 → 高德/腾讯底图） */
+export function wgs84ToGcj02(position: LngLat): LngLat {
+  if (outOfChina(position.lng, position.lat)) return { ...position }
+  let dLat = transformLat(position.lng - 105.0, position.lat - 35.0)
+  let dLng = transformLng(position.lng - 105.0, position.lat - 35.0)
+  const radLat = (position.lat / 180.0) * Math.PI
+  let magic = Math.sin(radLat)
+  magic = 1 - GCJ_EE * magic * magic
+  const sqrtMagic = Math.sqrt(magic)
+  dLat = (dLat * 180.0) / (((GCJ_A * (1 - GCJ_EE)) / (magic * sqrtMagic)) * Math.PI)
+  dLng = (dLng * 180.0) / ((GCJ_A / sqrtMagic) * Math.cos(radLat) * Math.PI)
+  return { lng: position.lng + dLng, lat: position.lat + dLat }
+}
+
+/**
+ * GCJ-02 → WGS84（高德底图上取到的点 → 入库坐标）。
+ *
+ * 用一步反向近似：先按「把输入当 WGS84」算一次偏移量，再反向减掉。
+ * 残差约 1~2 米，远小于地块尺度（数十米），且不会引入迭代收敛问题。
+ */
+export function gcj02ToWgs84(position: LngLat): LngLat {
+  if (outOfChina(position.lng, position.lat)) return { ...position }
+  const forward = wgs84ToGcj02(position)
+  return {
+    lng: position.lng - (forward.lng - position.lng),
+    lat: position.lat - (forward.lat - position.lat),
+  }
+}
+
+/** 存储坐标（WGS84）→ 地图显示坐标（GCJ-02） */
+export function toDisplay(position: LngLat): LngLat {
+  return wgs84ToGcj02(position)
+}
+
+/** 地图显示坐标（GCJ-02）→ 存储坐标（WGS84） */
+export function fromDisplay(position: LngLat): LngLat {
+  return gcj02ToWgs84(position)
+}
+
+/** 地块边界 → Leaflet 需要的 [lat, lng][]（已转换到 GCJ-02） */
 export function polygonToLatLngs(points: MapPoint[]): Array<[number, number]> {
   return points.map((point) => {
-    const position = pointToLngLat(point)
+    const position = toDisplay(pointToLngLat(point))
     return [position.lat, position.lng]
   })
 }
 
-/** Leaflet [lat, lng][] → 地块边界 */
+/** Leaflet [lat, lng][] → 地块边界（从 GCJ-02 转回 WGS84 再入库） */
 export function latLngsToPolygon(latlngs: Array<[number, number]>): MapPoint[] {
-  return latlngs.map(([lat, lng]) => lngLatToPoint({ lat, lng }))
+  return latlngs.map(([lat, lng]) => lngLatToPoint(fromDisplay({ lat, lng })))
 }
 
 /**

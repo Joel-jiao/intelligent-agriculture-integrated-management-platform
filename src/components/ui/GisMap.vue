@@ -27,6 +27,7 @@ import {
   polygonAreaSqm,
   polygonCentroid,
   polygonToLatLngs,
+  toDisplay,
   type Basemap,
   type DrawnBoundary,
   type SelectionArea,
@@ -137,7 +138,7 @@ let boxStart: L.LatLng | null = null
 let boxRect: L.Rectangle | null = null
 
 const DRAFT_COLOR = '#007aff'
-const TILE_ATTRIBUTION = '底图 &copy; 高德地图 · 云岭智慧农业示范园'
+const TILE_ATTRIBUTION = '底图 &copy; 高德地图'
 
 /* ------------------------------ 初始化 ------------------------------ */
 
@@ -353,7 +354,8 @@ function renderDevices() {
     .forEach((device) => {
       const plot = props.plots.find((item) => item.id === device.plotId)
       if (!plot || plot.polygon.length === 0) return
-      const center = polygonCentroid(plot.polygon)
+      // 形心是存储坐标（WGS84），底图是 GCJ-02，必须先纠偏再落点
+      const center = toDisplay(polygonCentroid(plot.polygon))
       const index = counters[device.plotId] ?? 0
       counters[device.plotId] = index + 1
       const position = L.latLng(center.lat, center.lng)
@@ -390,7 +392,8 @@ function fitAll(animate = true) {
     polygonToLatLngs(plot.polygon).forEach((position) => latlngs.push(position))
   })
   if (latlngs.length === 0) {
-    map.setView(props.center ?? [PARK_CENTER.lat, PARK_CENTER.lng], props.zoom, { animate })
+    const fallback = props.center ?? [PARK_CENTER.lat, PARK_CENTER.lng]
+    map.setView(toDisplay({ lat: fallback[0], lng: fallback[1] }), props.zoom, { animate })
     return
   }
   map.fitBounds(L.latLngBounds(latlngs), { padding: [40, 40], maxZoom: 19, animate })

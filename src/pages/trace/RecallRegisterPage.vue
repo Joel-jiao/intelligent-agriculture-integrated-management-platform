@@ -5,11 +5,14 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { batches, recalls } from '@/api/store'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
+import { batches, recalls, reloadData } from '@/api/store'
 import type { RecallRecord } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow } = useResourceWrite()
 
 const rows = ref<RecallRecord[]>(recalls.map((item) => ({ ...item })))
 
@@ -63,7 +66,7 @@ function openDetail(row: RecallRecord) {
   detailOpen.value = true
 }
 
-function createRecall() {
+async function createRecall() {
   if (!form.batchNo) {
     toast.error('请选择召回批次')
     return
@@ -77,30 +80,47 @@ function createRecall() {
     return
   }
   const batch = selectedBatch.value
-  rows.value.unshift({
-    id: `RC-${String(rows.value.length + 1).padStart(2, '0')}`,
+  // 主键由服务端发号（IdService 的 RC- 号段）；受影响数量取该批次赋码数，而不是重量
+  const payload = {
     batchNo: form.batchNo,
     crop: batch?.crop ?? '未知作物',
     reason: form.reason.trim(),
-    level: form.level === '一级' ? '一级' : '二级',
+    level: (form.level === '一级' ? '一级' : '二级') as '一级' | '二级',
     createdAt: nowDateTime(),
-    affected: batch?.weight ?? 0,
+    affected: batch?.qrCount ?? 0,
     recovered: 0,
-    status: '通知中',
+    status: '通知中' as const,
+  }
+  const created: RecallRecord = { id: '', ...payload }
+  const saved = await createRow<RecallRecord>(ENDPOINTS.recalls, payload, [rows.value, recalls], {
+    success: `批次 ${form.batchNo} 召回登记已创建`,
+    local: created,
+    position: 'prepend',
   })
+  if (!saved) return
   createOpen.value = false
   form.reason = ''
-  toast.success(`批次 ${form.batchNo} 召回登记已创建`)
+  // 后端在同一次请求里已把批次置「已召回」、把该批次单品码置「已作废」
+  const cascaded = saved as unknown as { cascadedBatch?: boolean; cascadedCodes?: number }
+  toast.warn(
+    `已冻结：批次状态 → 已召回${cascaded.cascadedBatch ? '' : '（原本已是召回状态）'}，` +
+      `${cascaded.cascadedCodes ?? 0} 枚单品码 → 已作废`,
+  )
+  void reloadData(['batches'])
 }
 
 function sendNotice(row: RecallRecord) {
-  toast.success(`召回通知已发送：${row.batchNo} · ${formatNumber(row.affected)} 件，正在等待销售终端确认`)
+  toast.warn(`召回通知通道尚未接入，未真正发出通知（批次 ${row.batchNo}，${formatNumber(row.affected)} 件）`)
 }
 
-function completeRecall(row: RecallRecord) {
-  row.recovered = row.affected
-  row.status = '已完成'
-  toast.success(`批次 ${row.batchNo} 召回已完成，回收率 100%`)
+async function completeRecall(row: RecallRecord) {
+  await patchRow(
+    ENDPOINTS.recalls,
+    row.id,
+    { recovered: row.affected, status: '已完成' },
+    [rows.value, recalls],
+    { success: `批次 ${row.batchNo} 召回已完成，回收率 100%` },
+  )
 }
 
 function exportCsv() {
@@ -137,7 +157,7 @@ function exportCsv() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="召回批次" :value="rows.length" unit="批" note="一级召回 1 批 · 二级 2 批" accent />
+      <StatCard label="召回批次" :value="rows.length" unit="批" accent />
       <StatCard label="受影响产品数量" :value="formatNumber(affectedTotal)" unit="件" note="含在售与仓储数量" />
       <StatCard label="已回收数量" :value="formatNumber(recoveredTotal)" unit="件" note="销售终端已确认回收" />
       <StatCard
@@ -145,7 +165,6 @@ function exportCsv() {
         :value="formatNumber(recoveryRate, 1)"
         unit="%"
         note="目标回收率 ≥ 95%"
-        trend="较上周 +6.2%"
       />
     </div>
 

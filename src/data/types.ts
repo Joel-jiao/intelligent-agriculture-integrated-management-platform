@@ -42,6 +42,10 @@ export interface Device {
   protocol: string
   power: number
   battery?: number
+  /** MQTT 上报主题（2026-12-02 新增列） */
+  topic?: string | null
+  /** 采集周期（秒） */
+  collectInterval?: number
 }
 
 export type AlarmLevel = '紧急' | '重要' | '一般'
@@ -153,6 +157,23 @@ export interface SysUser {
   status: '启用' | '停用'
   lastLogin: string
   createdAt: string
+  /** 个人资料（2026-12-01 新增列，可能为 null） */
+  email?: string | null
+  department?: string | null
+  position?: string | null
+  office?: string | null
+  dutyPhone?: string | null
+  bio?: string | null
+  /** 会话超时（分钟），登录时决定令牌有效期 */
+  sessionTimeout?: number
+  notifySms?: boolean
+  notifyWeekly?: boolean
+  notifyAlarm?: boolean
+  /** 监管端：所属单位 / 管辖范围 / 办公地址 / 职责说明 */
+  unit?: string | null
+  jurisdiction?: string | null
+  address?: string | null
+  remark?: string | null
 }
 
 export interface Role {
@@ -308,6 +329,8 @@ export interface SysInfo {
   onlineUsers: number
   mqttMessages: number
   apiCalls: number
+  /** 数据库实时体积（MB），由后端 information_schema 计算；取不到时该字段缺失 */
+  dbSize?: number
 }
 
 export interface QualityCategory {
@@ -348,6 +371,39 @@ export interface TraceDetail {
   plot: string
   scans: number
   inspect: TraceInspect
+  /** 以下字段由后端按批次补齐（2026-12-01 起，不再是单例表原样返回） */
+  plantedAt?: string
+  plotName?: string
+  qrCount?: number
+  weightKg?: number
+  status?: string
+}
+
+/** 单品溯源码：一物一码，扫码次数按码累计 */
+export interface TraceCode {
+  id: string
+  code: string
+  batchNo: string
+  seq: number
+  status: '已赋码' | '已打印' | '已作废'
+  scans: number
+  printedAt: string
+  createdAt: string
+}
+
+/** 扫码溯源结果：详情 + 批次时间线（单次公开请求返回） */
+export interface TraceCodeResult extends TraceDetail {
+  code: string
+  codeScans: number
+  seq: number
+  timeline: TraceTimelineItem[]
+}
+
+/** 权限模块项（角色权限矩阵用，由后端统一下发） */
+export interface PermissionModuleItem {
+  key: string
+  label: string
+  group: string
 }
 
 export interface TraceTimelineItem {
@@ -431,6 +487,10 @@ export interface DictType {
 
 export interface FarmerPlot {
   id: string
+  /** 提交人登录账号：新提交的地块还没有正式地块号，靠它判断归属 */
+  ownerAccount?: string
+  /** 审核通过后回填的正式地块号（plots.id）；历史数据等于 id */
+  plotId?: string
   name: string
   crop: string
   variety: string

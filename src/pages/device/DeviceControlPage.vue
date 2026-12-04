@@ -3,11 +3,14 @@ import { computed, ref } from 'vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
 import { devices as seedDevices, plots, deviceOpRecords as recordsSeed, cloneRows } from '@/api/store'
+import { ENDPOINTS, createControlLog, createDeviceOpRecord } from '@/api/endpoints'
 import type { Device } from '@/data/types'
 import { nowDateTime } from '@/utils/format'
 
 const toast = useToast()
+const { patchRow } = useResourceWrite()
 
 const selectedPlotId = ref(plots[0]?.id ?? '')
 const deviceList = ref<Device[]>(seedDevices.map((item) => ({ ...item })))
@@ -30,9 +33,12 @@ interface OpRecord {
 const records = ref<OpRecord[]>(cloneRows<OpRecord>(recordsSeed))
 let recordSeq = 2
 
+/** 操作流水：先更新内存保证即时反馈，再异步落库（移动端每次动作一条） */
 function appendRecord(text: string) {
   recordSeq += 1
-  records.value.unshift({ id: recordSeq, time: nowDateTime(), text })
+  const row: OpRecord = { id: recordSeq, time: nowDateTime(), text }
+  records.value.unshift(row)
+  void createDeviceOpRecord({ text, time: row.time }).catch(() => undefined)
 }
 
 function onLockChange() {
@@ -86,29 +92,47 @@ function requestStopAll() {
   modalOpen.value = true
 }
 
-function confirmAction() {
+async function confirmAction() {
   if (modalMode.value === 'stopAll') {
     const stopped = filteredDevices.value.filter((item) => item.running)
-    if (stopped.length === 0) {
-      modalOpen.value = false
-      return
+    modalOpen.value = false
+    if (stopped.length === 0) return
+    let ok = 0
+    for (const item of stopped) {
+      const done = await patchRow(
+        ENDPOINTS.devices,
+        item.id,
+        { running: false, lastSeen: nowDateTime() },
+        [deviceList.value, seedDevices],
+        { success: '', silent: true },
+      )
+      if (done) ok += 1
     }
-    stopped.forEach((item) => {
-      item.running = false
-    })
-    appendRecord(`批量停止 ${stopped.length} 台设备`)
-    toast.success(`已停止 ${stopped.length} 台设备`)
+    if (ok === 0) return
+    appendRecord(`批量停止 ${ok} 台设备`)
+    void createControlLog({ device: `${ok} 台设备`, action: '停止', result: '成功' })
+    if (ok < stopped.length) {
+      toast.warn(`已停止 ${ok} 台，${stopped.length - ok} 台保存失败`)
+    } else {
+      toast.success(`已停止 ${ok} 台设备`)
+    }
   } else {
     const device = pendingDevice.value
-    if (!device) {
-      modalOpen.value = false
-      return
-    }
-    device.running = !device.running
-    appendRecord(`${device.name}${device.running ? '启动' : '停止'}指令下发成功`)
-    toast.success(`${device.name}已${device.running ? '启动' : '停止'}`)
+    modalOpen.value = false
+    if (!device) return
+    const nextRunning = !device.running
+    const action = nextRunning ? '启动' : '停止'
+    const ok = await patchRow(
+      ENDPOINTS.devices,
+      device.id,
+      { running: nextRunning, lastSeen: nowDateTime() },
+      [deviceList.value, seedDevices],
+      { success: `${device.name}已${action}` },
+    )
+    if (!ok) return
+    appendRecord(`${device.name}${action}指令已保存`)
+    void createControlLog({ device: device.name, action, result: '成功' })
   }
-  modalOpen.value = false
 }
 </script>
 
@@ -222,7 +246,7 @@ function confirmAction() {
 
     <AppModal v-model="modalOpen" :title="modalTitle">
       <p class="modal-text">{{ modalText }}</p>
-      <p class="modal-hint">指令下发后约 1 秒生效，可在操作记录中查看结果。</p>
+      <p class="modal-hint">确认后指令将写入设备状态，真实网关回执能力待接入。</p>
       <template #footer>
         <button class="mobile-btn mobile-btn--ghost" type="button" @click="modalOpen = false">取消</button>
         <button class="mobile-btn" type="button" @click="confirmAction">确认执行</button>

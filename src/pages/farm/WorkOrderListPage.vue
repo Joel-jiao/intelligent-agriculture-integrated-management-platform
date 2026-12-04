@@ -6,11 +6,14 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { findPlot, plots, users, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
-import { buildCsv, downloadText, nowDateTime, pad } from '@/utils/format'
+import { buildCsv, dateTimeOffset, downloadText, nowDateTime, pad } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow } = useResourceWrite()
 
 const plotsForForm = plots
 const orderList = ref<WorkOrder[]>(seedWorkOrders.map((item) => ({ ...item })))
@@ -83,7 +86,7 @@ const form = ref({
   plot: 'P-01',
   type: '植株管理',
   assignee: farmers.value[0]?.name ?? '',
-  deadline: '2026-11-07 18:00',
+  deadline: dateTimeOffset(1, '18:00'),
   priority: '中',
   requirement: '',
 })
@@ -104,14 +107,14 @@ function openCreate() {
     plot: 'P-01',
     type: '植株管理',
     assignee: farmers.value[0]?.name ?? '',
-    deadline: '2026-11-07 18:00',
+    deadline: dateTimeOffset(1, '18:00'),
     priority: '中',
     requirement: '',
   }
   modalOpen.value = true
 }
 
-function submitOrder() {
+async function submitOrder() {
   if (!form.value.title.trim()) {
     toast.warn('请填写工单任务标题')
     return
@@ -137,32 +140,48 @@ function submitOrder() {
     progress: 0,
     requirement: form.value.requirement.trim() || '按现场实际情况执行，作业完成后上传照片并提交验收。',
   }
-  orderList.value.unshift(created)
+  const saved = await createRow(ENDPOINTS.workOrders, created, [orderList.value, seedWorkOrders], {
+    success: (row) => `工单 ${row.id} 已创建并派发给 ${row.assignee}`,
+    local: created,
+    position: 'prepend',
+  })
+  if (!saved) return
   page.value = 1
   modalOpen.value = false
-  toast.success(`工单 ${created.id} 已创建并派发给 ${created.assignee}`)
 }
 
-function acceptOrder(order: WorkOrder) {
-  order.status = '进行中'
-  order.progress = Math.max(order.progress, 10)
-  toast.success(`工单 ${order.id} 已接单，请按作业要求执行`)
+async function acceptOrder(order: WorkOrder) {
+  await patchRow(
+    ENDPOINTS.workOrders,
+    order.id,
+    { status: '进行中', progress: Math.max(order.progress, 10) },
+    [orderList.value, seedWorkOrders],
+    { success: `工单 ${order.id} 已接单，请按作业要求执行` },
+  )
 }
 
 function urgeOrder(order: WorkOrder) {
-  toast.info(`已向 ${order.assignee} 发送催办提醒，截止 ${order.deadline}`)
+  toast.warn(`催办通知通道尚未接入，未向 ${order.assignee} 发送提醒（截止 ${order.deadline}）`)
 }
 
-function submitOrderForReview(order: WorkOrder) {
-  order.status = '待验收'
-  order.progress = 100
-  toast.success(`工单 ${order.id} 已提交验收，等待管理员确认`)
+async function submitOrderForReview(order: WorkOrder) {
+  await patchRow(
+    ENDPOINTS.workOrders,
+    order.id,
+    { status: '待验收', progress: 100 },
+    [orderList.value, seedWorkOrders],
+    { success: `工单 ${order.id} 已提交验收，等待管理员确认` },
+  )
 }
 
-function approveOrder(order: WorkOrder) {
-  order.status = '已完成'
-  order.progress = 100
-  toast.success(`工单 ${order.id} 验收通过，已归档`)
+async function approveOrder(order: WorkOrder) {
+  await patchRow(
+    ENDPOINTS.workOrders,
+    order.id,
+    { status: '已完成', progress: 100 },
+    [orderList.value, seedWorkOrders],
+    { success: `工单 ${order.id} 验收通过，已归档` },
+  )
 }
 
 function exportOrders() {
@@ -196,11 +215,11 @@ function exportOrders() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="工单总数" :value="statusCounts.total" unit="单" note="本月累计派发 9 单" trend="+12.5% 环比" />
-      <StatCard label="待接单" :value="statusCounts.pending" unit="单" note="超时未接单将自动提醒" trend="需关注" :trend-up="false" accent />
-      <StatCard label="进行中" :value="statusCounts.doing" unit="单" note="田间作业执行中" trend="按时率 96%" />
-      <StatCard label="待验收" :value="statusCounts.reviewing" unit="单" note="等待管理员确认" trend="平均 2.4 小时" />
-      <StatCard label="已完成" :value="statusCounts.done" unit="单" note="已完成并归档的工单" trend="完成率 25%" />
+      <StatCard label="工单总数" :value="statusCounts.total" unit="单" />
+      <StatCard label="待接单" :value="statusCounts.pending" unit="单" note="超时未接单将自动提醒" accent />
+      <StatCard label="进行中" :value="statusCounts.doing" unit="单" note="田间作业执行中" />
+      <StatCard label="待验收" :value="statusCounts.reviewing" unit="单" note="等待管理员确认" />
+      <StatCard label="已完成" :value="statusCounts.done" unit="单" :note="`完成率 ${statusCounts.total ? Math.round((statusCounts.done / statusCounts.total) * 100) : 0}%`" />
     </div>
 
     <section class="card">
@@ -342,7 +361,7 @@ function exportOrders() {
         </label>
         <label class="field">
           <span class="field__label">截止时间</span>
-          <input v-model="form.deadline" class="input" type="text" placeholder="2026-11-07 18:00" />
+          <input v-model="form.deadline" class="input" type="text" :placeholder="dateTimeOffset(1, '18:00')" />
         </label>
         <label class="field">
           <span class="field__label">优先级</span>

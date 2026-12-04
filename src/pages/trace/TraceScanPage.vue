@@ -3,7 +3,8 @@ import { ref } from 'vue'
 import QrCode from '@/components/ui/QrCode.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { findPlot, plots } from '@/api/store'
+import { submitTraceScan } from '@/api/endpoints'
+import { findPlot, plots, reloadData } from '@/api/store'
 import { nowDateTime, today } from '@/utils/format'
 
 type Grade = '特级' | '一级' | '二级'
@@ -12,12 +13,7 @@ type Result = '合格' | '不合格'
 const toast = useToast()
 
 const scannedCode = ref('')
-
-function scanCode() {
-  const suffix = String(Math.floor(Math.random() * 9000) + 1000)
-  scannedCode.value = `B20261106-${suffix}`
-  toast.success(`扫码成功，已生成溯源码 ${scannedCode.value}`)
-}
+const submitting = ref(false)
 
 const form = ref({
   plotId: plots[0]?.id ?? '',
@@ -58,11 +54,15 @@ interface TraceRecord {
 const records = ref<TraceRecord[]>([])
 let recordSeq = 0
 
-function submitRecord() {
-  if (!scannedCode.value) {
-    toast.warn('请先模拟扫码生成溯源码')
-    return
-  }
+/**
+ * 提交录入：采收记录 + 溯源批次由后端在同一事务内写入。
+ *
+ * 此前是两次独立 POST，中间失败会留下「有采收、没批次」的孤儿数据，
+ * 而溯源页按批次查，等于这条采收永远追溯不到。
+ * 批次状态与赋码数也不再由前端声明（否则可以伪造「已赋码」）。
+ */
+async function submitRecord() {
+  if (submitting.value) return
   const raw = form.value.weight.trim()
   const weight = Number(raw)
   if (raw === '' || !Number.isFinite(weight) || weight <= 0) {
@@ -74,18 +74,40 @@ function submitRecord() {
     toast.warn('请选择有效的地块')
     return
   }
+  const crop = form.value.crop || plot.crop
+  submitting.value = true
+  let batchNo = scannedCode.value.trim()
+  try {
+    const result = await submitTraceScan({
+      plotId: plot.id,
+      crop,
+      variety: plot.variety,
+      weight: Math.round(weight),
+      grade: form.value.grade,
+      batchNo,
+    })
+    // 服务端可能在撞号时换号，提示与记录都以真实批次号为准
+    batchNo = result.batch?.batchNo ?? batchNo
+    await reloadData(['batches', 'harvests'])
+  } catch (error) {
+    toast.error(`录入失败：${(error as Error).message}`)
+    submitting.value = false
+    return
+  }
+  submitting.value = false
   recordSeq += 1
   records.value.unshift({
     id: recordSeq,
-    code: scannedCode.value,
+    code: batchNo,
     plot: plot.name,
-    crop: form.value.crop || plot.crop,
+    crop,
     weight: `${weight} kg`,
     grade: form.value.grade,
     result: form.value.result,
     time: nowDateTime(),
   })
-  toast.success(`录入成功，溯源码 ${scannedCode.value} 已同步溯源档案`)
+  scannedCode.value = batchNo
+  toast.success(`录入成功，批次 ${batchNo} 已进入待赋码队列`)
   form.value.weight = ''
   form.value.remark = ''
   photoName.value = ''
@@ -106,19 +128,19 @@ function submitRecord() {
       <div class="scan-head">
         <span class="mobile-icon">码</span>
         <div>
-          <div class="scan-title">扫描产品追溯码</div>
-          <div class="scan-desc">扫描包装上的批次码，自动生成新的溯源码并关联地块档案</div>
+          <div class="scan-title">扫描 / 输入批次码</div>
+          <div class="scan-desc">扫描包装条码或手动输入批次号，提交后由后端写入批次并关联地块档案</div>
         </div>
       </div>
-      <button class="mobile-btn mobile-btn--full scan-btn" type="button" @click="scanCode">
-        {{ scannedCode ? '重新模拟扫码' : '模拟扫码' }}
-      </button>
+      <label class="mobile-field scan-field">
+        <span>批次号</span>
+        <input v-model="scannedCode" type="text" placeholder="可扫码枪输入，留空则由后端生成" />
+      </label>
       <div v-if="scannedCode" class="code-box">
-        <span>本次溯源码</span>
+        <span>本次批次号</span>
         <b class="font-num">{{ scannedCode }}</b>
         <small>已关联 {{ form.crop || '当前地块作物' }} · {{ findPlot(form.plotId)?.name ?? '园区地块' }}</small>
       </div>
-      <p v-else class="scan-hint">演示环境点击按钮即生成 B20261106-xxxx 格式的溯源码</p>
     </section>
 
     <section v-if="scannedCode" class="mobile-section">
@@ -177,6 +199,7 @@ function submitRecord() {
           <input class="upload-input" type="file" accept="image/*" @change="onPhotoChange" />
           <span>{{ photoName ? `已选择：${photoName}` : '拍照上传现场照片' }}</span>
         </label>
+        <p class="upload-note">仅记录文件名，二进制未上传</p>
 
         <p class="sync-note">录入后自动同步溯源档案，并生成对应批次的扫码查询记录。</p>
 
@@ -260,7 +283,7 @@ function submitRecord() {
   color: var(--muted);
 }
 
-.scan-btn {
+.scan-field {
   margin-top: 13px;
 }
 
@@ -296,6 +319,12 @@ function submitRecord() {
 .scan-hint {
   margin-top: 9px;
   font-size: 10.5px;
+  color: var(--faint);
+}
+
+.upload-note {
+  margin-top: 4px;
+  font-size: 10px;
   color: var(--faint);
 }
 

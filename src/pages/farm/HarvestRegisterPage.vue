@@ -6,11 +6,14 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { harvests as seedHarvests, plots, plotName, users } from '@/api/store'
 import type { HarvestRecord } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, pad, today } from '@/utils/format'
+import { buildCsv, downloadText, formatNumber, nowDateTime, pad, today } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow } = useResourceWrite()
 
 const harvestList = ref<HarvestRecord[]>(seedHarvests.map((item) => ({ ...item })))
 const seq = ref(7)
@@ -25,7 +28,7 @@ const form = ref({
   plot: plots[0]?.id ?? '',
   weight: '',
   grade: '一级',
-  harvestedAt: '2026-11-06 10:30',
+  harvestedAt: nowDateTime(),
   operator: operators.value[0] ?? '',
   note: '',
 })
@@ -71,7 +74,7 @@ const gradeSegments = computed(() => [
   { label: '二级', value: harvestList.value.filter((item) => item.grade === '二级').length, color: '#7ba6d9' },
 ])
 
-function submitHarvest() {
+async function submitHarvest() {
   const weight = Number(form.value.weight)
   if (!form.value.plot) {
     toast.warn('请选择采收地块')
@@ -90,16 +93,20 @@ function submitHarvest() {
     batchNo: batchNo.value,
     plot: form.value.plot,
     crop: crop.value,
-    weight,
+    weight: Math.round(weight),
     grade: form.value.grade as HarvestRecord['grade'],
     harvestedAt: form.value.harvestedAt.trim(),
     operator: form.value.operator,
     status: '待入库',
   }
-  harvestList.value.unshift(record)
+  const saved = await createRow(ENDPOINTS.harvests, record, [harvestList.value, seedHarvests], {
+    success: `批次 ${record.batchNo} 登记成功，采收 ${formatNumber(record.weight)} kg`,
+    local: record,
+    position: 'prepend',
+  })
+  if (!saved) return
   seq.value += 1
   page.value = 1
-  toast.success(`批次 ${record.batchNo} 登记成功，采收 ${formatNumber(weight)} kg`)
   form.value.weight = ''
   form.value.note = ''
 }
@@ -110,9 +117,14 @@ function resetForm() {
   form.value.grade = '一级'
 }
 
-function storeRecord(record: HarvestRecord) {
-  record.status = '已入库'
-  toast.success(`批次 ${record.batchNo} 已标记入库`)
+async function storeRecord(record: HarvestRecord) {
+  await patchRow(
+    ENDPOINTS.harvests,
+    record.id,
+    { status: '已入库' },
+    [harvestList.value, seedHarvests],
+    { success: `批次 ${record.batchNo} 已标记入库` },
+  )
 }
 
 function exportRecords() {
@@ -144,9 +156,9 @@ function exportRecords() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="今日采收重量" :value="formatNumber(todayWeight)" unit="kg" note="按采收时间统计今日累计" trend="较昨日 +12%" />
-      <StatCard label="待入库批次" :value="pendingCount" unit="批" note="需尽快完成冷库入库" trend="需处理" :trend-up="false" accent />
-      <StatCard label="已入库批次" :value="storedCount" unit="批" :note="`累计采收 ${formatNumber(totalWeight)} kg`" trend="入库率 92%" />
+      <StatCard label="今日采收重量" :value="formatNumber(todayWeight)" unit="kg" note="按采收时间统计今日累计" />
+      <StatCard label="待入库批次" :value="pendingCount" unit="批" note="需尽快完成冷库入库" accent />
+      <StatCard label="已入库批次" :value="storedCount" unit="批" :note="`累计采收 ${formatNumber(totalWeight)} kg`" />
     </div>
 
     <div class="grid grid--main">
@@ -183,7 +195,7 @@ function exportRecords() {
             </label>
             <label class="field">
               <span class="field__label">采收时间</span>
-              <input v-model="form.harvestedAt" class="input" type="text" placeholder="2026-11-06 10:30" />
+              <input v-model="form.harvestedAt" class="input" type="text" :placeholder="`${today()} 10:30`" />
             </label>
             <label class="field">
               <span class="field__label">操作人</span>

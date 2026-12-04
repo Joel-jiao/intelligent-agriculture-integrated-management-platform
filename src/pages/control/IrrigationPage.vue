@@ -3,15 +3,18 @@ import { computed, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { cloneRows, irrigationPlots as irrigationPlotsSeed, irrigationSummary, plots } from '@/api/store'
+import { cloneRows, irrigationPlots as irrigationPlotsSeed, irrigationSummary, plots, reloadData } from '@/api/store'
+import { updateIrrigationPlot, updateIrrigationSummary } from '@/api/endpoints'
 import type { Plot } from '@/data/types'
-import { formatNumber } from '@/utils/format'
+import { formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 
 type IrrigationStatus = '正常' | '运行中' | '待灌溉' | '已停止'
 
 interface IrrigationPlot {
+  /** 灌溉记录主键：写接口按它定位 */
+  id: string
   plot: Plot
   moisture: number
   planned: number
@@ -37,6 +40,7 @@ const cards = reactive<IrrigationPlot[]>(
       const plot = plots.find((item) => item.id === row.plotId)
       if (!plot) return null
       return {
+        id: row.id,
         plot,
         moisture: row.moisture,
         planned: row.planned,
@@ -47,9 +51,9 @@ const cards = reactive<IrrigationPlot[]>(
     .filter((item): item is IrrigationPlot => item !== null),
 )
 
-const todayWater = irrigationSummary.todayWater
-const todayArea = irrigationSummary.todayArea
-const savingRate = irrigationSummary.savingRate
+const todayWater = computed(() => irrigationSummary.todayWater)
+const todayArea = computed(() => irrigationSummary.todayArea)
+const savingRate = computed(() => irrigationSummary.savingRate)
 const runningCount = computed(() => cards.filter((item) => item.status === '运行中').length)
 
 function moistureTone(moisture: number): 'ok' | 'warn' | 'danger' {
@@ -64,23 +68,66 @@ function moistureLabel(moisture: number): string {
   return '正常'
 }
 
-function start(item: IrrigationPlot) {
+/**
+ * 保存灌溉计划。
+ *
+ * 之前这个按钮叫「同步计划」，点了只弹一句「已同步至网关，夜间时段自动执行」——
+ * 实际上既没有调用接口，也没有网关协议实现。现在真的把各地块计划量写回库，
+ * 并明确告知「下发能力待接入」，不再暗示已经下发给设备。
+ */
+async function syncPlans() {
+  try {
+    for (const item of cards) {
+      await updateIrrigationPlot(item.id, { planned: item.planned })
+    }
+  } catch (error) {
+    toast.error(`灌溉计划保存失败：${(error as Error).message}`)
+    return
+  }
+  void reloadData(['irrigationPlots'])
+  toast.success('灌溉计划已保存到平台；网关下发能力待接入')
+}
+
+async function start(item: IrrigationPlot) {
   if (item.plot.status === '休耕') {
     toast.warn(`${item.plot.name} 处于休耕期，无需灌溉`)
     return
   }
+  // lastRun 是 DATETIME 列，必须带日期。此前用 nowTime() 只给 HH:mm:ss，
+  // 严格模式下 MySQL 会拒写（Incorrect datetime value），按钮直接 400。
+  const stamp = nowDateTime()
+  try {
+    await updateIrrigationPlot(item.id, { status: '运行中', lastRun: stamp })
+    await updateIrrigationSummary({
+      todayWater: (irrigationSummary.todayWater ?? 0) + item.planned,
+      todayArea: Number(((irrigationSummary.todayArea ?? 0) + item.plot.area).toFixed(2)),
+    })
+  } catch (error) {
+    toast.error(`灌溉指令下发失败：${(error as Error).message}`)
+    return
+  }
   item.status = '运行中'
-  item.lastRun = '刚刚'
+  // 写的是刚落到库里的真实时间戳；此前这里填 '刚刚'，页面显示的就不是库里的值。
+  item.lastRun = stamp
+  void reloadData(['irrigationSummary'])
   toast.success(`${item.plot.name} 已下发灌溉指令，计划灌溉 ${item.planned} m³`)
 }
 
-function stop(item: IrrigationPlot) {
+async function stop(item: IrrigationPlot) {
   if (item.status !== '运行中') {
     toast.info(`${item.plot.name} 当前没有运行中的灌溉任务`)
     return
   }
+  const stamp = nowDateTime()
+  try {
+    await updateIrrigationPlot(item.id, { status: '已停止', lastRun: stamp })
+  } catch (error) {
+    toast.error(`停止灌溉失败：${(error as Error).message}`)
+    return
+  }
   item.status = '已停止'
-  toast.warn(`${item.plot.name} 灌溉已停止，本次用水将计入今日统计`)
+  item.lastRun = stamp
+  toast.warn(`${item.plot.name} 灌溉已停止，本次用水已计入今日统计`)
 }
 
 const planOpen = ref(false)
@@ -94,20 +141,46 @@ function openPlan(item: IrrigationPlot) {
   planOpen.value = true
 }
 
-function savePlan() {
-  if (!editing.value) return
-  editing.value.planned = planForm.planned
+async function savePlan() {
+  const target = editing.value
+  if (!target) return
+  if (!Number.isFinite(planForm.planned) || planForm.planned < 0) {
+    toast.error('计划灌溉量需为不小于 0 的数字')
+    return
+  }
+  try {
+    await updateIrrigationPlot(target.id, { planned: planForm.planned })
+  } catch (error) {
+    toast.error(`灌溉计划保存失败：${(error as Error).message}`)
+    return
+  }
+  target.planned = planForm.planned
   planOpen.value = false
-  toast.success(`${editing.value.plot.name} 的灌溉计划已更新为 ${planForm.planned} m³ / ${planForm.duration} 分钟`)
+  toast.success(`${target.plot.name} 的灌溉计划已更新为 ${planForm.planned} m³ / ${planForm.duration} 分钟`)
 }
 
+/** 后端 DATETIME 返回 `yyyy-MM-dd HH:mm:ss`，队列里只展示时刻；空值给占位符 */
+function lastRunLabel(value: string): string {
+  if (!value) return '—'
+  return value.length >= 16 ? value.slice(11, 16) : value
+}
+
+/**
+ * 任务队列：只有「运行中」与「待灌溉」两段，全部由后端 irrigationPlots 派生。
+ *
+ * 这里曾追加两条写死的周期任务（「1号智能大棚 · 明晨 06:00 定时灌溉」「露天 B 区稻田 ·
+ * 11-07 08:30 定时灌溉」）。库里既没有定时任务表也没有排程接口，它们只是把队列条数和
+ * KPI 计数撑起来的常量，已删除（见 worklog 2026-12-03_0849-irrigation-queue-hardcode）。
+ * 同时删掉「剩余约 N 分钟」——那是按「计划量 ÷ 4」猜的，全库无流量/流速字段可算，
+ * 改为展示真实的最近灌溉时刻。
+ */
 const queue = computed(() => [
   ...cards
     .filter((item) => item.status === '运行中')
     .map((item) => ({
       key: `run-${item.plot.id}`,
       title: `${item.plot.name} · 灌溉中`,
-      meta: `剩余约 ${Math.max(4, Math.round(item.planned / 4))} 分钟 · 目标 ${item.planned} m³`,
+      meta: `目标 ${item.planned} m³ · 最近灌溉 ${lastRunLabel(item.lastRun)}`,
       tone: 'ok' as const,
     })),
   ...cards
@@ -118,8 +191,6 @@ const queue = computed(() => [
       meta: `土壤水分 ${item.moisture}% · 计划 ${item.planned} m³`,
       tone: 'warn' as const,
     })),
-  { key: 'plan-01', title: '1号智能大棚 · 明晨 06:00 定时灌溉', meta: '周期任务 · 预计用水 26 m³', tone: 'mute' as const },
-  { key: 'plan-02', title: '露天 B 区稻田 · 11-07 08:30 定时灌溉', meta: '周期任务 · 预计用水 42 m³', tone: 'mute' as const },
 ])
 </script>
 
@@ -128,8 +199,8 @@ const queue = computed(() => [
     <PageHeader title="灌溉控制" description="按地块查看土壤水分、计划灌溉量与任务队列，支持远程启停与计划调整">
       <template #actions>
         <RouterLink class="btn" to="/control/device">设备控制台</RouterLink>
-        <button class="btn btn--primary" type="button" @click="toast.success('灌溉计划已同步至网关，夜间时段自动执行')">
-          同步计划
+        <button class="btn" type="button" @click="syncPlans">
+          保存计划
         </button>
       </template>
     </PageHeader>
@@ -219,19 +290,9 @@ const queue = computed(() => [
                 <div class="task-item__meta">{{ task.meta }}</div>
               </div>
             </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">用水提示</div>
-          </div>
-          <div class="card__body">
-            <div class="notice notice--brand">
-              3 号黄瓜棚土壤水分偏低，建议在 10:00 前完成一次 24 m³ 的滴灌。
-            </div>
-            <div class="notice" style="margin-top: 8px">
-              夜间灌溉改为清晨时段，可减少蒸发损耗约 5%。
+            <div v-if="queue.length === 0" class="empty" style="padding: 24px 8px">
+              <span class="empty__mark">空</span>
+              <span>当前没有运行中或待灌溉的任务</span>
             </div>
           </div>
         </section>

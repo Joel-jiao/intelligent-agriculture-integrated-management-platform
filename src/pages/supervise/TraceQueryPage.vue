@@ -63,7 +63,7 @@ function search() {
     toast.warn('未匹配到溯源批次，请更换溯源码或作物')
     return
   }
-  toast.success(`查询完成，共匹配 ${resultRows.value.length} 个批次`)
+  toast.info(`查询完成，共匹配 ${resultRows.value.length} 个批次`)
 }
 
 function resetFilters() {
@@ -96,7 +96,7 @@ function exportCsv() {
     '辖区溯源批次台账_20261106.csv',
     buildCsv(['批次号', '地块', '作物', '采收日期', '重量(kg)', '等级', '赋码数', '扫码数', '状态'], rows),
   )
-  toast.success(`已导出 ${rows.length} 条溯源批次台账`)
+  toast.info(`已导出 ${rows.length} 条溯源批次台账`)
 }
 
 function statusTone(status: string): Tone {

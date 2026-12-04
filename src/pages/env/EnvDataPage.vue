@@ -3,8 +3,8 @@ import { computed, ref } from 'vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { devices, envLabels, envSeries, plots } from '@/api/store'
-import { formatNumber, nowDateTime } from '@/utils/format'
+import { devices, envLabels, envSeries, plots, reloadData } from '@/api/store'
+import { nowDateTime } from '@/utils/format'
 
 type MetricKey = 'temperature' | 'humidity'
 
@@ -16,38 +16,40 @@ const plotDevices = computed(() => devices.filter((item) => item.plotId === sele
 const onlineCount = computed(() => plotDevices.value.filter((item) => item.status === '在线').length)
 
 const activeMetric = ref<MetricKey>('temperature')
-const updatedAt = ref('2026-11-06 09:42')
+const updatedAt = ref(nowDateTime())
 
-const live = ref({
-  temperature: [...envSeries.temperature],
-  humidity: [...envSeries.humidity],
-  soilTemperature: [...envSeries.soilTemperature],
-  soilMoisture: [...envSeries.soilMoisture],
-  co2: [...envSeries.co2],
-  light: [...envSeries.light],
-  ph: [...envSeries.ph],
-})
+const live = computed(() => ({
+  temperature: envSeries.temperature,
+  humidity: envSeries.humidity,
+  soilTemperature: envSeries.soilTemperature,
+  soilMoisture: envSeries.soilMoisture,
+  co2: envSeries.co2,
+  light: envSeries.light,
+  ph: envSeries.ph,
+}))
 
-function lastValue(list: number[], fallback: number): number {
-  return list[list.length - 1] ?? fallback
+function lastValue(list: number[], digits = 0): string {
+  const value = list[list.length - 1]
+  if (value === undefined) return '—'
+  return digits > 0 ? value.toFixed(digits) : String(Math.round(value))
 }
 
 const gauges = computed(() => [
   {
     label: '空气温度',
-    value: lastValue(live.value.temperature, 26).toFixed(1),
+    value: lastValue(live.value.temperature, 1),
     unit: '℃',
     note: '适宜范围 18-30℃',
   },
   {
     label: '空气湿度',
-    value: String(lastValue(live.value.humidity, 68)),
+    value: lastValue(live.value.humidity),
     unit: '%',
     note: '适宜范围 55-85%',
   },
   {
     label: '土壤湿度',
-    value: String(lastValue(live.value.soilMoisture, 50)),
+    value: lastValue(live.value.soilMoisture),
     unit: '%',
     note: '适宜范围 45-65%',
   },
@@ -68,31 +70,21 @@ const chartSeries = computed(() =>
 const chartUnit = computed(() => (activeMetric.value === 'temperature' ? ' ℃' : ' %'))
 
 const indicators = computed(() => [
-  { label: 'CO₂ 浓度', value: formatNumber(lastValue(live.value.co2, 440)), unit: 'ppm', note: '适宜 450-600 ppm' },
-  { label: '光照强度', value: formatNumber(lastValue(live.value.light, 0)), unit: 'lux', note: '正午峰值 6080 lux' },
+  { label: 'CO₂ 浓度', value: lastValue(live.value.co2), unit: 'ppm', note: '适宜 450-600 ppm' },
+  { label: '光照强度', value: lastValue(live.value.light), unit: 'lux', note: '适宜 3000-12000 lux' },
   {
     label: '土壤温度',
-    value: lastValue(live.value.soilTemperature, 22).toFixed(1),
+    value: lastValue(live.value.soilTemperature, 1),
     unit: '℃',
     note: '根区适宜 20-28℃',
   },
-  { label: '土壤 pH', value: lastValue(live.value.ph, 6.4).toFixed(1), unit: 'pH', note: '适宜 6.0-7.0' },
+  { label: '土壤 pH', value: lastValue(live.value.ph, 1), unit: 'pH', note: '适宜 6.0-7.0' },
 ])
 
-function refresh() {
-  live.value.temperature = live.value.temperature.map(
-    (value) => Math.round((value + (Math.random() - 0.5) * 1.2) * 10) / 10,
-  )
-  live.value.humidity = live.value.humidity.map((value) => Math.round(value + (Math.random() - 0.5) * 3))
-  live.value.soilMoisture = live.value.soilMoisture.map((value) => Math.round(value + (Math.random() - 0.5) * 2))
-  live.value.soilTemperature = live.value.soilTemperature.map(
-    (value) => Math.round((value + (Math.random() - 0.5) * 0.8) * 10) / 10,
-  )
-  live.value.co2 = live.value.co2.map((value) => Math.round(value + (Math.random() - 0.5) * 8))
-  live.value.light = live.value.light.map((value) => (value > 0 ? Math.round(value + (Math.random() - 0.5) * 80) : 0))
-  live.value.ph = live.value.ph.map((value) => Math.round((value + (Math.random() - 0.5) * 0.1) * 10) / 10)
+async function refresh() {
+  await reloadData(['envSeries', 'devices'])
   updatedAt.value = nowDateTime()
-  toast.success('环境监测数据已刷新至最新时刻')
+  toast.info('已重新拉取后端监测数据')
 }
 </script>
 

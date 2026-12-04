@@ -1,8 +1,20 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+/**
+ * 公开溯源 H5。
+ *
+ * 2026-12-01 改造：
+ *  - 数据来源从「匿名拉全量批次 + 前端按 batchNo 匹配」改为「按单品码请求一条」
+ *    （GET /trace/codes/{code}），后端同时累加扫码次数；
+ *  - 后端已收窄公开面，未登录不再能下载地块/检测/召回全表；
+ *  - 码不存在时直接跳失效页，不再回退展示某个示例批次。
+ */
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import QrCode from '@/components/ui/QrCode.vue'
-import { batches, findPlot, inspections, park, plotName, traceDetail, traceTimeline } from '@/api/store'
+import { fetchTraceByCode } from '@/api/endpoints'
+import { ApiError } from '@/api/http'
+import { park } from '@/api/store'
+import type { TraceCodeResult } from '@/data/types'
 import { formatNumber } from '@/utils/format'
 
 interface TraceDisplay {
@@ -29,82 +41,91 @@ const router = useRouter()
 const code = computed(() => {
   const raw = route.params.code
   const value = Array.isArray(raw) ? raw[0] : raw
-  return value ?? ''
+  return (value ?? '').trim()
 })
 
-const matchedBatch = computed(() => {
-  const value = code.value.trim()
-  if (!value) return undefined
-  const stripped = value.replace(/^TRACE-/i, '')
-  return batches.find((item) => item.batchNo === value || item.batchNo === stripped)
-})
+const result = ref<TraceCodeResult | null>(null)
+const loading = ref(false)
 
-// 数据加载完成后仍无匹配批次 → 跳转 404（失效/不存在的溯源码不再回退展示示例批次）
-watch(
-  () => [batches.length, matchedBatch.value] as const,
-  ([count, batch]) => {
-    if (count > 0 && !batch) {
+async function load() {
+  const value = code.value
+  if (!value) {
+    router.replace({ name: 'error', query: { code: '404' } })
+    return
+  }
+  loading.value = true
+  try {
+    result.value = await fetchTraceByCode(value)
+  } catch (error) {
+    // 404 = 码不存在 / 已作废；其余错误也按失效处理，避免公开页出现技术报错
+    if (error instanceof ApiError && error.status === 404) {
       router.replace({ name: 'error', query: { code: '404' } })
+    } else {
+      router.replace({ name: 'error', query: { code: '500' } })
     }
-  },
-  { immediate: true },
-)
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(code, load, { immediate: true })
 
 const display = computed<TraceDisplay>(() => {
-  const batch = matchedBatch.value ?? batches.find((item) => item.batchNo === traceDetail.batchNo)
-  if (batch) {
-    const plot = findPlot(batch.plot)
+  const data = result.value
+  if (!data) {
     return {
-      batchNo: batch.batchNo,
-      crop: batch.crop,
-      variety: batch.variety,
-      origin: `${park.name} · ${plot?.name ?? plotName(batch.plot)}`,
-      grade: batch.grade,
-      weightText: `${formatNumber(batch.weight)} kg`,
-      harvestedAt: batch.harvestedAt,
-      plantedAt: batch.plantedAt,
-      farmer: plot?.manager ?? traceDetail.farmer,
-      plotName: plot?.name ?? plotName(batch.plot),
-      plotCode: batch.plot,
-      scans: batch.scans,
-      qrCount: batch.qrCount,
-      status: batch.status,
-      certified: true,
+      batchNo: '',
+      crop: '加载中',
+      variety: '',
+      origin: '',
+      grade: '—',
+      weightText: '—',
+      harvestedAt: '—',
+      plantedAt: '—',
+      farmer: '—',
+      plotName: '—',
+      plotCode: '—',
+      scans: 0,
+      qrCount: 0,
+      status: '—',
+      certified: false,
     }
   }
   return {
-    batchNo: traceDetail.batchNo,
-    crop: traceDetail.crop,
-    variety: traceDetail.variety,
-    origin: traceDetail.origin,
-    grade: traceDetail.grade,
-    weightText: traceDetail.weight,
-    harvestedAt: traceDetail.harvestedAt,
-    plantedAt: '2026-07-26',
-    farmer: traceDetail.farmer,
-    plotName: plotName(traceDetail.plot),
-    plotCode: traceDetail.plot,
-    scans: traceDetail.scans,
-    qrCount: 1260,
-    status: '已赋码',
-    certified: true,
+    batchNo: data.batchNo,
+    crop: data.crop,
+    variety: data.variety,
+    origin: data.origin || park.name,
+    grade: data.grade || '—',
+    weightText: data.weight || '—',
+    harvestedAt: data.harvestedAt || '—',
+    plantedAt: data.plantedAt || '—',
+    farmer: data.farmer || '—',
+    plotName: data.plotName || data.plot,
+    plotCode: data.plot,
+    scans: data.scans ?? 0,
+    qrCount: data.qrCount ?? 0,
+    status: data.status || '—',
+    certified: (data.inspect?.conclusion ?? '合格') === '合格',
   }
 })
 
+/** 时间线随扫码接口一起返回，不再单独请求 */
+const timeline = computed(() => result.value?.timeline ?? [])
+
 const report = computed(() => {
-  const hit = inspections.find((item) => item.batchNo === display.value.batchNo)
-  if (hit) {
-    return {
-      reportNo: hit.reportNo,
-      agency: hit.agency,
-      testedAt: hit.testedAt,
-      pesticide: hit.pesticide,
-      heavyMetal: hit.heavyMetal,
-      conclusion: hit.result,
-    }
+  const inspect = result.value?.inspect
+  return {
+    reportNo: inspect?.reportNo || '—',
+    agency: inspect?.agency || '—',
+    testedAt: inspect?.testedAt || '—',
+    pesticide: inspect?.pesticide || '—',
+    heavyMetal: inspect?.heavyMetal || '—',
+    conclusion: inspect?.conclusion || '—',
   }
-  return traceDetail.inspect
 })
+
+const recalled = computed(() => result.value?.status === '已召回')
 </script>
 
 <template>
@@ -114,7 +135,7 @@ const report = computed(() => {
         <span class="h5-hero__badge">{{ display.certified ? '绿色食品认证' : '常规种植' }} · 全程可追溯</span>
         <h1>{{ display.crop }}</h1>
         <p>{{ display.variety }} · {{ display.origin }}</p>
-        <p class="trace-code">溯源码 / 批次号：{{ display.batchNo }}</p>
+        <p class="trace-code">溯源码：{{ code }} · 批次号：{{ display.batchNo }}</p>
         <div class="h5-hero__stats">
           <div class="h5-hero__stat">
             <span>批次号</span>
@@ -136,7 +157,7 @@ const report = computed(() => {
       </div>
 
       <div class="h5-body">
-        <div v-if="display.batchNo === 'B20261030-06'" class="notice notice--danger" style="margin-bottom: 13px">
+        <div v-if="recalled" class="notice notice--danger" style="margin-bottom: 13px">
           召回提示：该批次因农残检测结果超出内部验收标准，已启动产品召回，请勿继续食用；如已购买，请联系园区办理退换。
         </div>
 
@@ -152,34 +173,6 @@ const report = computed(() => {
         </section>
 
         <section class="h5-card">
-          <h2>生长农事记录</h2>
-          <div class="h5-timeline">
-            <div v-for="(item, index) in traceTimeline" :key="`${item.date}-${index}`" class="h5-timeline__item">
-              <div class="h5-timeline__date">{{ item.date }}</div>
-              <div class="h5-timeline__title">{{ item.title }}</div>
-              <div class="h5-timeline__desc">{{ item.desc }}</div>
-            </div>
-          </div>
-        </section>
-
-        <section class="h5-card">
-          <h2>质量检测报告</h2>
-          <div class="h5-report">
-            <div class="h5-report__row"><span>报告编号</span><b>{{ report.reportNo }}</b></div>
-            <div class="h5-report__row"><span>检测机构</span><b>{{ report.agency }}</b></div>
-            <div class="h5-report__row"><span>检测日期</span><b>{{ report.testedAt }}</b></div>
-            <div class="h5-report__row"><span>农药残留</span><b>{{ report.pesticide }}</b></div>
-            <div class="h5-report__row"><span>重金属</span><b>{{ report.heavyMetal }}</b></div>
-            <div class="h5-report__row">
-              <span>结论</span>
-              <b>
-                <span class="tag" :class="report.conclusion === '合格' ? 'tag--ok' : 'tag--danger'">{{ report.conclusion }}</span>
-              </b>
-            </div>
-          </div>
-        </section>
-
-        <section class="h5-card">
           <h2>批次档案</h2>
           <div class="h5-report">
             <div class="h5-report__row"><span>批次号</span><b>{{ display.batchNo }}</b></div>
@@ -190,16 +183,6 @@ const report = computed(() => {
             <div class="h5-report__row"><span>扫码次数</span><b>{{ formatNumber(display.scans) }} 次</b></div>
             <div class="h5-report__row"><span>批次状态</span><b>{{ display.status }}</b></div>
           </div>
-        </section>
-
-        <section class="h5-card qr-card">
-          <h2>溯源二维码</h2>
-          <div class="qr-wrap">
-            <QrCode :text="display.batchNo" :size="156" />
-          </div>
-          <p class="qr-note">
-            一物一码：扫描二维码可查看该批次从定植、农事管理到采收检测的全流程记录，本页面无需登录即可访问。
-          </p>
         </section>
 
         <div class="h5-footer">

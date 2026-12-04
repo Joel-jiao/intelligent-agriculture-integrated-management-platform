@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
-import { useNetwork } from '@/composables/useNetwork'
 import { useAuth } from '@/composables/useAuth'
 import { alarms, envSeries, park, plotName, plots, weather, workOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { today } from '@/utils/format'
 
-const network = useNetwork()
 const { session } = useAuth()
 
 // 当前登录农户来自登录态，地块信息来自后端
@@ -22,14 +20,14 @@ const pendingCheckin = computed(
 const unreadAlarms = computed(() => alarms.filter((item) => item.status !== '已归档').length)
 const latestAlarm = computed(() => alarms[0])
 
-function lastValue(list: number[], fallback: number): number {
-  return list[list.length - 1] ?? fallback
+function lastValue(list: number[]): number | string {
+  return list[list.length - 1] ?? '—'
 }
 
 const envSummary = computed(() => [
-  { label: '空气温度', value: lastValue(envSeries.temperature, 26), unit: '℃' },
-  { label: '空气湿度', value: lastValue(envSeries.humidity, 68), unit: '%' },
-  { label: '土壤湿度', value: lastValue(envSeries.soilMoisture, 50), unit: '%' },
+  { label: '空气温度', value: lastValue(envSeries.temperature), unit: '℃' },
+  { label: '空气湿度', value: lastValue(envSeries.humidity), unit: '%' },
+  { label: '土壤湿度', value: lastValue(envSeries.soilMoisture), unit: '%' },
 ])
 
 interface QuickLink {
@@ -63,14 +61,6 @@ function levelTone(level: string): 'danger' | 'warn' | 'info' {
   if (level === '紧急') return 'danger'
   if (level === '重要') return 'warn'
   return 'info'
-}
-
-function toggleNetwork() {
-  if (network.isOffline.value) {
-    network.recover()
-  } else {
-    network.goOffline({ gateway: true })
-  }
 }
 </script>
 
@@ -166,8 +156,8 @@ function toggleNetwork() {
         </RouterLink>
       </div>
       <div v-else class="mobile-card alarm-card">
-        <div class="alarm-card__title">当前暂无未处理告警</div>
-        <div class="alarm-card__meta">园区设备与环境运行正常</div>
+        <div class="alarm-card__title">暂无告警数据</div>
+        <div class="alarm-card__meta">未从后端获取到告警记录</div>
       </div>
     </section>
 
@@ -183,13 +173,6 @@ function toggleNetwork() {
         </div>
       </div>
       <p class="env-note">数据来源：{{ farmerPlot?.name ?? '园区地块' }}环境传感器 · 每小时更新</p>
-    </section>
-
-    <section class="mobile-section">
-      <button class="mobile-btn mobile-btn--ghost mobile-btn--full demo-net-btn" type="button" @click="toggleNetwork">
-        {{ network.isOffline.value ? '模拟网络恢复' : '演示：模拟网络异常' }}
-      </button>
-      <p class="env-note">点击可预览顶部网络重试状态条（含网关离线与缓存补传提示）</p>
     </section>
 
     <div class="page-spacer" />
@@ -330,11 +313,6 @@ function toggleNetwork() {
   margin-top: 7px;
   font-size: 10.5px;
   color: var(--faint);
-}
-
-.demo-net-btn {
-  border-style: dashed;
-  color: var(--muted);
 }
 
 .page-spacer {

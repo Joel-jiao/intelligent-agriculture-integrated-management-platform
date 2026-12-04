@@ -7,9 +7,10 @@ import AppModal from '@/components/ui/AppModal.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { files } from '@/api/store'
+import { createFileRecord, deleteResource } from '@/api/endpoints'
+import { files, reloadData } from '@/api/store'
 import type { FileRecord } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const { session } = useAuth()
@@ -35,8 +36,9 @@ const typeSegments = computed(() => [
   { label: '视频', value: rows.value.filter((item) => item.type === '视频').length, color: '#2f6fae' },
 ])
 
-const storage = { used: 486.2, total: 1024 }
-const storagePercent = computed(() => Math.round((storage.used / storage.total) * 100))
+function countOf(type: FileRecord['type']): number {
+  return rows.value.filter((item) => item.type === type).length
+}
 
 function formatSize(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
@@ -55,21 +57,34 @@ function triggerUpload() {
   fileInput.value?.click()
 }
 
-function onFilePick(event: Event) {
+/**
+ * 文件登记。
+ *
+ * 当前没有对象存储（MinIO/OSS 未接入），所以这里只把**元数据落库**：
+ * 文件名、类型、大小、上传人、时间。真正的二进制上传要等批次 C 的对象存储，
+ * 页面文案与提示已如实说明，不再假装"已上传至对象存储"。
+ */
+async function onFilePick(event: Event) {
   const target = event.target as HTMLInputElement
   const picked = target.files?.[0]
   if (!picked) return
-  rows.value.unshift({
-    id: `F-${String(rows.value.length + 1).padStart(2, '0')}`,
+  const payload = {
     name: picked.name,
     type: detectType(picked),
     size: formatSize(picked.size),
-    uploader: uploaderName.value,
-    uploadedAt: nowDateTime(),
-    url: `/files/upload/${picked.name}`,
-  })
-  target.value = ''
-  toast.success(`文件「${picked.name}」已上传至对象存储`)
+    uploader: uploaderName.value || '未登录用户',
+    url: `/files/pending/${encodeURIComponent(picked.name)}`,
+  }
+  try {
+    const saved = await createFileRecord(payload)
+    rows.value.unshift({ ...payload, id: saved.id, uploadedAt: nowDateTime() })
+    void reloadData(['files'])
+    toast.warn(`文件「${picked.name}」元数据已登记；二进制上传需接入对象存储后启用`)
+  } catch (error) {
+    toast.error(`文件登记失败：${(error as Error).message}`)
+  } finally {
+    target.value = ''
+  }
 }
 
 const previewTarget = ref<FileRecord | null>(null)
@@ -88,7 +103,7 @@ function previewHint(record: FileRecord | null): string {
 }
 
 function downloadFile(record: FileRecord) {
-  toast.success(`文件「${record.name}」已开始下载`)
+  toast.warn(`文件「${record.name}」的二进制尚未接入对象存储，暂无法下载`)
 }
 
 function downloadPreview() {
@@ -104,12 +119,18 @@ const deleteOpen = computed({
   },
 })
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
+  try {
+    await deleteResource('/system/files', target.id)
+  } catch (error) {
+    toast.error(`删除失败：${(error as Error).message}`)
+    return
+  }
   rows.value = rows.value.filter((item) => item.id !== target.id)
   deleteTarget.value = null
-  toast.success(`文件「${target.name}」已删除并移入回收站`)
+  toast.success(`文件「${target.name}」的记录已删除`)
 }
 
 function exportFiles() {
@@ -131,50 +152,19 @@ function exportFiles() {
     <input ref="fileInput" type="file" style="display: none" @change="onFilePick" />
 
     <div class="stat-grid">
-      <StatCard label="已用存储" :value="storage.used" unit="GB" note="总配额 1024 GB" trend="使用率 47%" />
-      <StatCard label="文件总数" :value="rows.length" unit="个" note="图片 3 · 文档 4 · 视频 1" trend="本月 +12" trend-up />
-      <StatCard label="本月上传" :value="formatNumber(126)" unit="个" note="检测报告占比 46%" trend="较上月 +18" trend-up />
-      <StatCard label="待清理文件" :value="12" unit="个" note="90 天未访问" trend="可释放 3.2 GB" accent />
+      <StatCard label="文件总数" :value="rows.length" unit="个" />
+      <StatCard label="图片" :value="countOf('图片')" unit="个" />
+      <StatCard label="文档" :value="countOf('文档')" unit="个" />
+      <StatCard label="视频" :value="countOf('视频')" unit="个" accent />
     </div>
 
     <div class="grid grid--main" style="margin-bottom: 16px">
-      <section class="card">
-        <div class="card__head">
-          <div class="card__title">存储配额 <span class="card__sub">对象存储 · 同城双活</span></div>
-          <span class="tag" :class="storagePercent > 80 ? 'tag--warn' : 'tag--brand'">{{ storagePercent }}% 已用</span>
-        </div>
-        <div class="card__body">
-          <div class="row row--between" style="margin-bottom: 8px; font-size: 12px; color: var(--muted)">
-            <span>已用 {{ storage.used }} GB</span>
-            <span>总配额 {{ storage.total }} GB</span>
-          </div>
-          <div class="progress">
-            <div class="progress__bar" :style="{ width: `${storagePercent}%` }" />
-          </div>
-          <div class="kv kv--3" style="margin-top: 16px">
-            <div class="kv__item"><span>图片占用</span><b>18.6 GB</b></div>
-            <div class="kv__item"><span>文档占用</span><b>12.4 GB</b></div>
-            <div class="kv__item"><span>视频占用</span><b>45.2 GB</b></div>
-            <div class="kv__item"><span>备份快照</span><b>386.0 GB</b></div>
-            <div class="kv__item"><span>临时文件</span><b>24.0 GB</b></div>
-            <div class="kv__item"><span>本月增量</span><b>6.8 GB</b></div>
-          </div>
-          <div class="notice notice--warn" style="margin-top: 14px">
-            <span>存储使用率超过 85% 时将暂停视频上传，请及时清理 90 天前的作业视频。</span>
-          </div>
-        </div>
-      </section>
-
       <section class="card">
         <div class="card__head">
           <div class="card__title">文件类型分布 <span class="card__sub">按文件数量</span></div>
         </div>
         <div class="card__body">
           <DonutChart :segments="typeSegments" :size="150" :center-value="`${rows.length}`" center-label="文件总数" />
-          <div class="kv" style="margin-top: 16px">
-            <div class="kv__item"><span>平均文件大小</span><b>7.9 MB</b></div>
-            <div class="kv__item"><span>本月删除</span><b>9 个</b></div>
-          </div>
         </div>
       </section>
     </div>

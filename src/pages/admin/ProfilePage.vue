@@ -4,8 +4,9 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { loginLogs, plots, users, loginDevices as loginDevicesSeed, cloneRows } from '@/api/store'
-import { changePassword as changePasswordApi } from '@/api/endpoints'
+import { myLoginLogs, plots, users, loginDevices as loginDevicesSeed, cloneRows } from '@/api/store'
+import { changePassword as changePasswordApi, updateMyProfile } from '@/api/endpoints'
+import { reloadData } from '@/api/store'
 import { ApiError } from '@/api/http'
 import { formatNumber } from '@/utils/format'
 
@@ -30,7 +31,7 @@ const defaultProfile = computed(() => ({
   account: currentUser.value?.account ?? '',
   role: currentUser.value?.role ?? '',
   phone: currentUser.value?.phone ?? '',
-  email: 'liming@yunling-agri.com',
+  email: currentUser.value?.email ?? '',
   position: currentUser.value?.role ?? '',
   scope: currentUser.value?.plotScope ?? '全部地块',
 }))
@@ -60,10 +61,10 @@ const prefs = reactive({
 const loginDevices = ref<LoginDevice[]>(cloneRows<LoginDevice>(loginDevicesSeed))
 
 const securityLogs = computed(() =>
-  loginLogs.filter((item) => item.account === (currentUser.value?.account ?? '')).slice(0, 5),
+  myLoginLogs.filter((item) => item.account === (currentUser.value?.account ?? '')).slice(0, 5),
 )
 
-function saveProfile() {
+async function saveProfile() {
   if (!profile.name.trim()) {
     toast.error('请填写姓名')
     return
@@ -80,7 +81,20 @@ function saveProfile() {
     toast.error('请填写岗位')
     return
   }
-  toast.success('个人资料已保存，账号信息已同步更新')
+  // 走 /me：只提交本人可改的字段；scope(地块范围) 属权限范畴，服务端会忽略
+  try {
+    await updateMyProfile({
+      name: profile.name.trim(),
+      phone: profile.phone.trim(),
+      email: profile.email.trim(),
+      position: profile.position.trim(),
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
+  await reloadData(['users'])
+  toast.success('个人资料已保存')
 }
 
 function resetProfile() {
@@ -118,17 +132,22 @@ async function changePassword() {
   }
 }
 
-function savePrefs() {
+/**
+ * 消息偏好映射到 `users` 的三个通知开关（没有更多列，别硬塞）：
+ * 告警短信 → notifySms，工单提醒 → notifyAlarm，日报 → notifyWeekly。
+ */
+async function savePrefs() {
+  try {
+    await updateMyProfile({
+      notifySms: prefs.alarmSms,
+      notifyAlarm: prefs.workOrder,
+      notifyWeekly: prefs.dailyReport,
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
   toast.success('消息偏好已保存')
-}
-
-function logoutDevice(device: LoginDevice) {
-  loginDevices.value = loginDevices.value.filter((item) => item.id !== device.id)
-  toast.success(`已退出 ${device.name} 的登录状态`)
-}
-
-function bindWechat() {
-  toast.info('微信绑定二维码已生成，请使用手机微信扫码确认')
 }
 
 function formatRowsCount(value: number): string {
@@ -198,10 +217,7 @@ function formatRowsCount(value: number): string {
                 <b>微信</b>
                 <span>用于接收告警与工单通知</span>
               </div>
-              <div class="row" style="gap: 8px">
-                <StatusTag text="未绑定" tone="mute" />
-                <button class="link-action" type="button" @click="bindWechat">立即绑定</button>
-              </div>
+              <StatusTag text="未绑定" tone="mute" />
             </div>
           </div>
         </section>
@@ -219,7 +235,6 @@ function formatRowsCount(value: number): string {
                 </div>
                 <div class="device-row__meta">{{ device.client }} · {{ device.ip }} · {{ device.time }}</div>
               </div>
-              <button v-if="!device.current" class="link-action" type="button" @click="logoutDevice(device)">退出登录</button>
             </div>
             <div v-if="loginDevices.length === 0" class="empty">
               <div class="empty__mark">设</div>

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { pesticideLedger, plotName, plots } from '@/api/store'
-import { buildCsv, downloadText } from '@/utils/format'
+import { useAuth } from '@/composables/useAuth'
+import { ENDPOINTS, createResource } from '@/api/endpoints'
+import { pesticideLedger, plotName, plots, reloadData } from '@/api/store'
+import { buildCsv, downloadText, today } from '@/utils/format'
 
 interface LedgerRow {
   id: string
@@ -23,7 +25,85 @@ interface LedgerRow {
 }
 
 const toast = useToast()
+const { session } = useAuth()
 const ledger: LedgerRow[] = pesticideLedger
+
+/**
+ * 新增用药记录。
+ *
+ * 台账页原来只能看和导，监管人员没法录入——而 `POST /quality/pesticide-ledger`
+ * 与 `IdService` 的 `PL-` 号段早就就绪，缺的只是一个入口。
+ */
+const createOpen = ref(false)
+const submitting = ref(false)
+const methodOptions = ['叶面喷施', '灌根', '撒施', '熏蒸', '拌种']
+
+const blankForm = () => ({
+  date: today(),
+  plot: '',
+  name: '',
+  amount: '',
+  operator: session('sup').value?.name ?? '监管人员',
+  method: '叶面喷施',
+  safetyDays: 7,
+  compliant: true,
+  note: '',
+})
+
+const form = reactive(blankForm())
+const formCrop = computed(() => plots.find((item) => item.id === form.plot)?.crop ?? '')
+
+function openCreate() {
+  Object.assign(form, blankForm())
+  createOpen.value = true
+}
+
+async function submitCreate() {
+  if (submitting.value) return
+  if (!form.date) {
+    toast.warn('请选择用药日期')
+    return
+  }
+  if (!form.plot) {
+    toast.warn('请选择地块')
+    return
+  }
+  if (!form.name.trim()) {
+    toast.warn('请填写农药名称')
+    return
+  }
+  if (!form.amount.trim()) {
+    toast.warn('请填写用量')
+    return
+  }
+  if (!Number.isFinite(Number(form.safetyDays)) || Number(form.safetyDays) < 0) {
+    toast.warn('安全间隔期需为不小于 0 的数字')
+    return
+  }
+  submitting.value = true
+  try {
+    await createResource(ENDPOINTS.pesticideLedger, {
+      date: form.date,
+      plot: form.plot,
+      crop: formCrop.value || '未标注',
+      name: form.name.trim(),
+      amount: form.amount.trim(),
+      operator: form.operator.trim() || '未填写',
+      method: form.method,
+      safetyDays: Number(form.safetyDays),
+      compliant: form.compliant,
+      note: form.note.trim(),
+    })
+    await reloadData(['pesticideLedger'])
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    submitting.value = false
+    return
+  }
+  submitting.value = false
+  createOpen.value = false
+  toast.success(`已新增「${form.name.trim()}」用药记录`)
+}
 
 const plotFilter = ref('')
 const cropFilter = ref('')
@@ -95,14 +175,15 @@ function exportCsv() {
     >
       <template #actions>
         <RouterLink class="btn" to="/sup/trace">溯源台账</RouterLink>
-        <button class="btn btn--primary" type="button" @click="exportCsv">导出 CSV</button>
+        <button class="btn btn--primary" type="button" @click="openCreate">新增用药记录</button>
+        <button class="btn" type="button" @click="exportCsv">导出 CSV</button>
       </template>
     </PageHeader>
 
     <div class="stat-grid">
       <StatCard label="用药记录" :value="ledger.length" unit="条" note="近 30 天累计登记" />
-      <StatCard label="合规记录" :value="compliantCount" unit="条" note="安全间隔期符合规定" trend="合规率 83.3%" />
-      <StatCard label="违规记录" :value="violatedCount" unit="条" note="需整改并复检" trend="待整改 1" trend-up accent />
+      <StatCard label="合规记录" :value="compliantCount" unit="条" note="安全间隔期符合规定" />
+      <StatCard label="违规记录" :value="violatedCount" unit="条" note="需整改并复检" accent />
       <StatCard label="涉及地块" :value="plotCount" unit="个" note="覆盖蔬菜、水果与粮油" />
     </div>
 
@@ -212,6 +293,66 @@ function exportCsv() {
       </template>
       <template #footer>
         <button class="btn btn--primary" type="button" @click="detailOpen = false">关闭</button>
+      </template>
+    </AppModal>
+
+    <AppModal v-model="createOpen" title="新增农药使用记录" size="lg">
+      <div class="form-grid">
+        <label class="field">
+          <span class="field__label">用药日期</span>
+          <input v-model="form.date" class="input" type="date" />
+        </label>
+        <label class="field">
+          <span class="field__label">地块</span>
+          <select v-model="form.plot" class="select">
+            <option value="">请选择地块</option>
+            <option v-for="plot in plots" :key="plot.id" :value="plot.id">{{ plot.name }}（{{ plot.id }}）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">作物</span>
+          <input class="input" :value="formCrop || '选择地块后自动带出'" disabled />
+        </label>
+        <label class="field">
+          <span class="field__label">农药名称</span>
+          <input v-model="form.name" class="input" placeholder="如：25% 吡虫啉可湿性粉剂" />
+        </label>
+        <label class="field">
+          <span class="field__label">用量</span>
+          <input v-model="form.amount" class="input" placeholder="含单位，如 1.2 L / 800 g" />
+        </label>
+        <label class="field">
+          <span class="field__label">操作人</span>
+          <input v-model="form.operator" class="input" />
+        </label>
+        <label class="field">
+          <span class="field__label">施用方式</span>
+          <select v-model="form.method" class="select">
+            <option v-for="item in methodOptions" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">安全间隔期（天）</span>
+          <input v-model.number="form.safetyDays" class="input" type="number" min="0" max="120" />
+        </label>
+        <label class="field span-2">
+          <span class="field__label">备注 / 违规说明</span>
+          <textarea v-model="form.note" class="textarea" placeholder="不合规时请写明原因与整改要求（可选）" />
+        </label>
+      </div>
+      <label class="switch" style="margin-top: 14px">
+        <input v-model="form.compliant" type="checkbox" />
+        <span class="switch__track" />
+        <span>该记录符合安全间隔期与登记要求</span>
+      </label>
+      <div class="notice notice--brand" style="margin-top: 14px">
+        <span>提交后立即写入台账，并同步给辖区质量安全总览统计。</span>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="createOpen = false">取消</button>
+        <button class="btn btn--primary" type="button" :disabled="submitting" @click="submitCreate">
+          {{ submitting ? '保存中…' : '保存记录' }}
+        </button>
       </template>
     </AppModal>
   </div>

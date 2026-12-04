@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { messages as seedMessages } from '@/api/store'
 import type { MessageItem } from '@/data/types'
 import { today } from '@/utils/format'
@@ -40,24 +42,58 @@ function levelTone(level: MessageItem['level']): 'danger' | 'warn' | 'info' {
   return 'info'
 }
 
-function toggle(item: MessageItem) {
+const { patchRow } = useResourceWrite()
+
+/**
+ * 展开消息，并把未读置为已读。
+ *
+ * 之前只改本地 `item.read`，刷新后又变未读——已读状态必须落到 `messages.read`。
+ * 已读是弱一致信息，失败时只提示、不阻断展开（用户仍然要看内容）。
+ */
+async function toggle(item: MessageItem) {
   expandedId.value = expandedId.value === item.id ? '' : item.id
-  if (!item.read) {
-    item.read = true
-    toast.info('消息已标记为已读')
+  if (item.read) return
+  const ok = await patchRow(
+    ENDPOINTS.messages,
+    item.id,
+    { read: true },
+    [items.value, seedMessages],
+    { success: `「${item.title}」已标记为已读` },
+  )
+  if (!ok) {
+    toast.warn('已读状态未能保存，刷新后可能仍显示未读')
   }
 }
 
-function markAllRead() {
+/**
+ * 全部已读。
+ *
+ * 一条消息一个 PATCH（后端没有批量接口）：并发发出，按成功数汇总提示，
+ * 成功的行保持已读，失败的留给用户重试，不整体回滚——已读是幂等的。
+ */
+async function markAllRead() {
   const unread = items.value.filter((item) => !item.read)
   if (unread.length === 0) {
     toast.info('当前没有未读消息')
     return
   }
-  unread.forEach((item) => {
-    item.read = true
-  })
-  toast.success(`已将 ${unread.length} 条消息标记为已读`)
+  const results = await Promise.all(
+    unread.map((item) =>
+      patchRow(ENDPOINTS.messages, item.id, { read: true }, [items.value, seedMessages], {
+        success: '已标记为已读',
+        silent: true,
+      }),
+    ),
+  )
+  const done = results.filter(Boolean).length
+  const failed = results.length - done
+  if (failed === 0) {
+    toast.success(`已将 ${done} 条消息标记为已读`)
+  } else if (done === 0) {
+    toast.error('已读状态保存失败，请检查网络后重试')
+  } else {
+    toast.warn(`已标记 ${done} 条，${failed} 条保存失败，请重试`)
+  }
 }
 </script>
 

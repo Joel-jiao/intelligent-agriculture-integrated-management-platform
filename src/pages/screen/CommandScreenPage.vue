@@ -15,7 +15,7 @@ import {
   waterElectric,
   workOrders,
 } from '@/api/store'
-import { formatNumber, pad } from '@/utils/format'
+import { formatNumber, monthOffset, pad } from '@/utils/format'
 import { useTheme } from '@/composables/useTheme'
 
 const { theme, toggle: toggleTheme } = useTheme()
@@ -102,8 +102,6 @@ const traceStats = computed(() => {
   return [
     { label: '累计赋码', value: formatNumber(codeTotal), unit: '枚' },
     { label: '扫码访问', value: formatNumber(scans), unit: '次' },
-    { label: '今日扫码', value: formatNumber(326), unit: '次' },
-    { label: '检测合格率', value: '98.6', unit: '%' },
   ]
 })
 
@@ -297,7 +295,7 @@ onBeforeUnmount(() => {
         <section class="screen-panel">
           <div class="screen-panel__head">
             <h3>本月水电指标</h3>
-            <span>2026-11</span>
+            <span>{{ monthOffset(0) }}</span>
           </div>
           <div class="screen-metrics">
             <div v-for="item in resourceMetrics" :key="item.label" class="screen-metric">

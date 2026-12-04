@@ -8,11 +8,17 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { inspections, qualityOverview } from '@/api/store'
 import type { InspectReport } from '@/data/types'
-import { buildCsv, downloadText } from '@/utils/format'
+import { buildCsv, downloadText, monthOffset } from '@/utils/format'
 
 const toast = useToast()
 
-const monthLabels = ['6月', '7月', '8月', '9月', '10月', '11月']
+const monthLabels = computed(() => {
+  const count = Math.max(qualityOverview.trend.length, 1)
+  return Array.from({ length: count }, (_, index) => {
+    const [, month] = monthOffset(index - (count - 1)).split('-')
+    return `${Number(month)}月`
+  })
+})
 const passSeries = [{ name: '抽检合格率', color: '#2f5fa8', data: qualityOverview.trend }]
 
 const keyword = ref('')
@@ -63,7 +69,7 @@ function exportCsv() {
     '辖区质量检测批次_20261106.csv',
     buildCsv(['批次号', '作物', '检测机构', '检测日期', '农药残留', '重金属', '结论', '报告文件'], rows),
   )
-  toast.success(`已导出 ${rows.length} 条质量检测记录`)
+  toast.info(`已导出 ${rows.length} 条质量检测记录`)
 }
 
 function resultTone(result: string): 'ok' | 'danger' {
@@ -76,7 +82,7 @@ function resultTone(result: string): 'ok' | 'danger' {
     <PageHeader
       eyebrow="QUALITY SAFETY"
       title="辖区质量安全总览"
-      description="辖区农产品抽检、合格率趋势与品类质量分布 · 统计周期 2026-06 至 2026-11"
+      :description="`辖区农产品抽检、合格率趋势与品类质量分布 · 统计周期 ${monthOffset(-5)} 至 ${monthOffset(0)}`"
     >
       <template #actions>
         <RouterLink class="btn" to="/sup/trace">溯源台账</RouterLink>
@@ -85,10 +91,10 @@ function resultTone(result: string): 'ok' | 'danger' {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="抽检批次" :value="qualityOverview.inspectedBatches" unit="批" note="覆盖蔬菜、水果、粮油" trend="+6 环比" />
-      <StatCard label="合格批次" :value="qualityOverview.qualified" unit="批" note="合格率 98.6%" trend="+1 环比" />
-      <StatCard label="不合格批次" :value="qualityOverview.unqualified" unit="批" note="黄瓜批次农残超标" trend="持平" trend-up accent />
-      <StatCard label="产品召回" :value="qualityOverview.recalls" unit="起" note="进行中 1 起 · 已完成 2 起" trend="-1 环比" />
+      <StatCard label="抽检批次" :value="qualityOverview.inspectedBatches" unit="批" note="覆盖蔬菜、水果、粮油" />
+      <StatCard label="合格批次" :value="qualityOverview.qualified" unit="批" />
+      <StatCard label="不合格批次" :value="qualityOverview.unqualified" unit="批" accent />
+      <StatCard label="产品召回" :value="qualityOverview.recalls" unit="起" />
     </div>
 
     <div class="grid grid--main">

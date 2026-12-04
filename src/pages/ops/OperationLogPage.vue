@@ -8,10 +8,10 @@ import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
 import { operationLogs } from '@/api/store'
 import type { LogRecord } from '@/data/types'
-import { buildCsv, downloadText } from '@/utils/format'
+import { buildCsv, downloadText, today } from '@/utils/format'
 
 const toast = useToast()
-const todayKey = '2026-11-06'
+const todayKey = today()
 
 const rows = ref<LogRecord[]>(operationLogs.map((item) => ({ ...item })))
 const moduleFilter = ref('')
@@ -62,7 +62,7 @@ function openDetail(log: LogRecord) {
 function exportLogs() {
   const list = filtered.value.map((item) => [item.account, item.name, item.action, item.module, item.ip, item.time, item.result, item.detail ?? ''])
   downloadText('操作审计日志_20261106.csv', buildCsv(['账号', '姓名', '动作', '模块', 'IP', '时间', '结果', '详情'], list))
-  toast.success(`已导出 ${list.length} 条操作日志`)
+  toast.info(`已导出 ${list.length} 条操作日志`)
 }
 
 function auditDetail(log: LogRecord | null): string {
@@ -81,10 +81,10 @@ function auditDetail(log: LogRecord | null): string {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="今日操作" :value="todayLogs.length" unit="次" note="覆盖 5 个业务模块" trend="较昨日 +2" trend-up />
-      <StatCard label="成功操作" :value="todaySuccess" unit="次" note="指令执行与数据写入正常" trend="成功率 100%" trend-up />
-      <StatCard label="失败操作" :value="todayFail" unit="次" note="暂无失败记录" trend="无异常" />
-      <StatCard label="审计留存" :value="180" unit="天" note="满足等保合规要求" trend="自动归档" accent />
+      <StatCard label="今日操作" :value="todayLogs.length" unit="次" />
+      <StatCard label="成功操作" :value="todaySuccess" unit="次" note="指令执行与数据写入正常" />
+      <StatCard label="失败操作" :value="todayFail" unit="次" />
+      <StatCard label="审计留存" :value="180" unit="天" note="满足等保合规要求" accent />
     </div>
 
     <section class="card">

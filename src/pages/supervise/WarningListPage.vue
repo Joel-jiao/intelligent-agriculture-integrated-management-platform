@@ -5,6 +5,8 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { supWarnings } from '@/api/store'
 import type { SupWarning } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
@@ -13,6 +15,7 @@ type Tone = 'ok' | 'warn' | 'danger' | 'info' | 'brand' | 'mute'
 type WarningStatus = SupWarning['status']
 
 const toast = useToast()
+const { patchRow } = useResourceWrite()
 const warnings = reactive<SupWarning[]>(supWarnings.map((item) => ({ ...item })))
 
 const typeFilter = ref('')
@@ -64,7 +67,7 @@ function handleFromDetail() {
   openHandle(row)
 }
 
-function submitHandle(next: WarningStatus) {
+async function submitHandle(next: WarningStatus) {
   const target = handleTarget.value
   if (!target) return
   const comment = handleComment.value.trim()
@@ -72,9 +75,15 @@ function submitHandle(next: WarningStatus) {
     toast.warn('请填写处置意见后再提交')
     return
   }
-  target.status = next
+  const ok = await patchRow(
+    ENDPOINTS.supWarnings,
+    target.id,
+    { status: next },
+    [warnings, supWarnings],
+    { success: `预警 ${target.id} 已${next === '已办结' ? '办结' : '转入处理中'}` },
+  )
+  if (!ok) return
   handleOpen.value = false
-  toast.success(`预警 ${target.id} 已${next === '已办结' ? '办结' : '转入处理中'}`)
 }
 
 function resetFilters() {
@@ -129,9 +138,9 @@ function statusTone(status: string): Tone {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="待处理" :value="pendingCount" unit="条" note="需在 24 小时内响应" trend="较昨日 -1" trend-up />
+      <StatCard label="待处理" :value="pendingCount" unit="条" note="需在 24 小时内响应" />
       <StatCard label="处理中" :value="handlingCount" unit="条" note="已指派处置责任人" />
-      <StatCard label="已办结" :value="closedCount" unit="条" note="本月累计办结" trend="办结率 33%" />
+      <StatCard label="已办结" :value="closedCount" unit="条" note="本月累计办结" />
       <StatCard label="高危预警" :value="highCount" unit="条" note="质量异常类占比最高" accent />
     </div>
 

@@ -6,6 +6,8 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { alarms, plotName } from '@/api/store'
 import type { Alarm, AlarmLevel, AlarmStatus } from '@/data/types'
 import { buildCsv, downloadText, today } from '@/utils/format'
@@ -17,6 +19,7 @@ interface AlarmRow extends Alarm {
 
 const toast = useToast()
 const { session } = useAuth()
+const { patchRow } = useResourceWrite()
 const operatorName = computed(() => session('admin').value?.name ?? '')
 
 const alarmRows = reactive<AlarmRow[]>(
@@ -86,36 +89,58 @@ function openDetail(row: AlarmRow) {
 function saveRemark() {
   if (!selected.value) return
   selected.value.remark = remarkDraft.value.trim()
-  toast.success('处置备注已保存')
+  toast.warn('处置备注暂未持久化（告警表缺少备注列），仅在本次会话保留')
 }
 
-function confirmAlarm() {
+async function confirmAlarm() {
   const row = selected.value
   if (!row) return
-  row.status = '处置中'
+  const handler = operatorName.value || row.handler
+  const ok = await patchRow(
+    ENDPOINTS.alarms,
+    row.id,
+    { status: '处置中', handler },
+    [alarmRows, alarms],
+    { success: `告警 ${row.id} 已确认，转入处置中` },
+  )
+  if (!ok) return
   row.started = false
-  row.handler = operatorName.value
+  row.handler = handler
   row.remark = remarkDraft.value.trim() || '已确认告警，转入现场处置。'
-  toast.success(`告警 ${row.id} 已确认，转入处置中`)
 }
 
-function startAlarm() {
+async function startAlarm() {
   const row = selected.value
   if (!row) return
+  const handler = operatorName.value || row.handler
+  const ok = await patchRow(
+    ENDPOINTS.alarms,
+    row.id,
+    { status: '处置中', handler },
+    [alarmRows, alarms],
+    { success: `告警 ${row.id} 已开始处置，处置人${handler}` },
+  )
+  if (!ok) return
   row.started = true
-  row.handler = operatorName.value
+  row.handler = handler
   row.remark = remarkDraft.value.trim() || '已开始现场处置，等待设备恢复。'
-  toast.success(`告警 ${row.id} 已开始处置，处置人${operatorName.value}`)
 }
 
-function archiveAlarm() {
+async function archiveAlarm() {
   const row = selected.value
   if (!row) return
-  row.status = '已归档'
+  const handler = operatorName.value || row.handler
+  const ok = await patchRow(
+    ENDPOINTS.alarms,
+    row.id,
+    { status: '已归档', handler },
+    [alarmRows, alarms],
+    { success: `告警 ${row.id} 已归档，闭环完成` },
+  )
+  if (!ok) return
   row.started = true
   row.remark = remarkDraft.value.trim() || row.remark
   detailOpen.value = false
-  toast.success(`告警 ${row.id} 已归档，闭环完成`)
 }
 
 function resetFilters() {
@@ -164,7 +189,7 @@ function exportCsv() {
       <StatCard label="紧急告警待处置" :value="urgentCount" unit="条" note="需 30 分钟内响应" accent />
       <StatCard label="重要告警待处置" :value="importantCount" unit="条" note="需 2 小时内响应" />
       <StatCard label="待确认告警" :value="waitingCount" unit="条" note="尚未指派处置人" />
-      <StatCard label="已归档告警" :value="archivedCount" unit="条" note="本月闭环记录" trend="闭环率 62%" />
+      <StatCard label="已归档告警" :value="archivedCount" unit="条" note="本月闭环记录" />
     </div>
 
     <div class="toolbar">

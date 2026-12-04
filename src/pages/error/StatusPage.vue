@@ -57,7 +57,7 @@ const menuEntries = [
 
 function copyTrace() {
   navigator.clipboard?.writeText(traceId.value).then(
-    () => toast.success('错误追踪码已复制'),
+    () => toast.info('错误追踪码已复制'),
     () => toast.error('复制失败，请手动选择复制'),
   )
 }

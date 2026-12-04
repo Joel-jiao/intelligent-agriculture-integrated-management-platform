@@ -94,7 +94,7 @@ function exportCsv() {
     `水电计量统计_${plotScope.value}_${rangeStart.value}-${rangeEnd.value}.csv`,
     buildCsv(['月份', '用水量(m³)', '用电量(kWh)', '费用(元)', '告警数', '工单数'], rows),
   )
-  toast.success(`已导出 ${rows.length} 条月度水电记录`)
+  toast.info(`已导出 ${rows.length} 条月度水电记录`)
 }
 </script>
 
@@ -268,23 +268,6 @@ function exportCsv() {
           </div>
         </section>
 
-        <section class="card card--tint">
-          <div class="card__head">
-            <div class="card__title">节能建议</div>
-            <span class="tag tag--brand">自动生成</span>
-          </div>
-          <div class="card__body" style="display: grid; gap: 10px">
-            <div class="notice notice--brand">
-              11 月用水用电量进入回落区间，主要因气温下降、灌溉频次减少，符合季节性规律。
-            </div>
-            <div class="notice notice--warn">
-              建议将环流风机运行时段与棚内温度联动，预计每月可节电 6% - 9%。
-            </div>
-            <div class="notice">
-              夜间灌溉改为清晨时段，可减少蒸发损耗，提升水资源利用率约 5%。
-            </div>
-          </div>
-        </section>
       </div>
     </div>
   </div>

@@ -8,6 +8,10 @@ export interface SessionUser {
   account: string
   name: string
   role: string
+  /** 角色编码（roles.code）：权限的唯一依据，旧令牌可能没有该字段 */
+  roleCode?: string
+  /** 权限模块键，由后端登录响应下发；老会话可能没有该字段（此时前端不做裁剪，以后端为准） */
+  permissions?: string[]
 }
 
 export const portalNames: Record<Portal, string> = {
@@ -73,8 +77,7 @@ function isTokenValid(tokenStr: string): boolean {
 }
 
 // 脏数据清理：两种「残留但无效」的登录态都会让 hasSession 误判为已登录，
-// 从而触发 loadAllData 对受保护接口的 401 风暴，并把公开页（/portals 等）
-// 挡在 BackendGate 后面。这里在模块加载时统一归零：
+// 从而对受保护接口发起携带无效令牌的请求、造成 401 风暴。这里在模块加载时统一归零：
 //   1) 令牌已过期 / 损坏 → 清除令牌；
 //   2) 无令牌但 session 残留（旧版本升级）→ 清空 session。
 if (token.value !== '' && !isTokenValid(token.value)) {
@@ -141,6 +144,25 @@ export function useAuth() {
     }
   }
 
+  /**
+   * 强制登出（令牌过期 / 后端 401）。
+   *
+   * 与 {@link logout} 的区别：这里不看门户，直接把令牌与全部门户会话清空，
+   * 因为 401 说明令牌本身已不可用，残留任何门户会话都会让 hasSession 误判。
+   */
+  function forceLogout() {
+    token.value = ''
+    try {
+      localStorage.removeItem('agri_platform_token')
+    } catch {
+      // ignore
+    }
+    for (const key of Object.keys(sessions)) {
+      delete sessions[key as Portal]
+    }
+    persist()
+  }
+
   function session(portal: Portal) {
     // 未登录时返回 undefined，不再回退演示用户（避免掩盖未登录态）
     return computed(() => sessions[portal])
@@ -150,5 +172,5 @@ export function useAuth() {
     return computed(() => token.value !== '' && Boolean(sessions[portal]))
   }
 
-  return { sessions, login, logout, session, isLoggedIn, hasSession }
+  return { sessions, login, logout, forceLogout, session, isLoggedIn, hasSession }
 }

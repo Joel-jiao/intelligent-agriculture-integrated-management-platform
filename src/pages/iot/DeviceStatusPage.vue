@@ -6,7 +6,10 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import { useToast } from '@/composables/useToast'
-import { devices, plotName, plots } from '@/api/store'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import AppModal from '@/components/ui/AppModal.vue'
+import { ENDPOINTS, createResource } from '@/api/endpoints'
+import { devices, plotName, plots, reloadData } from '@/api/store'
 import type { Device } from '@/data/types'
 import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
 
@@ -90,17 +93,60 @@ function openDetail(device: Device) {
   selectedId.value = device.id
 }
 
-function refreshStatuses() {
-  deviceList.value = deviceList.value.map((item) => ({ ...item, lastSeen: nowDateTime() }))
-  toast.success(`设备在线状态已刷新，共同步 ${deviceList.value.length} 台设备`)
+async function refreshStatuses() {
+  await reloadData(['devices'])
+  deviceList.value = devices.map((item) => ({ ...item }))
+  toast.info(`已重新拉取后端设备数据，共 ${deviceList.value.length} 台`)
 }
 
-function reportFaults() {
-  if (faultDevices.value.length === 0) {
+const { removeRow } = useResourceWrite()
+
+/**
+ * 为故障设备生成维修工单。
+ *
+ * 之前只弹一句「已生成」，工单表里什么都没有。现在逐台 POST /farm/work-orders：
+ * 地块、作物、负责人从 plots 带出，缺失时给可读提示而不是写脏数据。
+ */
+async function reportFaults() {
+  const faults = faultDevices.value
+  if (faults.length === 0) {
     toast.info('当前没有故障设备')
     return
   }
-  toast.success(`已为 ${faultDevices.value.map((item) => item.name).join('、')} 生成维修工单`)
+  let ok = 0
+  const failures: string[] = []
+  for (const device of faults) {
+    const plot = plots.find((item) => item.id === device.plotId)
+    if (!plot) {
+      failures.push(`${device.name}（未找到所属地块）`)
+      continue
+    }
+    try {
+      // 不提交空串：deadline 是 DATETIME，空值用「不传」表达（缺省即 null）
+      await createResource(ENDPOINTS.workOrders, {
+        title: `设备维修：${device.name}`,
+        plot: plot.id,
+        crop: plot.crop,
+        type: '设备维修',
+        assignee: plot.manager || '待指派',
+        phone: '—',
+        status: '待接单',
+        priority: device.status === '故障' ? '高' : '中',
+        progress: 0,
+        requirement: `${device.name}（${device.type}）状态异常，请现场排查线路与通信。设备编号 ${device.id}，所属地块 ${plot.name}。`,
+      })
+      ok += 1
+    } catch (error) {
+      failures.push(`${device.name}（${(error as Error).message}）`)
+    }
+  }
+  if (ok > 0) {
+    void reloadData(['workOrders'])
+    toast.success(`已生成 ${ok} 张维修工单`)
+  }
+  if (failures.length > 0) {
+    toast.error(`${failures.length} 台设备派单失败：${failures.join('；')}`)
+  }
 }
 
 function exportCsv() {
@@ -131,8 +177,30 @@ function editDevice(device: Device) {
   toast.info(`「${device.name}」的参数编辑入口已打开`)
 }
 
+// 删除是破坏性操作，先确认再落库
+const deleteTarget = ref<Device | null>(null)
+const deleteOpen = computed({
+  get: () => deleteTarget.value !== null,
+  set: (value: boolean) => {
+    if (!value) deleteTarget.value = null
+  },
+})
+
 function removeDevice(device: Device) {
-  toast.warn(`删除「${device.name}」需在运维端确认，已记录操作申请`)
+  deleteTarget.value = device
+}
+
+async function confirmRemove() {
+  const device = deleteTarget.value
+  if (!device) return
+  const ok = await removeRow(ENDPOINTS.devices, device.id, [deviceList.value, devices], {
+    success: `设备「${device.name}」已删除`,
+  })
+  if (!ok) return
+  if (selectedId.value === device.id) {
+    selectedId.value = deviceList.value[0]?.id ?? ''
+  }
+  deleteTarget.value = null
 }
 
 function toggleRunning() {
@@ -302,7 +370,7 @@ function batteryText(device: Device): string {
               >
                 重启设备
               </button>
-              <div class="side-panel__note">指令经网关下发，平均响应 0.4 秒，操作全程留痕。</div>
+              <div class="side-panel__note">指令经网关下发，响应时长未接入采集，操作全程留痕。</div>
             </div>
           </div>
         </template>
@@ -335,6 +403,22 @@ function batteryText(device: Device): string {
         </template>
       </aside>
     </div>
+
+    <AppModal v-model="deleteOpen" title="删除设备">
+      <div class="notice notice--danger">
+        <span>删除后该设备的采集数据与控制记录将无法再关联，请确认已停止作业并完成交接。</span>
+      </div>
+      <div class="kv" style="margin-top: 14px">
+        <div class="kv__item"><span>设备编号</span><b>{{ deleteTarget?.id }}</b></div>
+        <div class="kv__item"><span>设备名称</span><b>{{ deleteTarget?.name }}</b></div>
+        <div class="kv__item"><span>所属地块</span><b>{{ deleteTarget ? plotName(deleteTarget.plotId) : '—' }}</b></div>
+        <div class="kv__item"><span>当前状态</span><b>{{ deleteTarget?.status }}</b></div>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="deleteTarget = null">取消</button>
+        <button class="btn btn--danger" type="button" @click="confirmRemove">确认删除</button>
+      </template>
+    </AppModal>
   </div>
 </template>
 

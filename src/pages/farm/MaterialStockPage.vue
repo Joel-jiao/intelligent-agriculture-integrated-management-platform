@@ -5,11 +5,14 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS, adjustMaterialStock } from '@/api/endpoints'
 import { materials as seedMaterials } from '@/api/store'
 import type { Material } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, nowDateTime, pad } from '@/utils/format'
 
 const toast = useToast()
+const { createRow } = useResourceWrite()
 
 const materialList = ref<Material[]>(seedMaterials.map((item) => ({ ...item })))
 
@@ -58,7 +61,7 @@ function openStock(item: Material, type: '入库' | '出库') {
   stockOpen.value = true
 }
 
-function confirmStock() {
+async function confirmStock() {
   const target = stockTarget.value
   if (!target) return
   const amount = Number(stockForm.value.amount)
@@ -71,17 +74,28 @@ function confirmStock() {
     return
   }
   const before = target.stock
-  const after = stockForm.value.type === '入库' ? before + amount : before - amount
-  const index = materialList.value.findIndex((item) => item.id === target.id)
-  const current = materialList.value[index]
-  if (current) {
-    current.stock = after
-    current.updatedAt = nowDateTime()
+  const delta = stockForm.value.type === '入库' ? amount : -amount
+  let saved: Material
+  try {
+    // 只提交增量，由数据库原子累加：写绝对值会在并发下互相覆盖、甚至扣成负数
+    saved = await adjustMaterialStock(target.id, delta, `${stockForm.value.type} ${stockForm.value.note}`.trim())
+  } catch (error) {
+    toast.error((error as Error).message)
+    return
   }
+  // 两个数据源都要同步，否则切页回来还是旧库存
+  for (const list of [materialList.value, seedMaterials]) {
+    const row = (list as Material[]).find((item) => item.id === target.id)
+    if (row) {
+      row.stock = saved.stock
+      row.updatedAt = saved.updatedAt
+    }
+  }
+  const after = saved.stock
+  toast.success(`${target.name} ${stockForm.value.type} ${formatNumber(amount)} ${target.unit}，库存 ${before} → ${after}`)
   if (stockForm.value.type === '入库') monthIn.value += 1
   else monthOut.value += 1
   stockOpen.value = false
-  toast.success(`${target.name} ${stockForm.value.type} ${formatNumber(amount)} ${target.unit}，库存 ${before} → ${after}`)
 }
 
 const createOpen = ref(false)
@@ -116,7 +130,7 @@ function nextMaterialId(): string {
   return `MAT-${pad(max + 1)}`
 }
 
-function submitCreate() {
+async function submitCreate() {
   const stock = Number(createForm.value.stock)
   const safeStock = Number(createForm.value.safeStock)
   if (!createForm.value.name.trim()) {
@@ -146,9 +160,13 @@ function submitCreate() {
     batchNo: createForm.value.batchNo.trim() || `NEW${todayBatch()}`,
     updatedAt: nowDateTime(),
   }
-  materialList.value.push(created)
+  const saved = await createRow(ENDPOINTS.materials, created, [materialList.value, seedMaterials], {
+    success: (row) => `农资「${row.name}」已入库建档，编号 ${row.id}`,
+    local: created,
+    position: 'append',
+  })
+  if (!saved) return
   createOpen.value = false
-  toast.success(`农资「${created.name}」已入库建档，编号 ${created.id}`)
 }
 
 function todayBatch(): string {
@@ -186,10 +204,10 @@ function exportMaterials() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="农资品类" :value="materialList.length" unit="种" :note="`覆盖 ${categoryCount} 个类别 · 共 ${materialList.length} 条档案`" trend="档案完整率 100%" />
-      <StatCard label="库存不足" :value="lowStockCount" unit="种" note="低于安全库存需补货" trend="需及时补货" :trend-up="false" accent />
-      <StatCard label="本月入库" :value="monthIn" unit="笔" note="含本次操作实时累加" trend="较上月 +18%" />
-      <StatCard label="本月出库" :value="monthOut" unit="笔" note="按工单领用登记" trend="较上月 +6%" />
+      <StatCard label="农资品类" :value="materialList.length" unit="种" :note="`覆盖 ${categoryCount} 个类别 · 共 ${materialList.length} 条档案`" />
+      <StatCard label="库存不足" :value="lowStockCount" unit="种" note="低于安全库存需补货" accent />
+      <StatCard label="本月入库" :value="monthIn" unit="笔" note="含本次操作实时累加" />
+      <StatCard label="本月出库" :value="monthOut" unit="笔" note="按工单领用登记" />
     </div>
 
     <section class="card">

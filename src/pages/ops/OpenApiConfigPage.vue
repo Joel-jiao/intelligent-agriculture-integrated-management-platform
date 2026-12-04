@@ -4,11 +4,14 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { ENDPOINTS } from '@/api/endpoints'
 import { openApis, sysInfo } from '@/api/store'
 import type { OpenApi } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
+const { createRow, patchRow, removeRow } = useResourceWrite()
 
 const rows = ref<OpenApi[]>(openApis.map((item) => ({ ...item })))
 const keyword = ref('')
@@ -22,11 +25,6 @@ const filtered = computed(() => {
 const enabledCount = computed(() => rows.value.filter((item) => item.enabled).length)
 const totalCalls = computed(() => rows.value.reduce((sum, item) => sum + item.calls, 0))
 
-function genKey(seed: string): string {
-  const hex = (length: number) => Math.random().toString(16).slice(2, 2 + length).padEnd(length, '0')
-  return `ak_${seed}_${hex(4)}****${hex(4)}`
-}
-
 function copyText(text: string, label: string) {
   const clipboard = navigator.clipboard
   if (clipboard) {
@@ -35,8 +33,17 @@ function copyText(text: string, label: string) {
   toast.success(`${label}已复制到剪贴板`)
 }
 
-function toggleApi(api: OpenApi) {
-  toast.success(`接口「${api.name}」已${api.enabled ? '启用' : '停用'}`)
+async function toggleApi(api: OpenApi) {
+  // 模板上 checkbox 用 v-model 绑定了 api.enabled，这里拿到的已经是翻转后的值
+  const next = api.enabled
+  const ok = await patchRow(
+    ENDPOINTS.openApis,
+    api.id,
+    { enabled: next },
+    [rows.value, openApis],
+    { success: `接口「${api.name}」已${next ? '启用' : '停用'}` },
+  )
+  if (!ok) api.enabled = !next
 }
 
 const editOpen = ref(false)
@@ -52,20 +59,26 @@ function openEdit(api: OpenApi) {
   editOpen.value = true
 }
 
-function saveEdit() {
+async function saveEdit() {
   if (!editForm.name.trim() || !editForm.path.trim() || !editForm.target.trim()) {
     toast.error('接口名称、路径与对接目标不能为空')
     return
   }
-  const target = rows.value.find((item) => item.id === editId.value)
-  if (!target) return
-  target.name = editForm.name.trim()
-  target.path = editForm.path.trim()
-  target.target = editForm.target.trim()
-  target.key = editForm.key
-  target.updatedAt = nowDateTime()
+  const id = editId.value
+  if (!id) return
+  const patch: Partial<OpenApi> = {
+    name: editForm.name.trim(),
+    path: editForm.path.trim(),
+    target: editForm.target.trim(),
+    updatedAt: nowDateTime(),
+  }
+  // 密钥由后端维护：留空表示不修改，避免把后端下发的密钥覆盖成空串
+  if (editForm.key.trim()) patch.key = editForm.key.trim()
+  const ok = await patchRow(ENDPOINTS.openApis, id, patch, [rows.value, openApis], {
+    success: `接口「${patch.name}」配置已更新`,
+  })
+  if (!ok) return
   editOpen.value = false
-  toast.success(`接口「${target.name}」配置已更新`)
 }
 
 const keyTarget = ref<OpenApi | null>(null)
@@ -78,55 +91,6 @@ const keyOpen = computed({
 
 function openKey(api: OpenApi) {
   keyTarget.value = api
-}
-
-function regenerateKey() {
-  const target = keyTarget.value
-  if (!target) return
-  target.key = genKey(target.id.toLowerCase().replace(/-/g, ''))
-  target.updatedAt = nowDateTime()
-  keyTarget.value = null
-  toast.success(`接口「${target.name}」的密钥已重新生成，请同步更新对接方`)
-}
-
-const testOpen = ref(false)
-const testTarget = ref<OpenApi | null>(null)
-const testResult = ref('')
-const testing = ref(false)
-
-function openTest(api: OpenApi) {
-  testTarget.value = api
-  testResult.value = ''
-  testing.value = false
-  testOpen.value = true
-}
-
-function sendTest() {
-  const api = testTarget.value
-  if (!api || testing.value) return
-  testing.value = true
-  testResult.value = ''
-  window.setTimeout(() => {
-    testResult.value = JSON.stringify(
-      {
-        code: 200,
-        message: 'success',
-        requestId: `req-${api.id.toLowerCase()}-20261106`,
-        timestamp: nowDateTime(),
-        data: {
-          interface: api.name,
-          method: api.method,
-          target: api.target,
-          latency: 38,
-          records: 12,
-        },
-      },
-      null,
-      2,
-    )
-    testing.value = false
-    toast.success(`测试调用成功，响应耗时 38 ms`)
-  }, 700)
 }
 
 const addOpen = ref(false)
@@ -145,14 +109,12 @@ function openAdd() {
   addOpen.value = true
 }
 
-function createApi() {
+async function createApi() {
   if (!addForm.name.trim() || !addForm.path.trim() || !addForm.target.trim()) {
     toast.error('接口名称、路径与对接目标不能为空')
     return
   }
-  const id = `API-${String(rows.value.length + 1).padStart(2, '0')}`
-  rows.value.push({
-    id,
+  const payload = {
     name: addForm.name.trim(),
     path: addForm.path.trim(),
     method: addForm.method,
@@ -160,10 +122,15 @@ function createApi() {
     enabled: true,
     calls: 0,
     updatedAt: nowDateTime(),
-    key: genKey(id.toLowerCase().replace(/-/g, '')),
+  }
+  const local: OpenApi = { id: '', key: '', ...payload }
+  const saved = await createRow<OpenApi>(ENDPOINTS.openApis, payload, [rows.value, openApis], {
+    success: `接口「${payload.name}」已创建，默认处于启用状态`,
+    local,
+    position: 'append',
   })
+  if (!saved) return
   addOpen.value = false
-  toast.success(`接口「${addForm.name}」已创建，默认处于启用状态`)
 }
 
 const deleteTarget = ref<OpenApi | null>(null)
@@ -174,12 +141,14 @@ const deleteOpen = computed({
   },
 })
 
-function confirmDelete() {
+async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  rows.value = rows.value.filter((item) => item.id !== target.id)
+  const ok = await removeRow(ENDPOINTS.openApis, target.id, [rows.value, openApis], {
+    success: `接口「${target.name}」已删除，对接方将无法继续调用`,
+  })
+  if (!ok) return
   deleteTarget.value = null
-  toast.success(`接口「${target.name}」已删除，对接方将无法继续调用`)
 }
 
 function exportApis() {
@@ -199,10 +168,9 @@ function exportApis() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="接口总数" :value="rows.length" unit="个" note="覆盖气象、监管、短信等" trend="本周新增 1" trend-up />
-      <StatCard label="已启用" :value="enabledCount" unit="个" note="停用接口不对外响应" trend="启用率 80%" />
-      <StatCard label="今日调用" :value="formatNumber(sysInfo.apiCalls)" unit="次" note="峰值 QPS 128" trend="+6.4% 环比" trend-up />
-      <StatCard label="调用成功率" :value="99.2" unit="%" note="失败主因：签名过期" trend="较昨日 +0.3%" trend-up accent />
+      <StatCard label="接口总数" :value="rows.length" unit="个" />
+      <StatCard label="已启用" :value="enabledCount" unit="个" note="停用接口不对外响应" />
+      <StatCard label="接口调用累计" :value="formatNumber(sysInfo.apiCalls)" unit="次" accent />
     </div>
 
     <section class="card">
@@ -252,7 +220,6 @@ function exportApis() {
                   <div class="table-actions">
                     <button class="link-action" type="button" @click="openEdit(api)">编辑</button>
                     <button class="link-action" type="button" @click="openKey(api)">密钥</button>
-                    <button class="link-action" type="button" @click="openTest(api)">测试</button>
                     <button class="link-action link-action--danger" type="button" @click="deleteTarget = api">删除</button>
                   </div>
                 </td>
@@ -296,9 +263,9 @@ function exportApis() {
       </template>
     </AppModal>
 
-    <AppModal v-model="keyOpen" title="重新生成访问密钥">
-      <div class="notice notice--warn">
-        <span>重新生成后原密钥立即失效，正在进行的签名请求将被拒绝，请确认可承担短暂中断。</span>
+    <AppModal v-model="keyOpen" title="查看访问密钥">
+      <div class="notice notice--brand">
+        <span>访问密钥由平台后端维护，用于对接方签名校验；如需轮换请联系系统管理员。</span>
       </div>
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>接口名称</span><b>{{ keyTarget?.name }}</b></div>
@@ -308,37 +275,12 @@ function exportApis() {
       <div class="field" style="margin-top: 14px">
         <span class="field__label">当前密钥</span>
         <div class="row">
-          <input class="input num" :value="keyTarget?.key" readonly />
+          <input class="input num" :value="keyTarget?.key || '—'" readonly />
           <button class="btn btn--sm" type="button" @click="copyText(keyTarget?.key ?? '', '访问密钥')">复制密钥</button>
         </div>
       </div>
       <template #footer>
-        <button class="btn" type="button" @click="keyTarget = null">取消</button>
-        <button class="btn btn--primary" type="button" @click="regenerateKey">重新生成</button>
-      </template>
-    </AppModal>
-
-    <AppModal v-model="testOpen" title="测试接口调用" size="lg">
-      <div v-if="testTarget" class="kv">
-        <div class="kv__item"><span>接口名称</span><b>{{ testTarget.name }}</b></div>
-        <div class="kv__item"><span>请求方法</span><b>{{ testTarget.method }}</b></div>
-        <div class="kv__item"><span>请求路径</span><b class="num">{{ testTarget.path }}</b></div>
-        <div class="kv__item"><span>对接目标</span><b>{{ testTarget.target }}</b></div>
-      </div>
-      <div class="field" style="margin-top: 14px">
-        <span class="field__label">当前密钥</span>
-        <div class="row">
-          <input class="input num" :value="testTarget?.key" readonly />
-          <button class="btn btn--sm" type="button" @click="copyText(testTarget?.key ?? '', '访问密钥')">复制</button>
-        </div>
-      </div>
-      <div class="field" style="margin-top: 14px">
-        <span class="field__label">响应结果</span>
-        <pre class="test-result">{{ testing ? '正在发送测试请求…' : testResult || '尚未发起测试，点击下方按钮发送一次模拟请求。' }}</pre>
-      </div>
-      <template #footer>
-        <button class="btn" type="button" @click="testOpen = false">关闭</button>
-        <button class="btn btn--primary" type="button" :disabled="testing" @click="sendTest">{{ testing ? '请求中…' : '发送测试请求' }}</button>
+        <button class="btn btn--primary" type="button" @click="keyTarget = null">关闭</button>
       </template>
     </AppModal>
 
@@ -395,21 +337,6 @@ function exportApis() {
 <style scoped>
 .switch__text {
   white-space: nowrap;
-}
-
-.test-result {
-  min-height: 150px;
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-2);
-  font-family: var(--font-num), monospace;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 
 .link-action--danger {

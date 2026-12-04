@@ -3,7 +3,9 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useToast } from '@/composables/useToast'
-import { plots, screenConfig as seedConfig } from '@/api/store'
+import { updateScreenConfig } from '@/api/endpoints'
+import { nowDateTime } from '@/utils/format'
+import { plots, reloadData, screenConfig as seedConfig } from '@/api/store'
 
 const toast = useToast()
 const router = useRouter()
@@ -50,8 +52,22 @@ function resetDefaults() {
   toast.success('已恢复默认配置')
 }
 
-function saveConfig() {
-  toast.success('大屏配置已保存，指挥中心大屏即时生效')
+/** 保存到后端单例表；之前只弹 toast，刷新后配置回退 */
+async function saveConfig() {
+  try {
+    await updateScreenConfig({
+      sections: sections.value.map((item) => ({ ...item })),
+      interval: form.interval,
+      theme: form.theme,
+      resolution: form.resolution,
+      defaultScope: form.defaultScope,
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
+  await reloadData(['screenConfig'])
+  toast.success('大屏配置已保存，指挥中心大屏下次刷新时生效')
 }
 
 function preview() {
@@ -130,33 +146,6 @@ function preview() {
                 </select>
               </label>
             </div>
-          </div>
-        </section>
-
-        <section class="card card--tint">
-          <div class="card__head">
-            <div class="card__title">大屏缩略预览</div>
-          </div>
-          <div class="card__body">
-            <div class="screen-preview">
-              <div class="screen-preview__head">
-                <span>云岭智慧农业 · 指挥中心</span>
-                <span class="screen-preview__clock">2026-11-06 09:42</span>
-              </div>
-              <div class="screen-preview__grid">
-                <div v-for="section in sections.filter((item) => item.enabled).slice(0, 6)" :key="section.id" class="screen-preview__cell">
-                  <em>{{ section.name }}</em>
-                </div>
-              </div>
-              <div class="screen-preview__foot">已启用 {{ enabledCount }} 个板块 · 轮播间隔 {{ form.interval }}s</div>
-            </div>
-            <button class="btn btn--sm btn--full" type="button" style="margin-top: 12px" @click="preview">查看实际效果 →</button>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card__body">
-            <div class="notice notice--warn">保存后大屏即时生效，请确认轮播顺序与默认范围后再保存。</div>
           </div>
         </section>
       </div>

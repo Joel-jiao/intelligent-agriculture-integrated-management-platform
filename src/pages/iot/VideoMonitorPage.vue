@@ -4,16 +4,15 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import VideoStage from '@/components/ui/VideoStage.vue'
 import { useToast } from '@/composables/useToast'
-import { cameras, plotName, videoReplays as replayRecordsSeed, cloneRows } from '@/api/store'
+import { cameras, plotName, videoReplays as replayRecordsSeed, cloneRows, reloadData } from '@/api/store'
 import type { Camera } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
 
-const cameraList = ref<Camera[]>(cameras.map((item) => ({ ...item })))
-const selectedId = ref(cameraList.value[0]?.id ?? '')
+const cameraList = computed(() => cameras)
+const selectedId = ref(cameras[0]?.id ?? '')
 const viewMode = ref<'single' | 'grid'>('single')
-const playing = ref(true)
 const period = ref<'today' | '3d' | '7d'>('today')
 
 const hues = [145, 165, 182, 120, 205, 132]
@@ -40,21 +39,9 @@ function selectCamera(camera: Camera) {
   }
 }
 
-function togglePlay() {
-  playing.value = !playing.value
-  toast.success(playing.value ? '已恢复实时画面播放' : '已暂停当前画面')
-}
-
-function snapshot() {
-  toast.success(`已抓拍 ${selectedCamera.value?.name ?? '当前画面'}，图片已保存至文件库`)
-}
-
-function fullscreen() {
-  toast.info('已请求全屏展示，按 Esc 可退出')
-}
-
-function refreshCameras() {
-  toast.success(`摄像头状态已刷新，平台在线 ${onlineCount.value} 路 / 离线 ${offlineCount.value} 路`)
+async function refreshCameras() {
+  await reloadData(['cameras'])
+  toast.info('已重新拉取摄像头状态')
 }
 
 interface ReplayRecord {
@@ -76,10 +63,6 @@ const thresholdDays = computed(() => {
 })
 
 const filteredRecords = computed(() => replayRecords.filter((item) => item.daysAgo <= thresholdDays.value))
-
-function replay(record: ReplayRecord) {
-  toast.info(`正在回放「${record.cameraName}」${record.start} 录像片段`)
-}
 
 function exportList() {
   const rows = cameraList.value.map((camera) => [
@@ -103,12 +86,11 @@ function exportList() {
     <PageHeader
       eyebrow="IOT · VIDEO"
       title="视频监控"
-      :description="`园区 6 路摄像头实时画面与历史录像回放 · 在线率 ${onlineRate}%`"
+      :description="`共 ${cameraList.length} 路摄像头 · 在线率 ${onlineRate}%`"
     >
       <template #actions>
         <button class="btn" type="button" @click="refreshCameras">刷新状态</button>
         <button class="btn" type="button" @click="exportList">导出摄像头清单</button>
-        <button class="btn btn--primary" type="button" @click="fullscreen">全屏展示</button>
       </template>
     </PageHeader>
 
@@ -164,12 +146,8 @@ function exportList() {
                 :title="selectedCamera?.name ?? '未选择摄像头'"
                 :plot="selectedCamera ? plotName(selectedCamera.plot) : '—'"
                 :live="selectedCamera?.status === '在线'"
-                :hue="selectedCamera ? hueOf(selectedCamera.id) : 145"
               />
               <div class="row wrap" style="margin-top: 12px">
-                <button class="btn btn--sm" type="button" @click="togglePlay">{{ playing ? '暂停' : '播放' }}</button>
-                <button class="btn btn--sm" type="button" @click="snapshot">抓拍</button>
-                <button class="btn btn--sm" type="button" @click="fullscreen">全屏</button>
                 <div class="toolbar__spacer" />
                 <span class="tag tag--info">码流 {{ selectedCamera?.stream ?? '—' }}</span>
                 <span class="tag" :class="selectedCamera?.status === '在线' ? 'tag--ok' : 'tag--danger'">
@@ -189,7 +167,6 @@ function exportList() {
                   :title="camera.name"
                   :plot="plotName(camera.plot)"
                   :live="camera.status === '在线'"
-                  :hue="hueOf(camera.id)"
                 />
               </button>
             </div>
@@ -215,7 +192,6 @@ function exportList() {
                   <th>时长</th>
                   <th>文件大小</th>
                   <th>状态</th>
-                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -226,10 +202,9 @@ function exportList() {
                   <td>{{ record.duration }}</td>
                   <td class="num cell-muted">{{ record.size }}</td>
                   <td><StatusTag text="已归档" tone="info" /></td>
-                  <td><button class="btn btn--sm" type="button" @click="replay(record)">回放</button></td>
                 </tr>
                 <tr v-if="filteredRecords.length === 0">
-                  <td colspan="7"><div class="empty">该时间段暂无录像文件</div></td>
+                  <td colspan="6"><div class="empty">该时间段暂无录像文件</div></td>
                 </tr>
               </tbody>
             </table>

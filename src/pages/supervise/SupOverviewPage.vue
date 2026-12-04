@@ -7,8 +7,8 @@ import LineChart from '@/components/ui/LineChart.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { batches, inspections, plots, qualityOverview, recalls, supWarnings } from '@/api/store'
-import { formatNumber } from '@/utils/format'
+import { batches, inspections, plots, qualityOverview, recalls, reloadData, supWarnings } from '@/api/store'
+import { dateTimeOffset, formatNumber, monthOffset, nowDateTime } from '@/utils/format'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'info' | 'brand' | 'mute'
 
@@ -18,7 +18,13 @@ const quickCode = ref('')
 
 const pendingWarnings = computed(() => supWarnings.filter((item) => item.status !== '已办结').length)
 
-const monthLabels = ['6月', '7月', '8月', '9月', '10月', '11月']
+const monthLabels = computed(() => {
+  const count = Math.max(qualityOverview.trend.length, 1)
+  return Array.from({ length: count }, (_, index) => {
+    const [, month] = monthOffset(index - (count - 1)).split('-')
+    return `${Number(month)}月`
+  })
+})
 const passSeries = computed(() => [{ name: '抽检合格率', color: '#2f5fa8', data: qualityOverview.trend }])
 
 const categoryColors = ['#2f5fa8', '#4fae74', '#b8862f', '#7ba6d9', '#9aa9a0']
@@ -62,7 +68,7 @@ const weekActivities = computed(() => {
     })
   }
   rows.push({
-    time: '2026-11-04 10:12',
+    time: dateTimeOffset(-1, '10:12'),
     title: '草莓采收分级台账核查完成',
     desc: 'P-02 草莓批次分级登记已补录，相关预警已办结。',
     state: 'done',
@@ -82,8 +88,9 @@ const parkRows = computed(() =>
   })),
 )
 
-function refresh() {
-  toast.success('辖区监管数据已刷新至 2026-11-06 09:42')
+async function refresh() {
+  await reloadData(['qualityOverview', 'supWarnings', 'batches', 'plots', 'inspections', 'recalls'])
+  toast.info(`已重新拉取辖区监管数据 · ${nowDateTime()}`)
 }
 
 function quickQuery() {
@@ -94,7 +101,7 @@ function quickQuery() {
   }
   const hit = batches.find((item) => item.batchNo === code || `TRACE-${item.batchNo}` === code)
   if (hit) {
-    toast.success(`已匹配批次 ${hit.batchNo}，正在跳转溯源查询`)
+    toast.info(`已匹配批次 ${hit.batchNo}，正在跳转溯源查询`)
   } else {
     toast.warn(`未直接匹配到 ${code}，已跳转溯源查询页继续检索`)
   }
@@ -125,7 +132,7 @@ function plotTone(status: string): Tone {
     <PageHeader
       eyebrow="SUPERVISION OVERVIEW"
       title="辖区监管总览"
-      description="辖区 12 个农业园区的质量安全、溯源台账与预警处置态势汇总 · 数据更新于 2026-11-06 09:42"
+      :description="`辖区 12 个农业园区的质量安全、溯源台账与预警处置态势汇总 · 数据更新于 ${nowDateTime()}`"
     >
       <template #actions>
         <button class="btn" type="button" @click="refresh">刷新数据</button>
@@ -134,10 +141,8 @@ function plotTone(status: string): Tone {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="辖区园区数" :value="12" unit="个" note="覆盖 3 个镇街 · 6 个示范基地" trend="+1 本季度新增" />
-      <StatCard label="辖区种植面积" :value="formatNumber(3860)" unit="亩" note="蔬菜 62% · 水果 27%" trend="+3.1% 同比" />
-      <StatCard label="抽检合格率" :value="qualityOverview.passRate" unit="%" note="近 6 个月累计抽检 72 批次" trend="+0.2% 环比" />
-      <StatCard label="待处理预警" :value="pendingWarnings" unit="条" note="质量异常 1 · 台账缺失 2" trend="较上周 -2" trend-up accent />
+      <StatCard label="抽检合格率" :value="qualityOverview.passRate" unit="%" />
+      <StatCard label="待处理预警" :value="pendingWarnings" unit="条" accent />
     </div>
 
     <div class="grid grid--main">

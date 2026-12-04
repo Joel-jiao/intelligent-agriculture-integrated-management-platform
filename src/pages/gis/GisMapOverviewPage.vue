@@ -71,13 +71,11 @@ const selectedPlotIrrigation = computed(() => {
 const onlineCount = (list: typeof devices) => list.filter((item) => item.status === '在线').length
 const irrigationDevices = computed(() => devices.filter((item) => item.type === '水泵' || item.type === '电磁阀'))
 const sensorDevices = computed(() => devices.filter((item) => item.type === '传感器'))
-const droneTotal = 2
-const droneOnline = 2
 
 const envNow = computed(() => ({
   temperature: envSeries.temperature[envSeries.temperature.length - 1] ?? 0,
   humidity: envSeries.humidity[envSeries.humidity.length - 1] ?? 0,
-  light: envSeries.light[13] ?? 0,
+  light: envSeries.light[envSeries.light.length - 1] ?? 0,
   soil: envSeries.soilMoisture[envSeries.soilMoisture.length - 1] ?? 0,
 }))
 
@@ -104,7 +102,7 @@ function selectArea(area: SelectionArea) {
     toast.warn('框选区域内没有地块，请重新选择范围')
     return
   }
-  toast.success(
+  toast.info(
     `框选完成：${selectedPlots.value.length} 个地块 · 档案面积 ${formatNumber(selectionArea.value, 1)} 亩 · 图形面积 ${formatAreaSqm(selectionGeometryArea.value)}`,
   )
 }
@@ -162,7 +160,7 @@ function exportSelection() {
     `GIS空间统计_${today()}.csv`,
     buildCsv(['地块编号', '地块名称', '作物', '品种', '面积(亩)', '生育期', '状态', '负责人'], data),
   )
-  toast.success(`已导出 ${data.length} 个地块的空间统计结果`)
+  toast.info(`已导出 ${data.length} 个地块的空间统计结果`)
 }
 </script>
 
@@ -325,12 +323,6 @@ function exportSelection() {
     <!-- 底部：设备状态 -->
     <section class="panel cockpit__device">
       <div class="device-strip">
-        <div class="device-strip__item">
-          <i class="dot dot--ok" />
-          无人机在线
-          <b>{{ droneOnline }}<small> / {{ droneTotal }}</small></b>
-        </div>
-        <span class="device-strip__divider" />
         <div class="device-strip__item">
           <i class="dot dot--ok" />
           灌溉设备

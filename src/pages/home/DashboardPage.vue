@@ -4,12 +4,12 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import { useToast } from '@/composables/useToast'
-import { alarms, batches, devices, envLabels, envSeries, harvests, monthlyReport, park, plots, qualityOverview, workOrders } from '@/api/store'
-import { buildCsv, downloadText, formatNumber } from '@/utils/format'
+import { alarms, batches, devices, envLabels, envSeries, harvests, monthlyReport, park, plots, qualityOverview, reloadData, workOrders } from '@/api/store'
+import { buildCsv, downloadText, formatNumber, monthOffset, nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
 
-const today = '2026-11-06'
+const todayLabel = today()
 
 const metrics = [
   { key: 'temperature', label: '空气温度' },
@@ -20,11 +20,16 @@ const metrics = [
 
 type MetricKey = (typeof metrics)[number]['key']
 const activeMetric = ref<MetricKey>('temperature')
-const liveSeries = ref({
-  temperature: [...envSeries.temperature],
-  humidity: [...envSeries.humidity],
-  soilMoisture: [...envSeries.soilMoisture],
-  light: [...envSeries.light],
+const liveSeries = computed(() => ({
+  temperature: envSeries.temperature,
+  humidity: envSeries.humidity,
+  soilMoisture: envSeries.soilMoisture,
+  light: envSeries.light,
+}))
+
+const monthLabel = computed(() => {
+  const [year, month] = monthOffset(0).split('-')
+  return `${year} 年 ${Number(month)} 月累计`
 })
 
 const chartSeries = computed(() => {
@@ -49,7 +54,7 @@ const chartUnit = computed(() => {
 
 const onlineDevices = computed(() => devices.filter((item) => item.status === '在线').length)
 const onlineRate = computed(() => Math.round((onlineDevices.value / devices.length) * 100))
-const todayAlarms = computed(() => alarms.filter((item) => item.createdAt.startsWith(today)))
+const todayAlarms = computed(() => alarms.filter((item) => item.createdAt.startsWith(todayLabel)))
 const abnormalAlarms = computed(() => todayAlarms.value.filter((item) => item.level === '紧急').length)
 const warningAlarms = computed(() => todayAlarms.value.filter((item) => item.level === '重要').length)
 const healthyPlots = computed(() => plots.filter((item) => item.status === '正常').length)
@@ -69,10 +74,10 @@ const deviceSegments = computed(() => [
 ])
 
 const latestAlarms = computed(() => alarms.slice(0, 4))
-const todayTasks = computed(() => workOrders.filter((item) => item.deadline.startsWith(today)).slice(0, 4))
+const todayTasks = computed(() => workOrders.filter((item) => item.deadline.startsWith(todayLabel)).slice(0, 4))
 
 const coreMetrics = computed(() => {
-  const month = today.slice(0, 7)
+  const month = todayLabel.slice(0, 7)
   const report = monthlyReport.find((item) => item.month === month)
   const monthBatches = batches.filter((item) => item.harvestedAt.startsWith(month))
   return {
@@ -106,12 +111,19 @@ function taskTone(status: string): 'ok' | 'warn' | 'brand' | 'mute' {
   return 'mute'
 }
 
-function refresh() {
-  liveSeries.value.temperature = liveSeries.value.temperature.map(
-    (value) => Math.round((value + (Math.random() - 0.5) * 1.4) * 10) / 10,
-  )
-  liveSeries.value.humidity = liveSeries.value.humidity.map((value) => Math.round(value + (Math.random() - 0.5) * 3))
-  toast.success('环境监测数据已刷新至最新时刻')
+async function refresh() {
+  await reloadData([
+    'envSeries',
+    'devices',
+    'alarms',
+    'plots',
+    'workOrders',
+    'batches',
+    'harvests',
+    'monthlyReport',
+    'qualityOverview',
+  ])
+  toast.info('已重新拉取后端监测数据')
 }
 
 function exportReport() {
@@ -126,7 +138,7 @@ function exportReport() {
 
 <template>
   <div class="dashboard">
-    <PageHeader title="智慧农业管理平台" description="园区环境、设备、告警与农事进度总览 · 数据更新于 2026-11-06 09:42">
+    <PageHeader title="智慧农业管理平台" :description="`园区环境、设备、告警与农事进度总览 · 数据更新于 ${nowDateTime()}`">
       <template #actions>
         <button class="btn" type="button" @click="refresh">刷新数据</button>
         <button class="btn btn--primary" type="button" @click="exportReport">导出日报</button>
@@ -138,7 +150,7 @@ function exportReport() {
       <section class="kpi">
         <div class="kpi__label">农田总面积</div>
         <div class="kpi__value">{{ formatNumber(park.area) }}<small>亩</small></div>
-        <div class="kpi__meta">{{ plots.length }} 个地块 · {{  }} 座温室</div>
+        <div class="kpi__meta">{{ plots.length }} 个地块</div>
       </section>
       <section class="kpi">
         <div class="kpi__label">在线设备数</div>
@@ -267,7 +279,7 @@ function exportReport() {
       <div class="card__head">
         <div class="card__title">
           园区核心指标
-          <span class="card__sub">2026 年 11 月累计</span>
+          <span class="card__sub">{{ monthLabel }}</span>
         </div>
         <RouterLink class="link-action" to="/reports">综合报表</RouterLink>
       </div>

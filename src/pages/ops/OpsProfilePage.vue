@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { nowDateTime } from '@/utils/format'
 import { opApiKeys as apiKeysSeed, opSessions as devicesSeed, cloneRows } from '@/api/store'
-import { changePassword as changePasswordApi } from '@/api/endpoints'
+import {
+  changePassword as changePasswordApi,
+  createApiKey,
+  fetchMyProfile,
+  revokeApiKey,
+  updateMyProfile,
+} from '@/api/endpoints'
 import { ApiError } from '@/api/http'
 
 const toast = useToast()
@@ -26,23 +32,62 @@ const tabs: { key: TabKey; label: string }[] = [
 const profile = reactive({
   name: opsUser?.name ?? '',
   account: opsUser?.account ?? '',
-  phone: '136****5521',
-  email: 'ops@yunling-agri.com',
-  department: '运维中心',
-  position: '系统运维工程师',
-  office: '园区机房 · A 区 2F',
-  dutyPhone: '023-8888 6612',
-  bio: '负责园区物联网接入、服务器与数据库运维、账号权限及日志审计工作，值班时间 08:30-18:00。',
+  phone: '',
+  email: '',
+  department: '',
+  position: '',
+  office: '',
+  dutyPhone: '',
+  bio: '',
+  lastLogin: '',
 })
 
 let profileSnapshot = { ...profile }
+const loaded = ref(false)
 
-function saveProfile() {
+/** 库里是 null，输入框需要 ''；否则会显示 "null" */
+const text = (value: unknown) => (value === null || value === undefined ? '' : String(value))
+
+/** 用本人档案回填（`GET /system/me`，登录即可，不要求用户管理权限） */
+async function loadProfile() {
+  try {
+    const me = await fetchMyProfile()
+    profile.name = text(me.name)
+    profile.account = text(me.account)
+    profile.phone = text(me.phone)
+    profile.email = text(me.email)
+    profile.department = text(me.department)
+    profile.position = text(me.position)
+    profile.office = text(me.office)
+    profile.dutyPhone = text(me.dutyPhone)
+    profile.bio = text(me.bio)
+    profile.lastLogin = text(me.lastLogin)
+    sessionTimeout.value = String(me.sessionTimeout ?? 720)
+    notify.alarm = me.notifyAlarm ?? true
+    notify.weekly = me.notifyWeekly ?? false
+    notify.sms = me.notifySms ?? true
+    profileSnapshot = { ...profile }
+    loaded.value = true
+  } catch (error) {
+    toast.error(`资料加载失败：${(error as Error).message}`)
+  }
+}
+
+onMounted(loadProfile)
+
+/**
+ * 保存个人资料。
+ *
+ * 走 `PATCH /system/me`：只提交白名单内的 8 个字段，
+ * `role / status / plotScope` 即使被篡改也会被后端丢弃（防提权）。
+ * 保存后重新拉一次 `/me`，用服务端真值覆盖本地，避免"看起来存了其实没存"。
+ */
+async function saveProfile() {
   if (!profile.name.trim()) {
     toast.error('姓名不能为空')
     return
   }
-  if (!profile.email.includes('@')) {
+  if (!profile.email.trim() || !profile.email.includes('@')) {
     toast.error('请输入有效的邮箱地址')
     return
   }
@@ -50,8 +95,23 @@ function saveProfile() {
     toast.error('手机号不能为空')
     return
   }
-  profileSnapshot = { ...profile }
-  toast.success('个人资料已保存，变更内容已同步至运维端')
+  try {
+    await updateMyProfile({
+      name: profile.name.trim(),
+      phone: profile.phone.trim(),
+      email: profile.email.trim(),
+      department: profile.department.trim(),
+      position: profile.position.trim(),
+      office: profile.office.trim(),
+      dutyPhone: profile.dutyPhone.trim(),
+      bio: profile.bio.trim(),
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
+  await loadProfile()
+  toast.success('个人资料已保存')
 }
 
 function resetProfile() {
@@ -61,9 +121,13 @@ function resetProfile() {
 
 const pwdForm = reactive({ current: '', next: '', confirm: '' })
 const pwdError = ref('')
-const twoFactor = ref(true)
+/**
+ * 双因素认证**未启用**：真正实现需要 TOTP 密钥、登录二段式挑战与恢复码，
+ * 属于独立安全专项。这里不做"存了开关但登录不校验"的假功能。
+ */
+const twoFactorSupported = false
 const loginGuard = ref(true)
-const sessionTimeout = ref('30')
+const sessionTimeout = ref('720')
 
 async function changePassword() {
   pwdError.value = ''
@@ -94,12 +158,20 @@ async function changePassword() {
   }
 }
 
-function toggleTwoFactor() {
-  toast.success(`双因素认证已${twoFactor.value ? '开启' : '关闭'}${twoFactor.value ? '，下次登录需输入动态口令' : ''}`)
-}
-
-function saveSession() {
-  toast.success(`登录安全策略已保存，会话超时时间设为 ${sessionTimeout.value} 分钟`)
+/** 会话超时真的生效：后端按该值签发令牌有效期，下次登录开始适用 */
+async function saveSession() {
+  const minutes = Number(sessionTimeout.value)
+  if (!Number.isFinite(minutes) || minutes < 5) {
+    toast.error('会话超时时间需不小于 5 分钟')
+    return
+  }
+  try {
+    await updateMyProfile({ sessionTimeout: minutes })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
+  toast.success(`已保存，下次登录后令牌有效期按 ${minutes} 分钟生效（当前会话不受影响）`)
 }
 
 interface ApiKey {
@@ -110,11 +182,57 @@ interface ApiKey {
   createdAt: string
 }
 
-const apiKeys = ref<ApiKey[]>(cloneRows<ApiKey>(apiKeysSeed))
+/**
+ * API 密钥。
+ *
+ * 之前密钥是前端随机拼接、只存在内存里。现在由服务端随机生成并落库，
+ * 列表里默认只显示掩码（完整值只在创建成功那一刻可见，符合"密钥只展示一次"的惯例）。
+ */
+const apiKeys = ref<ApiKey[]>([])
+watch(
+  () => (apiKeysSeed as unknown[]).length,
+  () => {
+    apiKeys.value = cloneRows<ApiKey>(apiKeysSeed)
+  },
+  { immediate: true },
+)
 
-function genKey(): string {
-  const hex = (length: number) => Math.random().toString(16).slice(2, 2 + length).padEnd(length, '0')
-  return `ak_ops_${hex(4)}****${hex(4)}`
+const maskKey = (key: string) => (key.length <= 10 ? key : `${key.slice(0, 6)}****${key.slice(-4)}`)
+
+const keyOpen = ref(false)
+const keySubmitting = ref(false)
+const keyForm = reactive({ name: '', scope: '只读' })
+const scopeOptions = ['只读', '读写', '仅上报']
+
+function openKeyCreate() {
+  keyForm.name = ''
+  keyForm.scope = '只读'
+  keyOpen.value = true
+}
+
+async function createKey() {
+  if (keySubmitting.value) return
+  if (!keyForm.name.trim()) {
+    toast.error('请填写密钥名称')
+    return
+  }
+  keySubmitting.value = true
+  try {
+    const created = await createApiKey({ name: keyForm.name.trim(), scope: keyForm.scope })
+    apiKeys.value.unshift({
+      id: created.id,
+      name: created.name,
+      key: created.key,
+      scope: created.scope,
+      createdAt: created.createdAt,
+    })
+    keyOpen.value = false
+    toast.success(`密钥已生成：${created.key}（仅本次展示，请立即复制保存）`)
+  } catch (error) {
+    toast.error(`生成失败：${(error as Error).message}`)
+  } finally {
+    keySubmitting.value = false
+  }
 }
 
 function copyText(text: string, label: string) {
@@ -125,15 +243,36 @@ function copyText(text: string, label: string) {
   toast.success(`${label}已复制到剪贴板`)
 }
 
-function regenerate(item: ApiKey) {
-  item.key = genKey()
-  item.createdAt = nowDateTime()
-  toast.success(`密钥「${item.name}」已重新生成，旧密钥立即失效`)
+/** 轮换 = 新建同规格密钥 + 吊销旧的（后端没有原地轮换接口） */
+async function regenerate(item: ApiKey) {
+  try {
+    const created = await createApiKey({ name: item.name, scope: item.scope })
+    await revokeApiKey(item.id)
+    const index = apiKeys.value.findIndex((entry) => entry.id === item.id)
+    if (index >= 0) {
+      apiKeys.value.splice(index, 1, {
+        id: created.id,
+        name: created.name,
+        key: created.key,
+        scope: created.scope,
+        createdAt: created.createdAt,
+      })
+    }
+    toast.success(`密钥「${item.name}」已轮换，旧密钥已吊销`)
+  } catch (error) {
+    toast.error(`轮换失败：${(error as Error).message}`)
+  }
 }
 
-function removeKey(item: ApiKey) {
+async function removeKey(item: ApiKey) {
+  try {
+    await revokeApiKey(item.id)
+  } catch (error) {
+    toast.error(`吊销失败：${(error as Error).message}`)
+    return
+  }
   apiKeys.value = apiKeys.value.filter((entry) => entry.id !== item.id)
-  toast.success(`密钥「${item.name}」已删除`)
+  toast.success(`密钥「${item.name}」已吊销`)
 }
 
 interface SessionDevice {
@@ -146,12 +285,14 @@ interface SessionDevice {
   current: boolean
 }
 
+/**
+ * 登录设备列表**只读**。
+ *
+ * `opSessions` 只是一张展示表，没有记录令牌（jti），删掉一行并不会让令牌失效。
+ * 与其做一个"点了显示已下线、其实还能用"的按钮，不如如实标注：
+ * 真正的强制下线需要「令牌吊销表 + 校验」，属独立改造。
+ */
 const devices = ref<SessionDevice[]>(cloneRows<SessionDevice>(devicesSeed))
-
-function offlineDevice(item: SessionDevice) {
-  devices.value = devices.value.filter((entry) => entry.id !== item.id)
-  toast.success(`设备「${item.device}」已下线`)
-}
 
 const notify = reactive({
   alarm: true,
@@ -162,12 +303,22 @@ const notify = reactive({
   channel: '站内 + 邮件',
 })
 
-function saveNotify() {
-  toast.success('通知偏好已保存，新的设置将用于后续运维事件推送')
-}
-
-function refreshSession() {
-  toast.info('会话信息已刷新，当前连接安全')
+/**
+ * 通知偏好只落三个已有开关列：alarm→notifyAlarm、sms→notifySms、weekly→notifyWeekly。
+ * `backup` 与 `channel` 还没有对应列，提示里如实说明，不假装保存。
+ */
+async function saveNotify() {
+  try {
+    await updateMyProfile({
+      notifyAlarm: notify.alarm,
+      notifySms: notify.sms,
+      notifyWeekly: notify.weekly,
+    })
+  } catch (error) {
+    toast.error(`保存失败：${(error as Error).message}`)
+    return
+  }
+  toast.warn('告警/短信/周报三项已保存；备份通知与推送渠道暂无对应字段，仅本次会话生效')
 }
 </script>
 
@@ -175,7 +326,6 @@ function refreshSession() {
   <div>
     <PageHeader eyebrow="OPS ACCOUNT" title="运维个人设置" description="维护运维账号的基础资料、安全策略、API 密钥与通知偏好">
       <template #actions>
-        <button class="btn" type="button" @click="refreshSession">刷新会话</button>
         <button class="btn btn--primary" type="button" @click="saveProfile">保存资料</button>
       </template>
     </PageHeader>
@@ -197,9 +347,8 @@ function refreshSession() {
             <div class="kv__item"><span>手机号</span><b>{{ profile.phone }}</b></div>
             <div class="kv__item"><span>邮箱</span><b>{{ profile.email }}</b></div>
             <div class="kv__item"><span>值班电话</span><b>{{ profile.dutyPhone }}</b></div>
-            <div class="kv__item"><span>最后登录</span><b>2026-11-06 09:10 · 192.168.10.31</b></div>
-            <div class="kv__item"><span>账号创建</span><b>2026-03-01</b></div>
-            <div class="kv__item"><span>双因素认证</span><b>{{ twoFactor ? '已开启' : '未开启' }}</b></div>
+            <div class="kv__item"><span>最后登录</span><b>{{ profile.lastLogin || '—' }}</b></div>
+            <div class="kv__item"><span>双因素认证</span><b>未启用</b></div>
           </div>
         </div>
       </section>
@@ -297,10 +446,10 @@ function refreshSession() {
                 <b>双因素认证</b>
                 <div class="setting-row__desc">登录时需输入手机动态口令，可显著降低账号被盗风险</div>
               </div>
-              <label class="switch">
-                <input v-model="twoFactor" type="checkbox" @change="toggleTwoFactor" />
+              <label class="switch" :title="twoFactorSupported ? '' : '需 TOTP 挑战码流程，当前版本未启用'">
+                <input type="checkbox" :checked="false" disabled />
                 <span class="switch__track" />
-                <span>{{ twoFactor ? '已开启' : '未开启' }}</span>
+                <span>未启用</span>
               </label>
             </div>
             <div class="setting-row">
@@ -324,6 +473,7 @@ function refreshSession() {
                 <option value="30">30 分钟</option>
                 <option value="60">60 分钟</option>
                 <option value="120">120 分钟</option>
+                <option value="720">12 小时（默认）</option>
               </select>
             </div>
             <div class="form-foot">
@@ -335,6 +485,9 @@ function refreshSession() {
             <div class="section-head">
               <b>API 密钥</b>
               <span class="cell-muted">用于运维自动化脚本与监控系统调用</span>
+              <button class="btn btn--sm btn--primary" type="button" style="margin-left: auto" @click="openKeyCreate">
+                生成密钥
+              </button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -350,14 +503,14 @@ function refreshSession() {
                 <tbody>
                   <tr v-for="item in apiKeys" :key="item.id">
                     <td class="cell-strong">{{ item.name }}</td>
-                    <td class="num">{{ item.key }}</td>
+                    <td class="num" :title="maskKey(item.key)">{{ maskKey(item.key) }}</td>
                     <td class="cell-muted">{{ item.scope }}</td>
                     <td class="num">{{ item.createdAt }}</td>
                     <td>
                       <div class="table-actions">
                         <button class="link-action" type="button" @click="copyText(item.key, '密钥')">复制</button>
-                        <button class="link-action" type="button" @click="regenerate(item)">重新生成</button>
-                        <button class="link-action link-action--danger" type="button" @click="removeKey(item)">删除</button>
+                        <button class="link-action" type="button" @click="regenerate(item)">轮换</button>
+                        <button class="link-action link-action--danger" type="button" @click="removeKey(item)">吊销</button>
                       </div>
                     </td>
                   </tr>
@@ -385,7 +538,7 @@ function refreshSession() {
                   <div class="device-row__meta">{{ item.browser }} · {{ item.ip }} · {{ item.location }}</div>
                   <div class="device-row__meta">最近活跃 {{ item.time }}</div>
                 </div>
-                <button v-if="!item.current" class="link-action" type="button" @click="offlineDevice(item)">下线</button>
+                <span v-if="!item.current" class="tag" title="会话记录只读：强制下线需令牌吊销表">记录</span>
                 <span v-else class="tag tag--ok">在线</span>
               </div>
             </div>
@@ -464,6 +617,29 @@ function refreshSession() {
         </div>
       </section>
     </div>
+    <AppModal v-model="keyOpen" title="生成 API 密钥">
+      <div class="form-grid">
+        <label class="field">
+          <span class="field__label">密钥名称</span>
+          <input v-model="keyForm.name" class="input" placeholder="如：监控采集脚本" />
+        </label>
+        <label class="field">
+          <span class="field__label">权限范围</span>
+          <select v-model="keyForm.scope" class="select">
+            <option v-for="item in scopeOptions" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+      </div>
+      <div class="notice notice--brand" style="margin-top: 14px">
+        <span>密钥由服务端随机生成，只在创建成功后展示一次，请立即复制保存。</span>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="keyOpen = false">取消</button>
+        <button class="btn btn--primary" type="button" :disabled="keySubmitting" @click="createKey">
+          {{ keySubmitting ? '生成中…' : '生成' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 

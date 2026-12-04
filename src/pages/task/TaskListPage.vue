@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { plotName, workOrders as seedOrders } from '@/api/store'
+import { plotName, workOrders as seedOrders, reloadData } from '@/api/store'
 import type { WorkOrder, WorkStatus } from '@/data/types'
 import { today } from '@/utils/format'
 
@@ -44,8 +44,21 @@ function priorityClass(priority: WorkOrder['priority']): string {
   return 'tag--info'
 }
 
-function refresh() {
-  toast.success('任务列表已刷新，数据更新至最新时刻')
+/**
+ * 刷新任务列表。
+ *
+ * 之前只弹「已刷新，数据更新至最新时刻」，实际一个请求都没发；
+ * 农户接单后状态变化也看不到。现在真的从服务端重拉并回填本地副本。
+ */
+async function refresh() {
+  try {
+    await reloadData(['workOrders'])
+  } catch (error) {
+    toast.error(`刷新失败：${(error as Error).message}`)
+    return
+  }
+  orders.value = seedOrders.map((item) => ({ ...item }))
+  toast.success(`任务列表已刷新，共 ${orders.value.length} 项`)
 }
 </script>
 

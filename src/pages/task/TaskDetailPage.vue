@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { materials, plotName, users, workOrders as seedOrders } from '@/api/store'
+import { useResourceWrite } from '@/composables/useResourceWrite'
+import { DETAIL_ENDPOINTS, ENDPOINTS, createResource } from '@/api/endpoints'
+import {
+  materials,
+  plotName,
+  users,
+  workOrders as seedOrders,
+  workOrderUsages as usagesSeed,
+} from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { nowDateTime, today } from '@/utils/format'
 
 const route = useRoute()
 const toast = useToast()
+const { patchRow } = useResourceWrite()
 
 const orders = ref<WorkOrder[]>(seedOrders.map((item) => ({ ...item })))
 const routeId = computed(() => String(route.params.id ?? ''))
@@ -48,13 +57,19 @@ function appendRecord(title: string, desc: string) {
   records.value.unshift({ id: recordSeq, time: nowDateTime(), title, desc })
 }
 
-function acceptOrder() {
+async function acceptOrder() {
   const current = order.value
   if (!current) return
-  current.status = '进行中'
-  current.progress = Math.max(current.progress, 15)
+  const nextProgress = Math.max(current.progress, 15)
+  const ok = await patchRow(
+    ENDPOINTS.workOrders,
+    current.id,
+    { status: '进行中', progress: nextProgress },
+    [orders.value, seedOrders],
+    { success: '接单成功，请按时完成作业' },
+  )
+  if (!ok) return
   appendRecord('接单确认', '已领取任务，作业要求已确认')
-  toast.success('接单成功，请按时完成作业')
 }
 
 interface CheckinRecord {
@@ -66,13 +81,48 @@ interface CheckinRecord {
 
 const checkin = ref<CheckinRecord | null>(null)
 
-function handleCheckin() {
-  const lat = (29.5912 + (Math.random() - 0.5) * 0.002).toFixed(5)
-  const lng = (106.2205 + (Math.random() - 0.5) * 0.002).toFixed(5)
-  const distance = (1 + Math.random() * 8).toFixed(1)
-  checkin.value = { time: nowDateTime(), lat, lng, distance: `${distance} m` }
-  appendRecord('GPS 打卡', `定位 ${lat}, ${lng}，距地块中心 ${distance} 米`)
-  toast.success(`打卡成功，距地块中心 ${distance} 米`)
+/**
+ * GPS 打卡。
+ *
+ * 优先使用浏览器 geolocation；不可用或用户拒绝授权时**不写随机坐标**，
+ * 仅记录打卡时间，并把 lat/lng 置空、distance 标记为「定位不可用」
+ * （三列均为 NOT NULL，空字符串是合法值）。
+ */
+function locate(): Promise<GeolocationPosition | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null)
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve(position),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000 },
+    )
+  })
+}
+
+async function handleCheckin() {
+  const current = order.value
+  const time = nowDateTime()
+  const position = await locate()
+  const lat = position ? position.coords.latitude.toFixed(5) : ''
+  const lng = position ? position.coords.longitude.toFixed(5) : ''
+  const distance = position ? '—' : '定位不可用'
+  try {
+    await createResource(DETAIL_ENDPOINTS.workOrderCheckins, { time, lat, lng, distance })
+  } catch (error) {
+    toast.error(`打卡失败：${(error as Error).message}`)
+    return
+  }
+  checkin.value = { time, lat, lng, distance }
+  if (position) {
+    appendRecord('GPS 打卡', `定位 ${lat}, ${lng}（工单 ${current?.id ?? '—'}）`)
+    toast.success('打卡成功，已记录当前位置')
+  } else {
+    appendRecord('打卡', `定位不可用，已记录打卡时间（工单 ${current?.id ?? '—'}）`)
+    toast.info('定位不可用，已记录打卡时间')
+  }
 }
 
 interface PhotoItem {
@@ -119,7 +169,24 @@ interface UsageItem {
 const usages = ref<UsageItem[]>([])
 let usageSeq = 0
 
-function addUsage() {
+/** 进入页面时回显本工单已填报的用工用料（此前刷新后这些记录会全部消失） */
+onMounted(() => {
+  const saved = (usagesSeed as Array<Record<string, unknown>>).filter(
+    (row) => String(row.workOrderId ?? '') === routeId.value,
+  )
+  usages.value = saved.map((row, index) => ({
+    id: index + 1,
+    time: String(row.createdAt ?? ''),
+    hours: Number(row.hours ?? 0),
+    material: String(row.materialName ?? '未使用农资'),
+    amount: String(row.amount ?? '0'),
+  }))
+  usageSeq = usages.value.length
+})
+
+async function addUsage() {
+  const current = order.value
+  if (!current) return
   const raw = usageForm.value.hours.trim()
   const hours = Number(raw)
   if (raw === '' || !Number.isFinite(hours) || hours <= 0) {
@@ -127,22 +194,29 @@ function addUsage() {
     return
   }
   const material = materials.find((item) => item.id === usageForm.value.materialId)
-  usageSeq += 1
   const materialText = material ? `${material.name}（${material.unit}）` : '未使用农资'
-  usages.value.unshift({
-    id: usageSeq,
-    time: nowDateTime(),
-    hours,
-    material: materialText,
-    amount: usageForm.value.amount.trim() || '0',
-  })
-  appendRecord('填写工时/农资', `${hours} 小时 · ${materialText} ${usageForm.value.amount.trim() || '0'}`)
+  const amount = usageForm.value.amount.trim() || '0'
+  try {
+    await createResource(DETAIL_ENDPOINTS.workOrderUsages, {
+      workOrderId: current.id,
+      hours,
+      materialId: material?.id ?? '',
+      materialName: materialText,
+      amount,
+    })
+  } catch (error) {
+    toast.error(`用工用料保存失败：${(error as Error).message}`)
+    return
+  }
+  usageSeq += 1
+  usages.value.unshift({ id: usageSeq, time: nowDateTime(), hours, material: materialText, amount })
+  appendRecord('填写工时/农资', `${hours} 小时 · ${materialText} ${amount}`)
   usageForm.value.hours = ''
   usageForm.value.amount = ''
   toast.success('工时与农资用量已保存')
 }
 
-function submitAcceptance() {
+async function submitAcceptance() {
   const current = order.value
   if (!current) return
   if (photos.value.length === 0) {
@@ -153,10 +227,15 @@ function submitAcceptance() {
     toast.warn('请先填写工时与农资用量')
     return
   }
-  current.status = '待验收'
-  current.progress = 100
+  const ok = await patchRow(
+    ENDPOINTS.workOrders,
+    current.id,
+    { status: '待验收', progress: 100 },
+    [orders.value, seedOrders],
+    { success: '已提交验收，等待管理员确认' },
+  )
+  if (!ok) return
   appendRecord('提交验收', '作业结果已提交，等待管理员验收')
-  toast.success('已提交验收，等待管理员确认')
 }
 
 interface StepItem {

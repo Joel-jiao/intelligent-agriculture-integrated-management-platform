@@ -74,8 +74,6 @@ const entries = [
         <div class="portals-hero__stats">
           <div><b>{{ park.area }}</b><span>亩种植面积</span></div>
           <div><b>{{ plots.length }}</b><span>个管理地块</span></div>
-          <div><b>4</b><span>类业务角色</span></div>
-          <div><b>52</b><span>个功能页面</span></div>
         </div>
       </div>
 
