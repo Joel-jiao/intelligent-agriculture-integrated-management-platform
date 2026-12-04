@@ -31,17 +31,38 @@ export interface Plot {
   polygon: MapPoint[]
 }
 
-export type DeviceType = '水泵' | '风机' | '卷帘' | '补光灯' | '电磁阀' | '传感器' | '摄像头' | '网关'
+export type DeviceType =
+  | '传感器'
+  | '摄像头'
+  | '灌溉'
+  | '控制器'
+  | '气象站'
+  /**
+   * @deprecated 旧枚举值，后端 `devices.type` 的 CHECK 已不允许；
+   * 仅为未适配批次（1.4.5 / 1.4.7）保留编译兼容，新页面不得使用。
+   */
+  | '水泵'
+  | '风机'
+  | '卷帘'
+  | '补光灯'
+  | '电磁阀'
+  | '网关'
 
 export interface Device {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  /** 设备业务编号（后端 `devices.no`，如 DEV-101 / CAM-01） */
+  no?: string
   name: string
   type: DeviceType
   plotId: string
   status: '在线' | '离线' | '故障'
-  running: boolean
+  /**
+   * @deprecated 后端已删除 `devices.running` 列，运行语义由 `status` 表达；
+   * 仅为未适配批次保留，1.4.7 清理。
+   */
+  running?: boolean
   lastSeen: string
   protocol: string
   power: number
@@ -50,6 +71,8 @@ export interface Device {
   topic?: string | null
   /** 采集周期（秒） */
   collectInterval?: number
+  /** 分辨率（仅摄像头，后端 devices.resolution） */
+  resolution?: string | null
 }
 
 export type AlarmLevel = '紧急' | '重要' | '一般'
@@ -77,11 +100,15 @@ export interface WorkOrder {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  /** 工单号，由服务端发号（WO-yyyyMMdd-###） */
+  woNo: string
   title: string
-  plot: string
+  /** 作业地块（plots.id） */
+  plotId: string
   crop: string
   type: string
-  assignee: string
+  /** 负责人（users.id） */
+  assigneeId: string
   phone: string
   createdAt: string
   deadline: string
@@ -89,19 +116,28 @@ export interface WorkOrder {
   priority: '高' | '中' | '低'
   progress: number
   requirement: string
+  /**
+   * @deprecated 旧契约展示字段，新后端已不再返回。
+   * 仅为尚未适配的页面（农户端任务列表 / 报表 / 看板）继续通过类型检查而保留；
+   * 农场域页面一律使用 plotId + findPlot，不要读写本字段。
+   */
+  plot: string
+  /** @deprecated 同上：新页面请用 assigneeId + users 解析姓名 */
+  assignee: string
 }
 
 export interface Material {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  /** 农资编号，由服务端发号 */
+  code?: string
   name: string
   category: '种子' | '化肥' | '农药' | '农膜' | '工具'
   unit: string
   stock: number
   safeStock: number
   supplier: string
-  batchNo: string
   updatedAt: string
 }
 
@@ -158,6 +194,10 @@ export interface SysUser {
   account: string
   name: string
   role: string
+  /** 角色（users.roleId → roles.id） */
+  roleId?: string
+  /** 所属门户 admin/ops/sup/app */
+  portal?: string
   phone: string
   plotScope: string
   status: '启用' | '停用'
@@ -258,25 +298,6 @@ export interface MessageItem {
 }
 
 export type AuditStatus = '待审核' | '已通过' | '已驳回'
-
-export interface PlotAudit {
-  id: string
-  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
-  version?: number
-  plotCode: string
-  plotName: string
-  crop: string
-  variety: string
-  area: number
-  greenhouse: string
-  submitBy: string
-  farmerId: string
-  submittedAt: string
-  status: AuditStatus
-  boundaryClosed: boolean
-  polygon: MapPoint[]
-  rejectReason?: string
-}
 
 /* ---------- 以下为聚合类接口返回结构（园区概览、系统信息、统计看板等） ---------- */
 
@@ -402,6 +423,25 @@ export interface WaterElectric {
   electric: number[]
 }
 
+/** 环境监测时序明细（`GET /iot/env-readings` 的 UI 边界类型） */
+export interface EnvReadingRow {
+  id: string
+  deviceId: string
+  plotId: string
+  collectedAt: string
+  temperature: number | null
+  humidity: number | null
+  soilTemperature: number | null
+  soilMoisture: number | null
+  co2: number | null
+  light: number | null
+  ph: number | null
+  waterTemperature: number | null
+}
+
+/** 灌溉地块状态（后端 irrigationPlots.status 的取值） */
+export type IrrigationStatus = '已执行' | '待执行' | '执行中'
+
 export interface PesticideLedgerRow {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
@@ -443,9 +483,9 @@ export interface FarmerPlot {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
-  /** 提交人登录账号：新提交的地块还没有正式地块号，靠它判断归属 */
-  ownerAccount?: string
-  /** 审核通过后回填的正式地块号（plots.id）；历史数据等于 id */
+  /** 提交农户（users.id） */
+  ownerId?: string
+  /** 审核通过后回填的正式地块号（plots.id）；审核前为空 */
   plotId?: string
   name: string
   crop: string
@@ -456,6 +496,9 @@ export interface FarmerPlot {
   expectedHarvest: string
   auditStatus: AuditStatus
   rejectReason?: string
+  /** 提交时是否已绘制闭合边界 */
+  boundaryClosed?: boolean
+  submittedAt?: string
   deviceCount: number
   envTemp: number
   envHumidity: number

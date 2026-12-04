@@ -17,6 +17,7 @@ import {
   fetchControlLogs,
   fetchDictTypes,
   fetchDevices,
+  fetchEnvReadings,
   fetchEnvSeries,
   fetchExportRecords,
   fetchFarmerPlots,
@@ -33,7 +34,6 @@ import {
   fetchOperationLogs,
   fetchPark,
   fetchPesticideLedger,
-  fetchPlotAudits,
   fetchPlots,
   fetchRecalls,
   fetchRoles,
@@ -51,6 +51,7 @@ import type {
   Alarm,
   Device,
   DictType,
+  EnvReadingRow,
   EnvSeries,
   FarmerPlot,
   FileRecord,
@@ -62,7 +63,6 @@ import type {
   ParkInfo,
   PesticideLedgerRow,
   Plot,
-  PlotAudit,
   RecallRecord,
   Role,
   ScreenConfig,
@@ -154,6 +154,8 @@ export const envLabels: string[] = reactive<string[]>([])
 
 export const plots: Plot[] = reactive<Plot[]>([])
 export const devices: Device[] = reactive<Device[]>([])
+/** 环境监测时序明细（环境页按地块/设备/日期过滤） */
+export const envReadings: EnvReadingRow[] = reactive<EnvReadingRow[]>([])
 export const alarms: Alarm[] = reactive<Alarm[]>([])
 export const workOrders: WorkOrder[] = reactive<WorkOrder[]>([])
 export const materials: Material[] = reactive<Material[]>([])
@@ -177,7 +179,6 @@ export const supWarnings: SupWarning[] = reactive<SupWarning[]>([])
 export const messages: MessageItem[] = reactive<MessageItem[]>([])
 export const traceTimeline: TraceTimelineItem[] = reactive<TraceTimelineItem[]>([])
 export const pesticideLedger: PesticideLedgerRow[] = reactive<PesticideLedgerRow[]>([])
-export const plotAudits: PlotAudit[] = reactive<PlotAudit[]>([])
 export const farmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
 export const dictTypes: DictType[] = reactive<DictType[]>([])
 
@@ -222,6 +223,7 @@ function fillObjectIfPresent<T extends object>(target: T, source: Partial<T> | n
 function clearAll() {
   fillArray(plots, [])
   fillArray(devices, [])
+  fillArray(envReadings, [])
   fillArray(alarms, [])
   fillArray(workOrders, [])
   fillArray(materials, [])
@@ -239,7 +241,6 @@ function clearAll() {
   fillArray(messages, [])
   fillArray(traceTimeline, [])
   fillArray(pesticideLedger, [])
-  fillArray(plotAudits, [])
   fillArray(farmerPlots, [])
   fillArray(dictTypes, [])
   fillArray(envLabels, [])
@@ -273,6 +274,7 @@ export type DataKey =
   | 'waterElectric'
   | 'plots'
   | 'devices'
+  | 'envReadings'
   | 'alarms'
   | 'workOrders'
   | 'materials'
@@ -290,7 +292,6 @@ export type DataKey =
   | 'messages'
   | 'traceTimeline'
   | 'pesticideLedger'
-  | 'plotAudits'
   | 'farmerPlots'
   | 'dictTypes'
   | 'controlLogs'
@@ -327,6 +328,7 @@ const loaders: Record<DataKey, Loader> = {
   /* 集合型 */
   plots: { load: fetchPlots, fill: (d) => fillArray(plots, d as Plot[]) },
   devices: { load: fetchDevices, fill: (d) => fillArray(devices, d as Device[]) },
+  envReadings: { load: fetchEnvReadings, fill: (d) => fillArray(envReadings, d as EnvReadingRow[]) },
   alarms: { load: fetchAlarms, fill: (d) => fillArray(alarms, d as Alarm[]) },
   workOrders: { load: fetchWorkOrders, fill: (d) => fillArray(workOrders, d as WorkOrder[]) },
   materials: { load: fetchMaterials, fill: (d) => fillArray(materials, d as Material[]) },
@@ -347,8 +349,7 @@ const loaders: Record<DataKey, Loader> = {
     load: fetchPesticideLedger,
     fill: (d) => fillArray(pesticideLedger, d as PesticideLedgerRow[]),
   },
-  /* 合并：审核走 /farm/farmer-plots */
-  plotAudits: { load: fetchPlotAudits, fill: (d) => fillArray(plotAudits, d as PlotAudit[]) },
+  /* 农户地块申报：审核走 PATCH /farm/farmer-plots/{id} */
   farmerPlots: { load: fetchFarmerPlots, fill: (d) => fillArray(farmerPlots, d as FarmerPlot[]) },
   dictTypes: { load: fetchDictTypes, fill: (d) => fillArray(dictTypes, d as DictType[]) },
 

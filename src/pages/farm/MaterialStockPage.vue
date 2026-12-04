@@ -9,12 +9,13 @@ import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS, adjustMaterialStock } from '@/api/endpoints'
 import { materials as seedMaterials } from '@/api/store'
 import type { Material } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, nowDateTime, pad } from '@/utils/format'
+import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const { createRow } = useResourceWrite()
 
-const materialList = ref<Material[]>(seedMaterials.map((item) => ({ ...item })))
+/** 直接读数据仓库集合：路由加载后就地填充，避免页面持有空快照 */
+const materialList = seedMaterials
 
 const keyword = ref('')
 const categoryFilter = ref('全部')
@@ -25,17 +26,17 @@ const monthIn = ref(9)
 const monthOut = ref(14)
 
 const filteredMaterials = computed(() =>
-  materialList.value.filter((item) => {
+  materialList.filter((item) => {
     if (categoryFilter.value !== '全部' && item.category !== categoryFilter.value) return false
     if (lowOnly.value && item.stock >= item.safeStock) return false
     if (!keyword.value.trim()) return true
     const key = keyword.value.trim()
-    return item.name.includes(key) || item.supplier.includes(key) || item.batchNo.includes(key)
+    return item.name.includes(key) || item.supplier.includes(key) || (item.code ?? '').includes(key)
   }),
 )
 
-const lowStockCount = computed(() => materialList.value.filter((item) => item.stock < item.safeStock).length)
-const categoryCount = computed(() => Array.from(new Set(materialList.value.map((item) => item.category))).length)
+const lowStockCount = computed(() => materialList.filter((item) => item.stock < item.safeStock).length)
+const categoryCount = computed(() => Array.from(new Set(materialList.map((item) => item.category))).length)
 
 function isLow(item: Material): boolean {
   return item.stock < item.safeStock
@@ -84,7 +85,7 @@ async function confirmStock() {
     return
   }
   // 两个数据源都要同步，否则切页回来还是旧库存
-  for (const list of [materialList.value, seedMaterials]) {
+  for (const list of [materialList, seedMaterials]) {
     const row = (list as Material[]).find((item) => item.id === target.id)
     if (row) {
       row.stock = saved.stock
@@ -106,7 +107,6 @@ const createForm = ref({
   stock: '',
   safeStock: '',
   supplier: '',
-  batchNo: '',
 })
 
 function openCreate() {
@@ -117,17 +117,8 @@ function openCreate() {
     stock: '',
     safeStock: '',
     supplier: '',
-    batchNo: '',
   }
   createOpen.value = true
-}
-
-function nextMaterialId(): string {
-  const max = materialList.value.reduce((acc, item) => {
-    const value = Number(item.id.replace('MAT-', ''))
-    return Number.isNaN(value) ? acc : Math.max(acc, value)
-  }, 0)
-  return `MAT-${pad(max + 1)}`
 }
 
 async function submitCreate() {
@@ -149,19 +140,23 @@ async function submitCreate() {
     toast.warn('请填写供应商名称')
     return
   }
-  const created: Material = {
-    id: nextMaterialId(),
+  // 主键与农资编号均由服务端发号，前端不提交 id / code
+  const payload = {
     name: createForm.value.name.trim(),
     category: createForm.value.category as Material['category'],
     unit: createForm.value.unit.trim() || '件',
     stock,
     safeStock,
     supplier: createForm.value.supplier.trim(),
-    batchNo: createForm.value.batchNo.trim() || `NEW${todayBatch()}`,
+  }
+  const created: Material = {
+    id: '',
+    code: '',
+    ...payload,
     updatedAt: nowDateTime(),
   }
-  const saved = await createRow(ENDPOINTS.materials, created, [materialList.value, seedMaterials], {
-    success: (row) => `农资「${row.name}」已入库建档，编号 ${row.id}`,
+  const saved = await createRow(ENDPOINTS.materials, payload, [materialList, seedMaterials], {
+    success: (row) => `农资「${row.name}」已入库建档，编号 ${row.code ?? row.id}`,
     local: created,
     position: 'append',
   })
@@ -169,26 +164,21 @@ async function submitCreate() {
   createOpen.value = false
 }
 
-function todayBatch(): string {
-  return nowDateTime().slice(0, 10).replace(/-/g, '')
-}
-
 function exportMaterials() {
   const rows = filteredMaterials.value.map((item) => [
-    item.id,
+    item.code ?? item.id,
     item.name,
     item.category,
     item.unit,
     item.stock,
     item.safeStock,
     item.supplier,
-    item.batchNo,
     item.updatedAt,
     isLow(item) ? '库存不足' : '库存充足',
   ])
   downloadText(
     '农资库存_20261106.csv',
-    buildCsv(['编号', '名称', '类别', '单位', '库存', '安全库存', '供应商', '批次号', '更新时间', '状态'], rows),
+    buildCsv(['编号', '名称', '类别', '单位', '库存', '安全库存', '供应商', '更新时间', '状态'], rows),
   )
   toast.success(`已导出 ${rows.length} 条农资库存记录`)
 }
@@ -219,7 +209,7 @@ function exportMaterials() {
         <div class="toolbar">
           <label class="field" style="flex: 1; min-width: 200px">
             <span class="field__label">关键词</span>
-            <input v-model="keyword" class="input" type="text" placeholder="农资名称 / 供应商 / 批次号" />
+            <input v-model="keyword" class="input" type="text" placeholder="农资名称 / 供应商 / 编号" />
           </label>
           <label class="field" style="width: 140px">
             <span class="field__label">类别</span>
@@ -247,7 +237,7 @@ function exportMaterials() {
                 <th>库存</th>
                 <th>安全库存</th>
                 <th>供应商</th>
-                <th>批次号</th>
+                <th>编号</th>
                 <th>更新时间</th>
                 <th>状态</th>
                 <th>操作</th>
@@ -265,14 +255,14 @@ function exportMaterials() {
               <tr v-for="item in filteredMaterials" :key="item.id">
                 <td>
                   <div class="cell-strong">{{ item.name }}</div>
-                  <div class="cell-sub">{{ item.id }}</div>
+                  <div class="cell-sub">{{ item.code ?? '—' }}</div>
                 </td>
                 <td><span class="tag tag--brand">{{ item.category }}</span></td>
                 <td>{{ item.unit }}</td>
                 <td class="num" :class="{ 'stock-low': isLow(item) }">{{ formatNumber(item.stock) }}</td>
                 <td class="num cell-muted">{{ formatNumber(item.safeStock) }}</td>
                 <td>{{ item.supplier }}</td>
-                <td class="num">{{ item.batchNo }}</td>
+                <td class="num">{{ item.code ?? '—' }}</td>
                 <td class="num cell-muted">{{ item.updatedAt }}</td>
                 <td>
                   <StatusTag :text="isLow(item) ? '库存不足' : '库存充足'" :tone="isLow(item) ? 'danger' : 'ok'" dot />
@@ -344,10 +334,6 @@ function exportMaterials() {
         <label class="field">
           <span class="field__label">供应商</span>
           <input v-model="createForm.supplier" class="input" type="text" placeholder="如：中化化肥西南分公司" />
-        </label>
-        <label class="field">
-          <span class="field__label">批次号</span>
-          <input v-model="createForm.batchNo" class="input" type="text" placeholder="留空自动生成" />
         </label>
       </div>
       <div class="notice" style="margin-top: 14px">库存低于安全库存时，列表将自动标记为「库存不足」并提示补货。</div>

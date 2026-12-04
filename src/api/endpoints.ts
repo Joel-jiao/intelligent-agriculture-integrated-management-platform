@@ -45,6 +45,7 @@ import type {
   Alarm,
   Device,
   DictType,
+  EnvReadingRow,
   EnvSeries,
   FarmerPlot,
   FileRecord,
@@ -57,7 +58,6 @@ import type {
   PesticideLedgerRow,
   PermissionModuleItem,
   Plot,
-  PlotAudit,
   RecallRecord,
   Role,
   ScreenConfig,
@@ -77,8 +77,6 @@ export const ENDPOINTS = {
   plots: '/farm/plots',
   materials: '/farm/materials',
   workOrders: '/farm/work-orders',
-  /** @deprecated 已合并到 /farm/farmer-plots（审核走 PATCH /farm/farmer-plots/{id}） */
-  plotAudits: '/farm/plot-audits',
   farmerPlots: '/farm/farmer-plots',
   devices: '/iot/devices',
   alarms: '/alarm/alarms',
@@ -157,12 +155,6 @@ export const fetchMaterials = () =>
 export const fetchWorkOrders = () =>
   fetchAllPages<WorkOrder>((query) =>
     callApi<PageLike<WorkOrder>>(farmWorkOrdersList({ query }), '/farm/work-orders'),
-  )
-
-/** 审核已合并到农户地块：列表即待审/已审的地块申报 */
-export const fetchPlotAudits = () =>
-  fetchAllPages<PlotAudit>((query) =>
-    callApi<PageLike<PlotAudit>>(farmFarmerPlotsList({ query }), '/farm/farmer-plots'),
   )
 
 export const fetchFarmerPlots = () =>
@@ -275,24 +267,28 @@ export const fetchPark = async (): Promise<ParkInfo> => {
 }
 
 /**
- * 环境读数改为时序记录列表；labels/series 聚合留给 P1.4。
+ * 环境读数时序明细（页面按地块 / 设备 / 日期自行过滤）。
  */
-export const fetchEnvSeries = async (): Promise<EnvSeries> => {
-  interface EnvReadingRow {
-    collectedAt?: string
-    temperature?: number
-    humidity?: number
-    soilTemperature?: number
-    soilMoisture?: number
-    co2?: number
-    light?: number
-    ph?: number
-    waterTemperature?: number
-  }
-  const rows = await fetchAllPages<EnvReadingRow>((query) =>
+export const fetchEnvReadings = () =>
+  fetchAllPages<EnvReadingRow>((query) =>
     callApi<PageLike<EnvReadingRow>>(iotEnvReadingsList({ query }), '/iot/env-readings'),
   )
-  const pick = (key: keyof EnvReadingRow) => rows.map((row) => Number(row[key] ?? 0))
+
+/**
+ * 看板使用的聚合视图：在明细上按时间顺序抽出各指标数组。
+ */
+export const fetchEnvSeries = async (): Promise<EnvSeries> => {
+  const rows = await fetchEnvReadings()
+  type MetricKey =
+    | 'temperature'
+    | 'humidity'
+    | 'soilTemperature'
+    | 'soilMoisture'
+    | 'co2'
+    | 'light'
+    | 'ph'
+    | 'waterTemperature'
+  const pick = (key: MetricKey) => rows.map((row) => Number(row[key] ?? 0))
   return {
     labels: rows.map((row) => (row.collectedAt ?? '').slice(11, 16)),
     temperature: pick('temperature'),
@@ -307,7 +303,7 @@ export const fetchEnvSeries = async (): Promise<EnvSeries> => {
 }
 
 /**
- * 水电读数改为时序记录列表；聚合留给 P1.4。
+ * 水电读数改为时序记录列表；按 period 升序，页面自行生成月份标签。
  */
 export const fetchWaterElectric = async (): Promise<WaterElectric> => {
   interface EnergyRow {
@@ -318,10 +314,11 @@ export const fetchWaterElectric = async (): Promise<WaterElectric> => {
   const rows = await fetchAllPages<EnergyRow>((query) =>
     callApi<PageLike<EnergyRow>>(controlEnergyReadingsList({ query }), '/control/energy-readings'),
   )
+  const sorted = [...rows].sort((a, b) => String(a.period ?? '').localeCompare(String(b.period ?? '')))
   return {
-    months: rows.map((row) => row.period ?? ''),
-    water: rows.map((row) => Number(row.water ?? 0)),
-    electric: rows.map((row) => Number(row.electric ?? 0)),
+    months: sorted.map((row) => row.period ?? ''),
+    water: sorted.map((row) => Number(row.water ?? 0)),
+    electric: sorted.map((row) => Number(row.electric ?? 0)),
   }
 }
 
@@ -424,13 +421,13 @@ export const fetchTraceByCode = (code: string) =>
 
 /* ---------------- 控制域写操作 ---------------- */
 
-/** 写一条控制日志（下发/停止指令后调用） */
+/** 写一条控制日志（下发/停止指令后调用；deviceId 为 devices.id） */
 export const createControlLog = (payload: {
-  device: string
+  deviceId: number
   action: string
   result: string
-  time?: string
-}) => apiPost<unknown>('/control/logs', payload)
+  operator?: string
+}) => apiPost<unknown>('/control/device-control-logs', payload)
 
 /** 更新灌溉地块（启停 / 计划灌溉量） */
 export const updateIrrigationPlot = (id: string, payload: Record<string, unknown>) =>
@@ -446,9 +443,9 @@ export const updateLinkageStrategy = (id: string, payload: Record<string, unknow
 export const deleteLinkageStrategy = (id: string) =>
   deleteResource('/control/linkage-strategies', id)
 
-/** 写一条联动执行日志 */
+/** 写一条联动执行日志（strategyId 为 linkageStrategies.id） */
 export const createLinkageLog = (payload: {
-  strategy: string
+  strategyId: number
   detail: string
   result: '成功' | '失败'
 }) => apiPost<unknown>('/control/linkage-logs', payload)
@@ -472,7 +469,7 @@ export const submitFarmerPlotAudit = (payload: {
   plantedAt?: string
   expectedHarvest?: string
   polygon?: unknown
-}) => apiPost<PlotAudit>('/farmer/plot-audits', payload)
+}) => apiPost<FarmerPlot>('/farmer/plot-audits', payload)
 
 /**
  * 扫码录入：采收记录 + 溯源批次一次事务写入。

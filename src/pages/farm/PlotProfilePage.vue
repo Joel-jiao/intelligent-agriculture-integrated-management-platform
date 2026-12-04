@@ -10,7 +10,7 @@ import { ApiError } from '@/api/http'
 import { ENDPOINTS, createResource, deleteResource, updateResource } from '@/api/endpoints'
 import { devices, plots } from '@/api/store'
 import type { MapPoint, Plot } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, pad, today } from '@/utils/format'
+import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 import { formatAreaSqm, polygonAreaSqm, type DrawnBoundary } from '@/utils/geo'
 
 const toast = useToast()
@@ -108,14 +108,6 @@ const deleteTarget = ref<Plot | null>(null)
 
 const palette = ['#4fae74', '#d56b6b', '#3d8f5c', '#c9973f', '#6a9e3f', '#8fb05f', '#2f6fae']
 
-function nextCode(): string {
-  const max = plotList.reduce((acc, plot) => {
-    const value = Number(plot.code.replace('P-', ''))
-    return Number.isNaN(value) ? acc : Math.max(acc, value)
-  }, 0)
-  return `P-${pad(max + 1)}`
-}
-
 function openCreate() {
   editingId.value = ''
   form.value = emptyForm()
@@ -199,19 +191,17 @@ async function submitPlot() {
       }
       toast.success(`地块「${base.name}」档案已更新并落库`)
     } else {
-      const code = nextCode()
+      // 主键与地块编号由服务端发号，前端只提交业务字段
       const payload = {
         ...base,
-        id: code,
-        code,
         status: '正常' as const,
         color: palette[plotList.length % palette.length] ?? '#4fae74',
       }
-      await createResource<Plot>(ENDPOINTS.plots, payload)
-      plotList.push(payload as Plot)
-      selectedId.value = code
-      mapRef.value?.fitToPlot(code)
-      toast.success(`地块「${payload.name}」已创建，编号 ${code}`)
+      const created = await createResource<Plot>(ENDPOINTS.plots, payload)
+      plotList.push(created)
+      selectedId.value = created.id
+      mapRef.value?.fitToPlot(created.id)
+      toast.success(`地块「${created.name}」已创建，编号 ${created.code}`)
     }
     modalOpen.value = false
   } catch (error) {

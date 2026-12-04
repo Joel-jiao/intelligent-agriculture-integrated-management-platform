@@ -8,15 +8,16 @@ import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { findPlot, plots, users, workOrders as seedWorkOrders } from '@/api/store'
+import { findPlot, plots, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
-import { buildCsv, dateTimeOffset, downloadText, nowDateTime, pad } from '@/utils/format'
+import { buildCsv, dateTimeOffset, downloadText, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const { createRow, patchRow } = useResourceWrite()
 
 const plotsForForm = plots
-const orderList = ref<WorkOrder[]>(seedWorkOrders.map((item) => ({ ...item })))
+/** 直接使用数据仓库里的集合：路由加载后就地填充，避免页面持有一份永远为空的快照 */
+const orderList = seedWorkOrders
 
 const keyword = ref('')
 const statusFilter = ref('全部')
@@ -29,28 +30,49 @@ const statusTabs = ['全部', '待接单', '进行中', '待验收', '已完成'
 const page = ref(1)
 const pageSize = 8
 
-// 农户名单来自后端用户表（/api/v1/system/users）
-const farmers = computed(() =>
-  users.filter((user) => user.role === '农户').map((user) => ({ name: user.name, phone: user.phone })),
-)
+// 管理员无 users 模块权限（GET /system/users 会 403）：
+// 负责人候选改为从现有工单里去重，标签用「用户#id」，电话取该工单上的 phone
+const assigneeChoices = computed(() => {
+  const seen = new Map<string, string>()
+  for (const order of orderList) {
+    if (order.assigneeId && !seen.has(order.assigneeId)) seen.set(order.assigneeId, order.phone)
+  }
+  return Array.from(seen, ([id, phone]) => ({ id, phone }))
+})
+function assigneeLabel(id: string): string {
+  return id ? `用户#${id}` : '—'
+}
+function phoneOfAssignee(id: string): string {
+  return assigneeChoices.value.find((item) => item.id === id)?.phone ?? ''
+}
+
 const orderTypes = ['采收作业', '植株管理', '设备巡检', '水肥管理', '植保作业', '设施维护']
 
-const assigneeOptions = computed(() => Array.from(new Set(orderList.value.map((item) => item.assignee))))
-const plotOptions = computed(() => Array.from(new Set(orderList.value.map((item) => item.plot))))
+const assigneeOptions = computed(() =>
+  Array.from(new Set(orderList.map((item) => item.assigneeId).filter(Boolean))),
+)
+const plotOptions = computed(() =>
+  Array.from(new Set(orderList.map((item) => item.plotId).filter(Boolean))),
+)
 
 watch([keyword, statusFilter, priorityFilter, assigneeFilter, plotFilter], () => {
   page.value = 1
 })
 
 const filteredOrders = computed(() =>
-  orderList.value.filter((order) => {
+  orderList.filter((order) => {
     if (statusFilter.value !== '全部' && order.status !== statusFilter.value) return false
     if (priorityFilter.value !== '全部' && order.priority !== priorityFilter.value) return false
-    if (assigneeFilter.value !== '全部' && order.assignee !== assigneeFilter.value) return false
-    if (plotFilter.value !== '全部' && order.plot !== plotFilter.value) return false
+    if (assigneeFilter.value !== '全部' && order.assigneeId !== assigneeFilter.value) return false
+    if (plotFilter.value !== '全部' && order.plotId !== plotFilter.value) return false
     if (!keyword.value.trim()) return true
     const key = keyword.value.trim()
-    return order.id.includes(key) || order.title.includes(key) || order.type.includes(key) || order.assignee.includes(key)
+    return (
+      order.woNo.includes(key) ||
+      order.title.includes(key) ||
+      order.type.includes(key) ||
+      assigneeLabel(order.assigneeId).includes(key)
+    )
   }),
 )
 
@@ -60,11 +82,11 @@ const pagedOrders = computed(() => {
 })
 
 const statusCounts = computed(() => ({
-  total: orderList.value.length,
-  pending: orderList.value.filter((item) => item.status === '待接单').length,
-  doing: orderList.value.filter((item) => item.status === '进行中').length,
-  reviewing: orderList.value.filter((item) => item.status === '待验收').length,
-  done: orderList.value.filter((item) => item.status === '已完成').length,
+  total: orderList.length,
+  pending: orderList.filter((item) => item.status === '待接单').length,
+  doing: orderList.filter((item) => item.status === '进行中').length,
+  reviewing: orderList.filter((item) => item.status === '待验收').length,
+  done: orderList.filter((item) => item.status === '已完成').length,
 }))
 
 function statusTone(status: WorkOrder['status']): 'ok' | 'warn' | 'brand' | 'info' {
@@ -83,30 +105,20 @@ function priorityTone(priority: WorkOrder['priority']): 'danger' | 'warn' | 'mut
 const modalOpen = ref(false)
 const form = ref({
   title: '',
-  plot: 'P-01',
+  plotId: plots[0]?.id ?? '',
   type: '植株管理',
-  assignee: farmers.value[0]?.name ?? '',
+  assigneeId: assigneeChoices.value[0]?.id ?? '',
   deadline: dateTimeOffset(1, '18:00'),
   priority: '中',
   requirement: '',
 })
 
-function nextOrderId(): string {
-  const prefix = 'WO-20261106-'
-  const max = orderList.value.reduce((acc, order) => {
-    if (!order.id.startsWith(prefix)) return acc
-    const value = Number(order.id.slice(prefix.length))
-    return Number.isNaN(value) ? acc : Math.max(acc, value)
-  }, 0)
-  return `${prefix}${pad(max + 1)}`
-}
-
 function openCreate() {
   form.value = {
     title: '',
-    plot: 'P-01',
+    plotId: plots[0]?.id ?? '',
     type: '植株管理',
-    assignee: farmers.value[0]?.name ?? '',
+    assigneeId: assigneeChoices.value[0]?.id ?? '',
     deadline: dateTimeOffset(1, '18:00'),
     priority: '中',
     requirement: '',
@@ -119,29 +131,55 @@ async function submitOrder() {
     toast.warn('请填写工单任务标题')
     return
   }
+  if (!form.value.plotId) {
+    toast.warn('请选择作业地块')
+    return
+  }
+  if (!form.value.assigneeId) {
+    toast.warn('请选择负责人')
+    return
+  }
   if (!form.value.deadline.trim()) {
     toast.warn('请填写截止时间')
     return
   }
-  const plot = findPlot(form.value.plot)
-  const phone = farmers.value.find((item) => item.name === form.value.assignee)?.phone ?? '—'
-  const created: WorkOrder = {
-    id: nextOrderId(),
+  const plot = findPlot(form.value.plotId)
+  const phone = phoneOfAssignee(form.value.assigneeId)
+  const requirement =
+    form.value.requirement.trim() || '按现场实际情况执行，作业完成后上传照片并提交验收。'
+  // 主键与工单号由服务端发号，前端只提交业务字段
+  const payload = {
     title: form.value.title.trim(),
-    plot: form.value.plot,
+    plotId: form.value.plotId,
     crop: plot?.crop ?? '未指定',
     type: form.value.type,
-    assignee: form.value.assignee,
+    assigneeId: form.value.assigneeId,
     phone,
-    createdAt: nowDateTime(),
     deadline: form.value.deadline.trim(),
+    priority: form.value.priority,
+    requirement,
+    progress: 0,
+  }
+  const created: WorkOrder = {
+    id: '',
+    woNo: '',
+    title: payload.title,
+    plotId: payload.plotId,
+    crop: payload.crop,
+    type: payload.type,
+    assigneeId: payload.assigneeId,
+    phone: payload.phone,
+    createdAt: nowDateTime(),
+    deadline: payload.deadline,
     status: '待接单',
     priority: form.value.priority as WorkOrder['priority'],
     progress: 0,
-    requirement: form.value.requirement.trim() || '按现场实际情况执行，作业完成后上传照片并提交验收。',
+    requirement,
+    plot: payload.plotId,
+    assignee: assigneeLabel(payload.assigneeId),
   }
-  const saved = await createRow(ENDPOINTS.workOrders, created, [orderList.value, seedWorkOrders], {
-    success: (row) => `工单 ${row.id} 已创建并派发给 ${row.assignee}`,
+  const saved = await createRow(ENDPOINTS.workOrders, payload, [orderList, seedWorkOrders], {
+    success: (row) => `工单 ${row.woNo || row.id} 已创建并派发给 ${assigneeLabel(payload.assigneeId)}`,
     local: created,
     position: 'prepend',
   })
@@ -155,13 +193,13 @@ async function acceptOrder(order: WorkOrder) {
     ENDPOINTS.workOrders,
     order.id,
     { status: '进行中', progress: Math.max(order.progress, 10) },
-    [orderList.value, seedWorkOrders],
-    { success: `工单 ${order.id} 已接单，请按作业要求执行` },
+    [orderList, seedWorkOrders],
+    { success: `工单 ${order.woNo} 已接单，请按作业要求执行` },
   )
 }
 
 function urgeOrder(order: WorkOrder) {
-  toast.warn(`催办通知通道尚未接入，未向 ${order.assignee} 发送提醒（截止 ${order.deadline}）`)
+  toast.warn(`催办通知通道尚未接入，未向 ${assigneeLabel(order.assigneeId)} 发送提醒（截止 ${order.deadline}）`)
 }
 
 async function submitOrderForReview(order: WorkOrder) {
@@ -169,8 +207,8 @@ async function submitOrderForReview(order: WorkOrder) {
     ENDPOINTS.workOrders,
     order.id,
     { status: '待验收', progress: 100 },
-    [orderList.value, seedWorkOrders],
-    { success: `工单 ${order.id} 已提交验收，等待管理员确认` },
+    [orderList, seedWorkOrders],
+    { success: `工单 ${order.woNo} 已提交验收，等待管理员确认` },
   )
 }
 
@@ -179,19 +217,19 @@ async function approveOrder(order: WorkOrder) {
     ENDPOINTS.workOrders,
     order.id,
     { status: '已完成', progress: 100 },
-    [orderList.value, seedWorkOrders],
-    { success: `工单 ${order.id} 验收通过，已归档` },
+    [orderList, seedWorkOrders],
+    { success: `工单 ${order.woNo} 验收通过，已归档` },
   )
 }
 
 function exportOrders() {
   const rows = filteredOrders.value.map((order) => [
-    order.id,
+    order.woNo,
     order.title,
-    findPlot(order.plot)?.name ?? order.plot,
+    findPlot(order.plotId)?.name ?? '—',
     order.crop,
     order.type,
-    order.assignee,
+    assigneeLabel(order.assigneeId),
     order.deadline,
     order.priority,
     order.status,
@@ -257,14 +295,14 @@ function exportOrders() {
             <span class="field__label">负责人</span>
             <select v-model="assigneeFilter" class="select">
               <option value="全部">全部负责人</option>
-              <option v-for="name in assigneeOptions" :key="name" :value="name">{{ name }}</option>
+              <option v-for="id in assigneeOptions" :key="id" :value="id">{{ assigneeLabel(id) }}</option>
             </select>
           </label>
           <label class="field" style="width: 150px">
             <span class="field__label">地块</span>
             <select v-model="plotFilter" class="select">
               <option value="全部">全部地块</option>
-              <option v-for="plot in plotOptions" :key="plot" :value="plot">{{ plot }}</option>
+              <option v-for="id in plotOptions" :key="id" :value="id">{{ findPlot(id)?.name ?? '—' }}</option>
             </select>
           </label>
           <div class="toolbar__spacer" />
@@ -296,13 +334,13 @@ function exportOrders() {
                 </td>
               </tr>
               <tr v-for="order in pagedOrders" :key="order.id">
-                <td><RouterLink class="cell-strong" :to="`/farm/work-orders/${order.id}`">{{ order.id }}</RouterLink></td>
+                <td><RouterLink class="cell-strong" :to="`/farm/work-orders/${order.id}`">{{ order.woNo }}</RouterLink></td>
                 <td>
                   <div class="cell-strong">{{ order.title }}</div>
                   <div class="cell-sub">{{ order.type }} · {{ order.crop }}</div>
                 </td>
-                <td>{{ findPlot(order.plot)?.name ?? order.plot }}</td>
-                <td>{{ order.assignee }}</td>
+                <td>{{ findPlot(order.plotId)?.name ?? '—' }}</td>
+                <td>{{ assigneeLabel(order.assigneeId) }}</td>
                 <td class="num">{{ order.deadline }}</td>
                 <td><StatusTag :text="order.priority" :tone="priorityTone(order.priority)" /></td>
                 <td><StatusTag :text="order.status" :tone="statusTone(order.status)" dot /></td>
@@ -343,7 +381,7 @@ function exportOrders() {
         </label>
         <label class="field">
           <span class="field__label">作业地块</span>
-          <select v-model="form.plot" class="select">
+          <select v-model="form.plotId" class="select">
             <option v-for="item in plotsForForm" :key="item.id" :value="item.id">{{ item.name }}（{{ item.crop }}）</option>
           </select>
         </label>
@@ -354,10 +392,13 @@ function exportOrders() {
           </select>
         </label>
         <label class="field">
-          <span class="field__label">负责人</span>
-          <select v-model="form.assignee" class="select">
-            <option v-for="farmer in farmers" :key="farmer.name" :value="farmer.name">{{ farmer.name }}（{{ farmer.phone }}）</option>
-          </select>
+          <span class="field__label">负责人（用户 ID）</span>
+          <input v-model="form.assigneeId" class="input" list="work-order-assignee-options" placeholder="选择或手工输入用户 ID" />
+          <datalist id="work-order-assignee-options">
+            <option v-for="item in assigneeChoices" :key="item.id" :value="item.id">
+              {{ item.phone ? assigneeLabel(item.id) + ' · ' + item.phone : assigneeLabel(item.id) }}
+            </option>
+          </datalist>
         </label>
         <label class="field">
           <span class="field__label">截止时间</span>
@@ -373,7 +414,7 @@ function exportOrders() {
         </label>
         <label class="field">
           <span class="field__label">作物</span>
-          <input class="input" type="text" :value="findPlot(form.plot)?.crop ?? '未指定'" disabled />
+          <input class="input" type="text" :value="findPlot(form.plotId)?.crop ?? '未指定'" disabled />
         </label>
         <label class="field span-2">
           <span class="field__label">作业要求</span>

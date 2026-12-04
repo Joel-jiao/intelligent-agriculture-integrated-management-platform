@@ -13,11 +13,14 @@ const toast = useToast()
 const route = useRoute()
 const { patchRow } = useResourceWrite()
 
-const orderList = ref<WorkOrder[]>(seedWorkOrders.map((item) => ({ ...item })))
+/** 直接读数据仓库：路由加载后集合就地填充，避免快照为空 */
+const orderList = seedWorkOrders
 const routeId = computed(() => String(route.params.id ?? ''))
-const order = computed<WorkOrder | undefined>(
-  () => orderList.value.find((item) => item.id === routeId.value) ?? orderList.value[0],
-)
+const order = computed<WorkOrder | undefined>(() => orderList.find((item) => item.id === routeId.value))
+
+// 管理员无 users 模块权限：负责人按 ID 展示，电话直接取工单上的 phone
+const assigneeName = computed(() => (order.value?.assigneeId ? `用户#${order.value.assigneeId}` : '—'))
+const assigneePhone = computed(() => order.value?.phone || '—')
 
 function statusTone(status: WorkOrder['status']): 'ok' | 'warn' | 'brand' | 'info' {
   if (status === '待接单') return 'warn'
@@ -83,7 +86,7 @@ async function acceptOrder() {
     ENDPOINTS.workOrders,
     target.id,
     { status: '进行中', progress: Math.max(target.progress, 15) },
-    [orderList.value, seedWorkOrders],
+    [orderList, seedWorkOrders],
     { success: `已接单，请在 ${target.deadline} 前完成作业` },
   )
 }
@@ -95,7 +98,7 @@ async function startWork() {
     ENDPOINTS.workOrders,
     target.id,
     { progress: Math.max(target.progress, 35) },
-    [orderList.value, seedWorkOrders],
+    [orderList, seedWorkOrders],
     { success: '已开始作业，系统记录了作业开始时间' },
   )
 }
@@ -107,7 +110,7 @@ async function submitAcceptance() {
     ENDPOINTS.workOrders,
     target.id,
     { status: '待验收', progress: 100 },
-    [orderList.value, seedWorkOrders],
+    [orderList, seedWorkOrders],
     { success: '已提交验收，等待管理员确认' },
   )
 }
@@ -119,7 +122,7 @@ async function approve() {
     ENDPOINTS.workOrders,
     target.id,
     { status: '已完成', progress: 100 },
-    [orderList.value, seedWorkOrders],
+    [orderList, seedWorkOrders],
     { success: '验收通过，工单已归档' },
   )
 }
@@ -148,7 +151,7 @@ function removePhoto(id: number) {
     <PageHeader
       eyebrow="WORK ORDER DETAIL"
       :title="order?.title ?? '工单详情'"
-      :description="order ? `${order.id} · ${plotName(order.plot)} · 截止 ${order.deadline}` : '未找到匹配的工单记录'"
+      :description="order ? `${order.woNo} · ${plotName(order.plotId)} · 截止 ${order.deadline}` : '未找到匹配的工单记录'"
     >
       <template #actions>
         <RouterLink class="btn" to="/farm/work-orders">返回列表</RouterLink>
@@ -173,13 +176,13 @@ function removePhoto(id: number) {
                 <b>{{ order.progress }}%</b>
               </div>
               <div class="kv kv--3">
-                <div class="kv__item"><span>工单编号</span><b>{{ order.id }}</b></div>
+                <div class="kv__item"><span>工单编号</span><b>{{ order.woNo }}</b></div>
                 <div class="kv__item"><span>作业类型</span><b>{{ order.type }}</b></div>
                 <div class="kv__item"><span>工单状态</span><b>{{ order.status }}</b></div>
-                <div class="kv__item"><span>作业地块</span><b>{{ plotName(order.plot) }}（{{ order.plot }}）</b></div>
+                <div class="kv__item"><span>作业地块</span><b>{{ findPlot(order.plotId)?.name ?? '—' }}（{{ order.plotId }}）</b></div>
                 <div class="kv__item"><span>种植作物</span><b>{{ order.crop }}</b></div>
-                <div class="kv__item"><span>负责人</span><b>{{ order.assignee }}</b></div>
-                <div class="kv__item"><span>联系电话</span><b>{{ order.phone }}</b></div>
+                <div class="kv__item"><span>负责人</span><b>{{ assigneeName }}</b></div>
+                <div class="kv__item"><span>联系电话</span><b>{{ assigneePhone }}</b></div>
                 <div class="kv__item"><span>创建时间</span><b>{{ order.createdAt }}</b></div>
                 <div class="kv__item"><span>截止时间</span><b>{{ order.deadline }}</b></div>
               </div>
@@ -243,16 +246,16 @@ function removePhoto(id: number) {
             </div>
             <div class="card__body">
               <div class="row" style="margin-bottom: 14px">
-                <span class="avatar avatar--lg">{{ order.assignee.slice(0, 1) }}</span>
+                <span class="avatar avatar--lg">{{ assigneeName.slice(0, 1) }}</span>
                 <div>
-                  <div style="font-size: 16px; font-weight: 650">{{ order.assignee }}</div>
-                  <div style="font-size: 11.5px; color: var(--muted)">农户 · 负责 {{ plotName(order.plot) }}</div>
-                  <div style="font-size: 11.5px; color: var(--faint)">{{ order.phone }}</div>
+                  <div style="font-size: 16px; font-weight: 650">{{ assigneeName }}</div>
+                  <div style="font-size: 11.5px; color: var(--muted)">农户 · 负责 {{ plotName(order.plotId) }}</div>
+                  <div style="font-size: 11.5px; color: var(--faint)">{{ assigneePhone }}</div>
                 </div>
               </div>
               <div class="kv">
-                <div class="kv__item"><span>责任地块</span><b>{{ order.plot }}</b></div>
-                <div class="kv__item"><span>作物品种</span><b>{{ findPlot(order.plot)?.variety ?? '—' }}</b></div>
+                <div class="kv__item"><span>责任地块</span><b>{{ plotName(order.plotId) }}</b></div>
+                <div class="kv__item"><span>作物品种</span><b>{{ findPlot(order.plotId)?.variety ?? '—' }}</b></div>
               </div>
 
               <div class="order-actions">
