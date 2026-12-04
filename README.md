@@ -21,7 +21,7 @@
 | 溯源 H5 `/trace/h5/:code` | 消费者 | 微信扫码免登录查看产地、批次、农事时间线、检测报告 |
 | 业务端总览 `/portals` | 所有人 | 各门户入口导航（免登录） |
 
-规模化数据：**62 个 Vue 页面组件**、**108 个 REST 端点**、**48 张数据表**（`accounts` + 47 张业务表）。
+规模化数据：**61 个 Vue 页面组件**、**163 个 REST 操作**、**37 张表 + 5 张视图**（`roles` / `role_permissions` / `users` + 业务表 + `idSequences` / `auditLogs` 等基础设施表）。
 
 ---
 
@@ -36,10 +36,10 @@
 | 状态 | 轻量自建仓库：`reactive` 容器 + 统一加载，无 Pinia/Vuex |
 | 图表 / 地图 | 自绘 SVG 组件（LineChart / BarChart / DonutChart / GisMap），不引入图表库 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC |
-| 持久化 | Spring Data JPA（仅账号）+ JdbcTemplate（业务表通用 CRUD） |
-| 数据库 | MySQL 8.0（`utf8mb4`） |
+| 持久化 | MyBatis-Plus 3.5.7（实体 / Mapper，分页 + 乐观锁插件） |
+| 数据库 | MySQL 8.0（`utf8mb4`）：37 张表 + 5 张视图 |
 | 认证 | 手写 HS256 JWT，`Authorization: Bearer <token>`，有效期 12 小时 |
-| 接口文档 | Knife4j 4.5 / OpenAPI 3 |
+| 接口文档 | Knife4j 4.5 / OpenAPI 3；前端客户端由 Hey API 生成 |
 
 ---
 
@@ -51,23 +51,23 @@
 │  ├─ App.vue        数据准入层：ready 才渲染业务页               │
 │  ├─ router         按 portal 做登录门禁                         │
 │  ├─ pages          4 门户 + 大屏 + 溯源 H5 + 导航页             │
-│  └─ api/store      空容器 → loadAllData() 就地填充              │
+│  └─ api/store      空容器 → ensureLoaded() 按需填充             │
 └───────────────────────────┬────────────────────────────────────┘
                             │ /api/v1/**（dev 由 Vite 代理）
 ┌───────────────────────────▼────────────────────────────────────┐
 │  Spring Boot (3001)                                            │
-│  ├─ AuthInterceptor  除白名单外校验 Bearer 令牌                 │
-│  ├─ api/*Controller  10 个业务域控制器 + 认证，共 108 个端点     │
-│  ├─ ResourceService  collection=表名 的通用 CRUD                │
-│  └─ SchemaService    读取列元数据，负责 JSON ↔ 列值转换         │
+│  ├─ AuthInterceptor  白名单 + JWT + PermissionCatalog 模块鉴权  │
+│  ├─ api/*Controller  37 张表对应的领域控制器，共 163 个操作      │
+│  ├─ entity / mapper  MyBatis-Plus 实体与 Mapper（分页/乐观锁）  │
+│  └─ support          NaturalKeyGenerator 发号 / StateMachine   │
 └───────────────────────────┬────────────────────────────────────┘
                             │ JDBC
                   ┌────────────────────────────┐
-                  │  MySQL 8 · agri_platform   │   48 张表（accounts + 47 张业务表）
+                  │  MySQL 8 · agri_platform   │   37 张表 + 5 张视图
                   └────────────────────────────┘
 ```
 
-数据流：**登录 → 拿 JWT → `loadAllData()` 并发拉取 34 个集合 + 13 个明细接口 → 填充 store → 页面渲染**。任一请求失败即判定后端不可用，清空数据并显示「后端服务不可用」准入页，不展示任何残留/假数据。
+数据流：**登录 → 拿 JWT → 按路由 `meta.data` 声明的集合 `ensureLoaded()` 按需拉取 → 填充 store → 页面渲染**。任一请求失败即标记该集合 `error`，顶部提示条提示，页面以空态呈现，不展示任何残留/假数据。
 
 ---
 
@@ -77,26 +77,26 @@
 intelligent-agriculture-integrated-management-platform/
 ├── src/
 │   ├── api/            http 客户端、接口清单、全局数据仓库
+│   │   └── generated/  Hey API 生成的类型与 SDK（npm run generate-api）
 │   ├── router/         全部路由与登录门禁
 │   ├── layouts/        PortalLayout（PC 侧边栏）/ MobileLayout（手机视口）
 │   ├── pages/          admin / ops / sup / app / iot / farm / trace / supervise / screen …
-│   ├── components/ui/  PageHeader、StatCard、图表、GisMap、AppModal、Pager、BackendGate…
+│   ├── components/ui/  PageHeader、StatCard、图表、GisMap、AppModal、Pager、NetworkStatusBar…
 │   ├── composables/    useAuth / useTheme / useToast / useNetwork / useAntdTheme
 │   ├── config/menus.ts 各门户菜单与移动端 tab
 │   ├── data/types.ts   全部实体类型
 │   ├── utils/format.ts 格式化与 CSV 导出
 │   └── assets/theme.css 设计系统（CSS 变量 + 明暗主题）
 ├── IAIMP-Backend/
-│   ├── sql/            agri_platform.sql（建表）/ agri_platform_data.sql（种子）
+│   ├── sql/            agri_platform.sql（37 表 + 5 视图 + 初始账号）/ agri_platform_演示数据.sql
 │   ├── src/main/java/com/joel/iaimpbackend/
-│   │   ├── account/    账号、登录、改密
-│   │   ├── api/        Farm / Iot / Control / Trace / Quality / Supervise /
-│   │   │               System / Report / AlarmMessage / Overview 控制器
-│   │   ├── common/     CORS、鉴权拦截器、JWT、全局异常、Knife4j
-│   │   └── resource/   通用 CRUD、表结构元数据、集合常量、种子导入
-│   └── src/main/resources/
-│       ├── application.yaml
-│       └── seed/db.json    首启种子（含 4 个演示账号）
+│   │   ├── account/    登录、注册、改密（查 users / roles）
+│   │   ├── api/        各领域控制器（地块/工单/溯源/控制/系统/概览…）
+│   │   ├── entity/     MyBatis-Plus 实体（@TableName 与表名一致）
+│   │   ├── mapper/     BaseMapper 子接口
+│   │   ├── common/     统一响应、异常、配置、鉴权（JWT/权限/数据隔离）
+│   │   └── support/    自然键发号、状态机、大屏账号初始化
+│   └── src/main/resources/application.yaml
 ├── AGENTS.md           工程约定与改造指南（协作者/AI 必读）
 ├── vite.config.ts
 └── package.json
@@ -120,14 +120,23 @@ intelligent-agriculture-integrated-management-platform/
 ```bash
 cd IAIMP-Backend
 
-# 建库 + 48 张表
-mysql --default-character-set=utf8mb4 -u root -p < sql/agri_platform.sql
+# 1) 建库 + 37 张表 + 5 张视图 + 初始角色/账号（密码统一 12345678）
+mysql --default-character-set=utf8mb4 -u root -p < "sql/agri_platform.sql"
 
-# 可选：导入演示数据（259 条）；后端首次启动也会从 seed/db.json 自动导入
-mysql --default-character-set=utf8mb4 -u root -p agri_platform < sql/agri_platform_data.sql
+# 2) 可选：导入业务演示数据（地块/工单/设备/批次/溯源码等）
+mysql --default-character-set=utf8mb4 -u root -p agri_platform < "sql/agri_platform_演示数据.sql"
 ```
 
 > **注意**：`--default-character-set=utf8mb4` 不能省，否则 Windows 下会因字符集不匹配报 `Data too long`。
+
+建表脚本末尾只写入**初始角色、权限与账号**，执行完第 1 步即可登录；业务演示数据全部在独立的
+`agri_platform_演示数据.sql` 中（`INSERT IGNORE` 幂等），生产环境**不要执行**第 2 步。
+
+**存量库升级**：已有数据库不要重跑建表脚本。当前仓库只保留一份
+`IAIMP-Backend/sql/agri_platform.sql`，结构变更请直接维护该脚本，存量库按新结构人工执行对应的 `ALTER TABLE`。
+
+> 变更记录见 `docs/changes/`。
+
 
 ### 3. 启动后端
 
@@ -136,9 +145,21 @@ cd IAIMP-Backend
 ./mvnw spring-boot:run        # Windows: .\mvnw.cmd spring-boot:run
 ```
 
-默认端口 **3001**，数据库连接在 `src/main/resources/application.yaml`（默认 `root` / `password`，库 `agri_platform`）。
+默认端口 **3001**。数据库账号走环境变量 `DB_USERNAME` / `DB_PASSWORD`（默认 `root` / `password`），库 `agri_platform`。
 
-首次启动且 `accounts` 表为空时，`DataSeeder` 会把 `seed/db.json` 全量写入（账号密码自动转 BCrypt）。
+> 生产部署请通过环境变量覆盖：`DB_USERNAME`、`DB_PASSWORD`、`AUTH_SECRET`（>= 32 字符），
+> 并设置 `AUTH_ENFORCE_SECRET=true`（默认密钥直接拒绝启动）。
+
+初始角色与账号由建表脚本末尾写入；业务演示数据在独立的 `agri_platform_演示数据.sql`，按需手动导入。
+
+测试（单测 + 集成测试，需要本机 MySQL 8）：
+
+```bash
+cd IAIMP-Backend
+./mvnw test        # Windows: .\mvnw.cmd test
+```
+
+> 集成测试会重建独立库 `agri_platform_it` 并执行建表脚本，不会触碰开发库 `agri_platform`。
 
 ### 4. 启动前端
 
@@ -161,17 +182,39 @@ npm run dev
 | `http://localhost:5173/trace/h5/{批次号}` | 溯源 H5（免登录，批次号取自批次档案） |
 | <http://localhost:5173/screen> | 指挥中心大屏（需登录） |
 | <http://127.0.0.1:3001/doc.html> | Knife4j 接口文档 |
+| <http://127.0.0.1:3001/v3/api-docs> | OpenAPI JSON（Hey API 生成输入） |
 
 ---
 
-## 测试账号
+## 账号与注册
 
-| 角色   | 账号  | 密码   |
-|--------|-------|--------|
-| 管理员 | admin | 123456 |
-| 运维员 | ops   | 123456 |
-| 监管员 | sup01 | 123456 |
-| 农户   | wangq | 123456 |
+- **注册接口**：`POST /api/v1/auth/register`，支持所有角色，但按调用者身份分权：
+
+  | 调用者 | 可注册角色 |
+  | --- | --- |
+  | 匿名（无令牌） | 仅农户（`app` / `FARMER`） |
+  | 携带运维端令牌（拥有 `users` 权限） | 任意角色（管理员 / 运维 / 监管 / 大屏 / 农户 / 自定义角色） |
+
+  ```json
+  { "account": "farmer01", "password": "至少8位", "name": "张三", "phone": "13800000000", "role": "农户" }
+  ```
+
+  `role` 可填角色中文名或编码（如 `农户` / `FARMER`、`运维` / `OPS`），留空按农户处理；
+  角色以 `roles` 表为准，新库无角色数据时使用内置兜底表。账号需为 4-20 位字母、数字或下划线。
+- **管理员 / 运维 / 监管账号**：除上述分权注册外，也可在运维端「系统用户管理」创建或调整；
+  运维角色拥有 `users` 模块，可查看与管理全部门户账号。
+- **初始演示账号**（由建表脚本末尾写入，密码统一 `12345678`，仅限本地/演示）：
+
+  | 角色 | 账号 | 登录入口 |
+  | --- | --- | --- |
+  | 园区管理员 | `admin` | `/login` |
+  | 运维 | `ops` | `/ops/login` |
+  | 监管人员 | `sup01` | `/sup/login` |
+  | 农户 | `wangq` | `/app/login` |
+  | 访客 | `guest` | 公开溯源 H5（无需登录） |
+  | 只读大屏 | `screen` | `/screen` |
+
+  生产环境请删除脚本末尾的初始账号数据，或首次登录后立即修改全部初始密码。
 
 ---
 
@@ -189,21 +232,24 @@ npm run dev
 | --- | --- | --- |
 | `SERVER_PORT` | `3001` | 服务端口 |
 | `DB_URL` | `jdbc:mysql://127.0.0.1:3306/agri_platform?...` | JDBC 连接串 |
-| `AUTH_SECRET` | `agri-platform-demo-secret-2026` | JWT 签名密钥（**生产必须覆盖**） |
-| `AUTH_TTL_MS` | `43200000` | 令牌有效期（12 小时，毫秒） |
+| `DB_USERNAME` | `root` | 数据库用户名 |
+| `DB_PASSWORD` | `password` | 数据库密码（生产必须覆盖） |
+| `AUTH_SECRET` | 空 | JWT 签名密钥。留空时启动生成一次性随机密钥（重启后令牌失效）；生产必须设置 **>= 32 字符**随机串 |
+| `AUTH_ENFORCE_SECRET` | `false` | `true` 时，密钥缺失/过短/仍是公开示例会直接拒绝启动（生产建议开启） |
+| `AUTH_TTL_MS` | `43200000` | 令牌默认有效期（12 小时，毫秒；用户可在个人设置里改会话超时） |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 允许的前端来源，逗号分隔 |
 
-> 数据库用户名/密码目前写死在 `application.yaml`（`root` / `password`），换机时请先修改，或自行改为 `${DB_USERNAME:root}` 形式。
+> 数据库账号已改为环境变量 `${DB_USERNAME:root}` / `${DB_PASSWORD:password}`，换机或上生产时请覆盖。
 
 ---
 
-## 账号与登录
+## 登录与密码
 
-- 账号由 4 个门户共用 `accounts` 表，按 `portal`（`admin`/`ops`/`sup`/`app`）+ `account` 唯一定位，密码为 BCrypt 哈希。
-- 演示账号见 `IAIMP-Backend/src/main/resources/seed/db.json` 的 `accounts` 数组（明文仅用于种子导入，入库即加密）。
+- 账号存于 `users` 表，按 `portal`（`admin`/`ops`/`sup`/`app`）+ `account` 唯一定位，密码为 BCrypt 哈希；
+  角色通过 `role_id` 关联 `roles`，模块权限来自 `role_permissions`。
 - 登录流程：`POST /api/v1/auth/login` → 校验账号状态与密码 → 签发 JWT 并写入登录日志 → 前端保存 `token` + `session` → 全量拉取业务数据 → 跳转门户首页。
 - 修改密码：`POST /api/v1/auth/change-password`（需携带令牌，校验原密码）。
-- 令牌过期或损坏时，前端会在启动时自动清理登录态，回到登录页。
+- 连续失败 5 次锁定 10 分钟；令牌过期或损坏时，前端会在启动时自动清理登录态，回到登录页。
 
 ---
 
@@ -212,39 +258,62 @@ npm run dev
 ### 基础约定
 
 - **前缀**：`/api/v1`
-- **鉴权**：除白名单外，所有接口需 `Authorization: Bearer <token>`，缺失/失效返回 `401 {"error":"未登录或登录已过期"}`。
-- **错误格式**：统一 `{"error": "..."}`，由 `GlobalExceptionHandler` 输出，前端直接透传给用户。
-- **接口风格**：列表 `GET /集合` 返回数组；单例 `GET /xxx` 返回对象（无数据时为 `200` + 空体）；`PATCH` 为浅合并更新；`DELETE` 按 `id` 删除。集合名与数据库表名严格一致。
-- **在线调试**：启动后端后访问 <http://127.0.0.1:3001/doc.html>，先调登录接口拿 token，再在全局参数里填 `Bearer <token>`。
+- **统一响应**：`{"code":200,"message":"ok","data":...}`；列表接口 `data` 为分页对象 `{records,total,current,size,pages}`，单例接口 `data` 为对象（无数据为 `null`）。
+- **鉴权**：除白名单外需 `Authorization: Bearer <token>`；缺失/失效 401，未登记或越权 403。
+- **错误**：`code` 与 HTTP 状态码同值（400/401/403/404/409/500）；唯一键重复 409、外键/CHECK 违规 400、乐观锁版本不匹配 409。
+- **写接口**：`POST` 新增、`PATCH /{id}` 浅合并更新（带 `version` 时校验乐观锁）、`DELETE /{id}` 删除；路径与表名一一对应。
+- **在线调试**：<http://127.0.0.1:3001/doc.html>，先调登录接口拿 token，再在全局参数里填 `Bearer <token>`。
+- **前端客户端**：后端启动后执行 `npm run generate-api`（Hey API），生成 `src/api/generated`（163 个可读命名函数）。
 
 ### 公开白名单（免登录）
 
 ```
 POST /auth/login
+POST /auth/register
 GET  /park/overview
 GET  /system/info
-GET  /trace/detail          GET /trace/{batchNo}/detail
-GET  /trace/timeline        GET /trace/{batchNo}/timeline
-GET  /trace/batches         GET /trace/batches/{id}
-GET  /trace/inspections     GET /trace/recalls
-GET  /farm/plots            GET /farm/plots/{id}
+GET  /trace/codes/{code}
 ```
 
 ### 接口域划分
 
 | 前缀 | 内容 |
 | --- | --- |
-| `/auth` | 登录、修改密码 |
-| `/farm` | 地块、采收、农资、工单、地块审核、工单打卡 |
-| `/farmer` | 农户「我的地块」 |
-| `/iot` | 设备、摄像头、环境曲线、操作记录、录像回放 |
-| `/control` | 控制日志、灌溉、联动策略 |
-| `/alarm`、`/message` | 告警记录、消息 |
-| `/trace` | 批次、检测、召回、溯源详情与时间线 |
-| `/quality` | 质量总览、农药台账 |
+| `/auth` | 登录、注册、改密、登出 |
+| `/farm` | 地块、农户地块审核、农资、工单、工单执行（打卡/用料） |
+| `/farmer` | 农户地块申报、采收提交 |
+| `/iot` | 设备、环境读数、录像回放 |
+| `/control` | 设备控制日志、联动策略/日志、灌溉计划、水电读数 |
+| `/alarm`、`/message` | 告警、消息 |
+| `/trace` | 批次、溯源码（赋码/扫码）、时间线、检测报告、召回 |
+| `/quality` | 农药农资台账 |
 | `/supervise` | 监管预警 |
-| `/system` | 用户、角色、日志、备份、开放接口、文件、租户、字典、系统信息 |
-| `/park`、`/weather`、`/energy`、`/screen`、`/report` | 园区概览、天气、水电、大屏配置、报表 |
+| `/system` | 用户、角色/权限、字典、开放接口、文件、导出记录、审计日志、登录会话、本人资料、系统设置、大屏配置、系统信息 |
+| `/park` | 园区信息与公开概览 |
+
+---
+
+## Docker 一键部署
+
+```bash
+cp .env.example .env      # 填入 AUTH_SECRET（>= 32 字符）与 DB_PASSWORD
+docker compose up -d --build
+```
+
+- **首次账号**：MySQL initdb 执行 `IAIMP-Backend/sql/agri_platform.sql`（37 表 + 5 视图 + 初始角色/账号），
+  可直接用 `admin` / `ops` / `sup01` / `wangq` / `guest` / `screen` 登录，密码统一 `12345678`。
+  业务演示数据不随容器自动导入，需要时手动执行：
+  `docker compose exec -T mysql mysql -uroot -p"$DB_PASSWORD" agri_platform < IAIMP-Backend/sql/agri_platform_演示数据.sql`。
+  生产环境请删除脚本末尾的初始账号数据，或首次登录后立即修改全部初始密码；也可继续用
+  `POST /api/v1/auth/register` 注册新账号（匿名仅农户，运维令牌可注册任意角色）。
+
+- **生产环境**：必须设置强随机 `AUTH_SECRET` 并开启 `AUTH_ENFORCE_SECRET=true`，
+  收紧 `CORS_ALLOWED_ORIGINS`，按需关闭 Knife4j 文档。
+- **建表与升级**：MySQL 容器 initdb 只执行 `sql/agri_platform.sql`（表 + 视图 + 初始账号）；
+  `agri_platform_演示数据.sql` 为可选业务数据，按需手动导入。
+  结构变更直接维护该脚本，存量库按新结构人工执行 `ALTER`（项目未引入 Flyway）。
+- **initdb 只对新数据卷生效**：已存在的 `mysql-data` 卷不会重跑脚本；升级时请手动执行脚本或重建卷。
+- 前端映射 80 端口，`/api` 由 nginx 反代到后端 3001。
 
 ---
 
@@ -288,7 +357,7 @@ server {
 完整约定与「踩坑清单」见 [AGENTS.md](./AGENTS.md)，要点：
 
 1. **不写假数据**：页面只从 `@/api/store` 取数，接口失败就显式报错，不做静默兜底。
-2. **store 引用稳定**：新增集合要同步 `clearAll()` / `loadAllData()`，不能整体重新赋值。
+2. **store 引用稳定**：新增集合要同步 `clearAll()` / `loaders` 登记，不能整体重新赋值。
 3. **受保护路由必带** `meta.requiresAuth` + `meta.portal`。
 4. **新增 AntD 组件必须在 `main.ts` 注册**。
 5. **样式只用 `theme.css` 的 CSS 变量**，保证明暗主题一致。
@@ -298,11 +367,21 @@ server {
 
 ## 已知限制与后续计划
 
-- **写操作尚未全面落库**：除「修改密码」外，多数页面（告警处置、资料保存、工单新建等）目前只更新前端内存并提示成功。后端多数资源已提供 `POST/PATCH/DELETE`（告警、工单、用户、租户、字典、批次等），控制类与日志类仍为只读，待逐页接入。
-- **`DataSeeder` 按 `accounts` 判空整体跳过**：清空业务表后不会自动补种，需执行 `sql/agri_platform_data.sql`。
-- **未清理的遗留文件**：`src/layouts/BasicLayout.vue`、`src/components/GlobalHeader.vue`、`src/components/GlobalFooter.vue`、`src/pages/HomePage.vue`。
-- **权限控制粒度**：目前为「门户级」登录校验，接口层尚未按角色/租户做数据隔离。
-- 后续可做：真实 MQTT/视频流接入、报表异步导出、审计日志全量埋点、单元测试与 E2E。
+**当前状态（2026-12-04）**
+
+- 后端已整体迁移到 MyBatis-Plus + 统一响应 + `users` / `roles` / `role_permissions` 权限模型，37 表 + 5 视图全部有接口
+- 自然键服务端发号（`NaturalKeyGenerator`）、状态机、乐观锁 409、召回级联、赋码两道闸均已落地
+- Knife4j 文档与 Hey API 客户端生成可用；纯逻辑单测 + 真实 MySQL 集成测试全绿（`./mvnw test`）
+
+**仍待完成**
+
+- **前端页面适配**：新库主键为 BIGINT、响应为 `ApiResult` 包装，现有 Vue 页面需按门户逐页改造（独立任务）
+- **实时能力**：环境数据需时序采集/推送（MQTT / WebSocket），当前为接口拉取
+- **设备下发**：控制只到「平台受理」，缺 MQTT 网关与命令状态机
+- **告警引擎**：阈值规则 + 定时扫描尚未实现
+- **文件二进制**：只落元数据，对象存储（MinIO/OSS）未接入
+- **PDF 导出**：需服务端报表服务
+- **视频**：`VideoStage` 无流媒体源，页面为空态
 
 ---
 

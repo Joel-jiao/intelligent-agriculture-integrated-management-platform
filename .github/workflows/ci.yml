@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  frontend:
+    name: 前端（类型检查 + 构建）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # vue-tsc 是本仓库唯一的自动化门禁，必须先过
+      - run: npm run type-check
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist
+          retention-days: 7
+
+  backend:
+    name: 后端（编译 + 单测 + 集成测试）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: IAIMP-Backend
+    # 集成测试使用真实 MySQL：测试基座会重建 agri_platform_it 并执行 sql/agri_platform.sql
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ppassword"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # 纯逻辑单测 + 真实 MySQL 集成测试（登录/权限/CRUD/分页/乐观锁/召回级联/赋码闸）
+      - run: ./mvnw -B test
+        env:
+          DB_USERNAME: root
+          DB_PASSWORD: password
+      - run: ./mvnw -B -DskipTests package
