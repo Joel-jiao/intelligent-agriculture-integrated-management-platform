@@ -1,52 +1,66 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { plots, users } from '@/api/store'
-import { changePassword as changePasswordApi, updateMyProfile } from '@/api/endpoints'
-import { reloadData } from '@/api/store'
+import { changePassword as changePasswordApi, fetchMyProfile, updateMyProfile } from '@/api/endpoints'
 import { ApiError } from '@/api/http'
 
 const toast = useToast()
 const { session } = useAuth()
 
-// 当前登录账号来自后端登录态，用户档案来自后端用户表
-const currentUser = computed(() =>
-  users.find((item) => item.account === session('admin').value?.account) ?? users[0],
-)
-const defaultProfile = computed(() => ({
-  name: currentUser.value?.name ?? '',
-  account: currentUser.value?.account ?? '',
-  role: currentUser.value?.role ?? '',
-  phone: currentUser.value?.phone ?? '',
-  email: currentUser.value?.email ?? '',
-  position: currentUser.value?.role ?? '',
-  scope: currentUser.value?.plotScope ?? '全部地块',
-}))
+/**
+ * 管理员个人中心。
+ *
+ * ADMIN 没有 `users` 读取权限，不能扫用户表；本人档案统一走 `GET /system/me`
+ * （登录即可）。`PATCH /me` 只接受 8 个白名单字段。
+ */
+const profile = reactive({
+  name: '',
+  account: '',
+  role: '',
+  phone: '',
+  email: '',
+  position: '',
+  scope: '',
+  lastLogin: '',
+  createdAt: '',
+})
 
-const profile = reactive({ ...defaultProfile.value })
+const loading = ref(false)
+
+async function loadProfile() {
+  loading.value = true
+  try {
+    const me = await fetchMyProfile()
+    profile.name = me.name ?? ''
+    profile.account = me.account ?? ''
+    profile.role = session('admin').value?.role ?? ''
+    profile.phone = me.phone ?? ''
+    profile.email = me.email ?? ''
+    profile.position = me.position ?? ''
+    profile.scope = me.plotScope ?? ''
+    profile.lastLogin = me.lastLogin ?? '—'
+    profile.createdAt = me.createdAt ?? '—'
+  } catch (error) {
+    toast.error(`资料加载失败：${(error as Error).message}`)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadProfile)
+
 const avatarText = computed(() => profile.name.slice(0, 1) || '管')
 const phoneMasked = computed(() =>
   profile.phone.length >= 11 ? `${profile.phone.slice(0, 3)}****${profile.phone.slice(7)}` : profile.phone,
 )
-const lastLogin = computed(() => currentUser.value?.lastLogin ?? '—')
-const createdAt = computed(() => currentUser.value?.createdAt ?? '—')
-
-const scopeOptions = computed(() => [
-  '全部地块',
-  ...plots.map((plot) => `${plot.code} · ${plot.name}`),
-])
+const lastLogin = computed(() => profile.lastLogin || '—')
+const createdAt = computed(() => profile.createdAt || '—')
 
 const pwd = reactive({ old: '', next: '', confirm: '' })
 const pwdError = ref('')
-
-const prefs = reactive({
-  alarmSms: true,
-  workOrder: true,
-  dailyReport: false,
-})
 
 async function saveProfile() {
   if (!profile.name.trim()) {
@@ -61,11 +75,6 @@ async function saveProfile() {
     toast.error('请输入有效的邮箱地址')
     return
   }
-  if (!profile.position.trim()) {
-    toast.error('请填写岗位')
-    return
-  }
-  // 走 /me：只提交本人可改的字段；scope(地块范围) 属权限范畴，服务端会忽略
   try {
     await updateMyProfile({
       name: profile.name.trim(),
@@ -77,14 +86,8 @@ async function saveProfile() {
     toast.error(`保存失败：${(error as Error).message}`)
     return
   }
-  await reloadData(['users'])
+  await loadProfile()
   toast.success('个人资料已保存')
-}
-
-function resetProfile() {
-  Object.assign(profile, defaultProfile.value)
-  pwdError.value = ''
-  toast.info('个人资料已恢复为默认值')
 }
 
 async function changePassword() {
@@ -115,24 +118,6 @@ async function changePassword() {
     toast.error(pwdError.value)
   }
 }
-
-/**
- * 消息偏好映射到 `users` 的三个通知开关（没有更多列，别硬塞）：
- * 告警短信 → notifySms，工单提醒 → notifyAlarm，日报 → notifyWeekly。
- */
-async function savePrefs() {
-  try {
-    await updateMyProfile({
-      notifySms: prefs.alarmSms,
-      notifyAlarm: prefs.workOrder,
-      notifyWeekly: prefs.dailyReport,
-    })
-  } catch (error) {
-    toast.error(`保存失败：${(error as Error).message}`)
-    return
-  }
-  toast.success('消息偏好已保存')
-}
 </script>
 
 <template>
@@ -143,7 +128,7 @@ async function savePrefs() {
       description="维护管理员个人资料、安全设置与消息偏好，保障账号与园区数据安全"
     >
       <template #actions>
-        <button class="btn" type="button" @click="resetProfile">恢复默认</button>
+        <button class="btn" type="button" :disabled="loading" @click="loadProfile">重新加载</button>
         <button class="btn btn--primary" type="button" @click="saveProfile">保存资料</button>
       </template>
     </PageHeader>
@@ -234,9 +219,7 @@ async function savePrefs() {
               </label>
               <label class="field">
                 <span class="field__label">地块负责范围</span>
-                <select v-model="profile.scope" class="select">
-                  <option v-for="item in scopeOptions" :key="item" :value="item">{{ item }}</option>
-                </select>
+                <input :value="profile.scope" class="input" type="text" disabled />
               </label>
               <div class="field span-2">
                 <span class="field__label">角色权限</span>
@@ -246,7 +229,7 @@ async function savePrefs() {
               </div>
             </div>
             <div class="form-foot">
-              <button class="btn" type="button" @click="resetProfile">取消</button>
+              <button class="btn" type="button" @click="loadProfile">取消</button>
               <button class="btn btn--primary" type="button" @click="saveProfile">保存修改</button>
             </div>
           </div>
@@ -283,39 +266,9 @@ async function savePrefs() {
         <section class="card">
           <div class="card__head">
             <div class="card__title">消息偏好</div>
-            <button class="link-action" type="button" @click="savePrefs">保存偏好</button>
           </div>
-          <div class="card__body pref-list">
-            <div class="pref-row">
-              <div>
-                <b>告警短信</b>
-                <span>紧急与重要告警通过短信即时推送</span>
-              </div>
-              <label class="switch">
-                <input v-model="prefs.alarmSms" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <b>工单提醒</b>
-                <span>新工单派发、超时未完成时提醒</span>
-              </div>
-              <label class="switch">
-                <input v-model="prefs.workOrder" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <b>日报推送</b>
-                <span>每日 08:00 推送园区运营日报</span>
-              </div>
-              <label class="switch">
-                <input v-model="prefs.dailyReport" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
+          <div class="card__body">
+            <div class="notice">通知偏好暂无后端字段（`/system/me` 只接受 8 个资料字段），暂未开放。</div>
           </div>
         </section>
       </div>

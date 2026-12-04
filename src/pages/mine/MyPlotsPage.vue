@@ -2,15 +2,15 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import GisMap from '@/components/ui/GisMap.vue'
-import { devices, farmerPlots } from '@/api/store'
+import { devices, myFarmerPlots } from '@/api/store'
 import type { AuditStatus, FarmerPlot, Plot } from '@/data/types'
 import { formatAreaSqm, polygonAreaSqm } from '@/utils/geo'
 
 const router = useRouter()
 
 const mapRef = ref<InstanceType<typeof GisMap> | null>(null)
-const selectedId = ref(farmerPlots[0]?.id ?? '')
-const selected = computed<FarmerPlot | undefined>(() => farmerPlots.find((item) => item.id === selectedId.value))
+const selectedId = ref('')
+const selected = computed<FarmerPlot | undefined>(() => myFarmerPlots.find((item) => item.id === selectedId.value))
 
 const previewPlot = computed<Plot | undefined>(() => {
   const plot = selected.value
@@ -42,9 +42,11 @@ const plotDevices = computed(() => {
 const plotGeometryArea = computed(() => polygonAreaSqm(selected.value?.polygon ?? []))
 
 watch(
-  () => farmerPlots.map((item) => item.id).join(','),
+  () => myFarmerPlots.map((item) => item.id).join(','),
   () => {
-    if (!farmerPlots.some((item) => item.id === selectedId.value)) selectedId.value = farmerPlots[0]?.id ?? ''
+    if (!myFarmerPlots.some((item) => item.id === selectedId.value)) {
+      selectedId.value = myFarmerPlots[0]?.id ?? ''
+    }
   },
 )
 
@@ -76,12 +78,12 @@ function resubmitPlot(id: string) {
         <h2>我的地块</h2>
         <p>归属本人地块档案与审核进度</p>
       </div>
-      <span class="tag tag--brand">{{ farmerPlots.length }} 个地块</span>
+      <span class="tag tag--brand">{{ myFarmerPlots.length }} 个地块</span>
     </header>
 
     <div class="mobile-tabs plots-tabs">
       <button
-        v-for="plot in farmerPlots"
+        v-for="plot in myFarmerPlots"
         :key="plot.id"
         class="mobile-tab"
         :class="{ 'is-active': plot.id === selectedId }"
@@ -134,12 +136,12 @@ function resubmitPlot(id: string) {
         </div>
         <div class="env-summary">
           <div class="env-summary__stat">
-            <span>空气温度</span>
-            <b class="font-num">{{ selected.envTemp }}℃</b>
+            <span>归档地块号</span>
+            <b class="font-num">{{ selected.plotId ?? '待审核' }}</b>
           </div>
           <div class="env-summary__stat">
-            <span>空气湿度</span>
-            <b class="font-num">{{ selected.envHumidity }}%</b>
+            <span>提交时间</span>
+            <b class="font-num">{{ selected.submittedAt ?? '—' }}</b>
           </div>
           <div class="env-summary__stat">
             <span>绑定设备</span>

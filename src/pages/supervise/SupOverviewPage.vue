@@ -91,6 +91,11 @@ const categorySegments = computed(() =>
 
 const latestWarnings = computed(() => supWarnings.slice(0, 5))
 
+function batchNoOf(batchId: string | undefined): string {
+  if (!batchId) return '—'
+  return batches.find((item) => item.id === batchId)?.batchNo ?? `批次#${batchId}`
+}
+
 const weekActivities = computed(() => {
   const rows: Array<{ time: string; title: string; desc: string; state: 'done' | 'active' }> = []
   const warning = supWarnings[0]
@@ -106,8 +111,8 @@ const weekActivities = computed(() => {
   if (recall) {
     rows.push({
       time: recall.createdAt,
-      title: `批次 ${recall.batchNo} 产品召回进行中`,
-      desc: `${recall.reason}；已回收 ${recall.recovered} / ${recall.affected} kg`,
+      title: `批次 ${batchNoOf(recall.batchId)} 产品召回进行中`,
+      desc: `${recall.reason}；已回收 ${recall.recovered} / ${recall.affected} 件`,
       state: 'active',
     })
   }

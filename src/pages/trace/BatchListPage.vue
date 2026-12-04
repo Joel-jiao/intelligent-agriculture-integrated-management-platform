@@ -7,22 +7,21 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
-import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
-import { batches, plotName, plots, traceTimeline } from '@/api/store'
+import { ENDPOINTS, createResource } from '@/api/endpoints'
+import { batches, plotName, plots, reloadData, traceTimeline } from '@/api/store'
 import type { TraceBatch } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
 const router = useRouter()
-const { createRow } = useResourceWrite()
 
 /** 日期列只接受 yyyy-MM-dd，地块上的定植日期可能是占位符 */
 function asDate(value: string | undefined, fallback: string): string {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback
 }
 
-const rows = ref<TraceBatch[]>(batches.map((item) => ({ ...item })))
+/** 直接由 store 派生，路由 afterEach 异步填充后自动出现 */
+const rows = computed(() => batches)
 
 const keyword = ref('')
 const statusFilter = ref('全部')
@@ -48,7 +47,7 @@ const filtered = computed(() => {
     const matchCrop = cropFilter.value === '全部' || row.crop === cropFilter.value
     const matchKeyword =
       !text ||
-      [row.batchNo, row.plot, plotName(row.plot), row.crop, row.variety].some((value) =>
+      [row.batchNo, row.plotId, plotName(row.plotId), row.crop, row.variety].some((value) =>
         value.toLowerCase().includes(text),
       )
     return matchStatus && matchCrop && matchKeyword
@@ -65,15 +64,13 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + pageSize)
 })
 
-const codedBatches = computed(() => rows.value.filter((item) => item.status === '已赋码'))
-const codedCount = computed(() => codedBatches.value.reduce((sum, item) => sum + item.qrCount, 0))
+const codedCount = computed(() => rows.value.filter((item) => item.status === '已赋码').length)
 const pendingCount = computed(() => rows.value.filter((item) => item.status === '待赋码').length)
-const totalScans = computed(() => rows.value.reduce((sum, item) => sum + item.scans, 0))
+const recalledCount = computed(() => rows.value.filter((item) => item.status === '已召回').length)
 
 const createOpen = ref(false)
 const form = reactive({
-  batchNo: `B${today().replace(/-/g, '')}-07`,
-  plot: 'P-01',
+  plotId: plots[0]?.id ?? '',
   crop: '',
   variety: '',
   harvestedAt: today(),
@@ -82,7 +79,7 @@ const form = reactive({
 })
 
 watch(
-  () => form.plot,
+  () => form.plotId,
   (plotId) => {
     const plot = plots.find((item) => item.id === plotId)
     if (!plot) return
@@ -92,8 +89,22 @@ watch(
   { immediate: true },
 )
 
+// 地块数据异步到达后再补默认值
+watch(
+  plots,
+  (list) => {
+    if (!form.plotId && list.length > 0) form.plotId = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+
 const detailOpen = ref(false)
 const selected = ref<TraceBatch | null>(null)
+
+/** 时间线只取当前批次（后端 timeline 行带 batchId） */
+const selectedTimeline = computed(() =>
+  selected.value ? traceTimeline.filter((item) => item.batchId === selected.value?.id) : [],
+)
 
 function statusTone(status: TraceBatch['status']): 'ok' | 'warn' | 'danger' {
   if (status === '已赋码') return 'ok'
@@ -107,13 +118,8 @@ function openDetail(row: TraceBatch) {
 }
 
 async function createBatch() {
-  const batchNo = form.batchNo.trim()
-  if (!batchNo) {
-    toast.error('请填写批次号')
-    return
-  }
-  if (rows.value.some((item) => item.batchNo === batchNo)) {
-    toast.error('批次号已存在，请重新填写')
+  if (!form.plotId) {
+    toast.error('请选择地块')
     return
   }
   if (!form.crop.trim()) {
@@ -124,53 +130,54 @@ async function createBatch() {
     toast.error('采收重量需大于 0')
     return
   }
-  const plot = plots.find((item) => item.id === form.plot)
-  const created: TraceBatch = {
-    id: `TB-${String(rows.value.length + 1).padStart(2, '0')}`,
-    batchNo,
-    plot: form.plot,
+  const plot = plots.find((item) => item.id === form.plotId)
+  // 批次号由服务端发号；状态固定从「待赋码」开始
+  // harvestedAt 是 DATETIME 列，日期选择器只给 yyyy-MM-dd，需补时间部分
+  const harvestedDate = asDate(form.harvestedAt, today())
+  const payload = {
+    plotId: Number(form.plotId),
     crop: form.crop.trim(),
     variety: form.variety.trim() || '未填写',
     plantedAt: asDate(plot?.plantedAt, today()),
-    harvestedAt: asDate(form.harvestedAt, today()),
+    harvestedAt: `${harvestedDate} 00:00:00`,
     weight: Math.round(Number(form.weight)),
+    weightUnit: 'kg',
     grade: form.grade,
-    status: '待赋码',
-    qrCount: 0,
-    scans: 0,
+    operator: '',
   }
-  const saved = await createRow(ENDPOINTS.batches, created, [rows.value, batches], {
-    success: `批次 ${batchNo} 已创建，等待赋码`,
-    local: created,
-    position: 'prepend',
-  })
-  if (!saved) return
+  let saved: TraceBatch
+  try {
+    saved = await createResource<TraceBatch>(ENDPOINTS.batches, payload)
+    await reloadData(['batches'])
+  } catch (error) {
+    toast.error(`批次创建失败：${(error as Error).message}`)
+    return
+  }
+  toast.success(`批次 ${saved.batchNo} 已创建，等待赋码`)
   createOpen.value = false
   page.value = 1
 }
 
 function gotoQrcode(row: TraceBatch) {
-  router.push({ path: '/trace/qrcode', query: { batch: row.batchNo } })
+  router.push({ path: '/trace/qrcode', query: { batch: row.id } })
 }
 
 function exportCsv() {
   const data = filtered.value.map((row) => [
     row.batchNo,
-    row.plot,
-    plotName(row.plot),
+    row.plotId,
+    plotName(row.plotId),
     row.crop,
     row.variety,
     row.harvestedAt,
     row.weight,
     row.grade,
-    row.qrCount,
-    row.scans,
     row.status,
   ])
   downloadText(
     `溯源批次_${today()}.csv`,
     buildCsv(
-      ['批次号', '地块编号', '地块名称', '作物', '品种', '采收日期', '重量(kg)', '等级', '赋码数量', '扫码次数', '状态'],
+      ['批次号', '地块编号', '地块名称', '作物', '品种', '采收日期', '重量(kg)', '等级', '状态'],
       data,
     ),
   )
@@ -193,14 +200,9 @@ function exportCsv() {
 
     <div class="stat-grid">
       <StatCard label="溯源批次总数" :value="rows.length" unit="批" />
-      <StatCard
-        label="已赋码批次"
-        :value="codedBatches.length"
-        unit="批"
-        :note="`累计赋码 ${formatNumber(codedCount)} 枚`"
-      />
+      <StatCard label="已赋码批次" :value="codedCount" unit="批" note="已完成一物一码" />
       <StatCard label="待赋码批次" :value="pendingCount" unit="批" note="需尽快完成赋码" accent />
-      <StatCard label="累计扫码次数" :value="formatNumber(totalScans)" unit="次" note="消费者访问溯源页" />
+      <StatCard label="已召回批次" :value="recalledCount" unit="批" note="单品码已作废" />
     </div>
 
     <div class="toolbar">
@@ -239,8 +241,6 @@ function exportCsv() {
               <th>采收日期</th>
               <th>重量</th>
               <th>等级</th>
-              <th>赋码数量</th>
-              <th>扫码次数</th>
               <th>状态</th>
               <th>操作</th>
             </tr>
@@ -248,13 +248,11 @@ function exportCsv() {
           <tbody>
             <tr v-for="row in paged" :key="row.id">
               <td class="num cell-strong">{{ row.batchNo }}</td>
-              <td>{{ plotName(row.plot) }}<span class="cell-muted">（{{ row.plot }}）</span></td>
+              <td>{{ plotName(row.plotId) }}<span class="cell-muted">（{{ row.plotId }}）</span></td>
               <td>{{ row.crop }}<span class="cell-muted"> / {{ row.variety }}</span></td>
               <td class="num">{{ row.harvestedAt }}</td>
               <td class="num">{{ formatNumber(row.weight) }} kg</td>
               <td><span class="tag" :class="`tag--${gradeTone(row.grade)}`">{{ row.grade }}</span></td>
-              <td class="num">{{ formatNumber(row.qrCount) }}</td>
-              <td class="num">{{ formatNumber(row.scans) }}</td>
               <td><StatusTag :text="row.status" :tone="statusTone(row.status)" dot /></td>
               <td>
                 <div class="table-actions">
@@ -271,7 +269,7 @@ function exportCsv() {
               </td>
             </tr>
             <tr v-if="paged.length === 0">
-              <td colspan="10">
+              <td colspan="9">
                 <div class="empty">
                   <div class="empty__mark">空</div>
                   <span>没有符合条件的溯源批次，请调整筛选条件</span>
@@ -287,12 +285,8 @@ function exportCsv() {
     <AppModal v-model="createOpen" title="新建溯源批次" size="lg">
       <div class="form-grid">
         <label class="field">
-          <span class="field__label">批次号</span>
-          <input v-model="form.batchNo" class="input" type="text" placeholder="如 B20261106-07" />
-        </label>
-        <label class="field">
           <span class="field__label">地块</span>
-          <select v-model="form.plot" class="select">
+          <select v-model="form.plotId" class="select">
             <option v-for="plot in plots" :key="plot.id" :value="plot.id">{{ plot.name }} · {{ plot.code }}</option>
           </select>
         </label>
@@ -322,7 +316,7 @@ function exportCsv() {
         </label>
         <div class="field span-2">
           <span class="field__label">说明</span>
-          <div class="notice">新建批次默认为“待赋码”状态，创建后可在溯源码生成页批量赋码。</div>
+          <div class="notice">批次号由服务端生成；新建批次默认为“待赋码”状态，创建后可在溯源码生成页批量赋码。</div>
         </div>
       </div>
       <div class="form-foot">
@@ -335,14 +329,13 @@ function exportCsv() {
       <div v-if="selected">
         <div class="kv kv--3">
           <div class="kv__item"><span>批次号</span><b>{{ selected.batchNo }}</b></div>
-          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plot) }}</b></div>
+          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plotId) }}</b></div>
           <div class="kv__item"><span>作物 / 品种</span><b>{{ selected.crop }} / {{ selected.variety }}</b></div>
           <div class="kv__item"><span>定植日期</span><b>{{ selected.plantedAt }}</b></div>
           <div class="kv__item"><span>采收日期</span><b>{{ selected.harvestedAt }}</b></div>
           <div class="kv__item"><span>采收重量</span><b>{{ formatNumber(selected.weight) }} kg</b></div>
           <div class="kv__item"><span>等级</span><b>{{ selected.grade }}</b></div>
-          <div class="kv__item"><span>赋码数量</span><b>{{ formatNumber(selected.qrCount) }} 枚</b></div>
-          <div class="kv__item"><span>扫码次数</span><b>{{ formatNumber(selected.scans) }} 次</b></div>
+          <div class="kv__item"><span>批次状态</span><b>{{ selected.status }}</b></div>
         </div>
         <div class="row row--between" style="margin: 18px 0 12px">
           <div class="card__title" style="padding-left: 2px">全程追溯时间线</div>
@@ -350,12 +343,12 @@ function exportCsv() {
         </div>
         <div class="timeline">
           <div
-            v-for="(item, index) in traceTimeline"
-            :key="`${item.date}-${index}`"
+            v-for="(item, index) in selectedTimeline"
+            :key="item.id || `${item.date}-${index}`"
             class="timeline__item"
             :class="{
-              'timeline__item--done': index < traceTimeline.length - 1,
-              'timeline__item--active': index === traceTimeline.length - 1,
+              'timeline__item--done': index < selectedTimeline.length - 1,
+              'timeline__item--active': index === selectedTimeline.length - 1,
             }"
           >
             <div class="timeline__title">

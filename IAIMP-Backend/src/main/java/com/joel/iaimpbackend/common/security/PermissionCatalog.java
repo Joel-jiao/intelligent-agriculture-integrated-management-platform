@@ -36,23 +36,33 @@ public class PermissionCatalog {
                     SUP_OVERVIEW, SUP_TRACE, SUP_PESTICIDE, SUP_REPORT,
                     APP_HOME, APP_TASKS, APP_ENV, APP_DEVICE, APP_TRACE, APP_PLOT, APP_MINE)),
             new Rule("GET", "/api/v1/farm/materials", Set.of(FARM, APP_TASKS)),
-            new Rule("*", "/api/v1/farm/work-orders", Set.of(FARM, APP_TASKS)),
-            new Rule("*", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
+            // 农户端可读工单、可接单/提交验收（PATCH）；新增与删除仅农场管理员
+            new Rule("GET", "/api/v1/farm/work-orders", Set.of(FARM, APP_TASKS)),
+            new Rule("PATCH", "/api/v1/farm/work-orders", Set.of(FARM, APP_TASKS)),
+            new Rule("*", "/api/v1/farm/work-orders", Set.of(FARM)),
+            // 农户端可读执行记录、可打卡（POST）；修改与删除仅农场管理员
+            new Rule("GET", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
+            new Rule("POST", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
+            new Rule("*", "/api/v1/farm/work-order-executions", Set.of(FARM)),
             new Rule("*", "/api/v1/farm", Set.of(FARM)),
             new Rule("POST", "/api/v1/farmer/plot-audits", Set.of(APP_PLOT, FARM)),
             new Rule("POST", "/api/v1/farmer/trace-submissions", Set.of(APP_TRACE, TRACE)),
+            new Rule("*", "/api/v1/farmer/device-controls", Set.of(APP_DEVICE, CONTROL)),
             new Rule("*", "/api/v1/farmer", Set.of(FARM, APP_PLOT)),
 
-            // 物联网
-            new Rule("*", "/api/v1/iot/devices", Set.of(IOT, DEVICE_ACCESS, APP_DEVICE)),
-            new Rule("*", "/api/v1/iot/env-readings", Set.of(IOT, APP_ENV)),
+            // 物联网：农户端只读，写操作仅管理员/运维
+            new Rule("GET", "/api/v1/iot/devices", Set.of(IOT, DEVICE_ACCESS, APP_DEVICE)),
+            new Rule("*", "/api/v1/iot/devices", Set.of(IOT, DEVICE_ACCESS)),
+            new Rule("GET", "/api/v1/iot/env-readings", Set.of(IOT, APP_ENV)),
+            new Rule("*", "/api/v1/iot/env-readings", Set.of(IOT)),
             new Rule("*", "/api/v1/iot", Set.of(IOT)),
 
             // 控制
             new Rule("*", "/api/v1/control", Set.of(CONTROL)),
 
-            // 告警 / 消息
-            new Rule("*", "/api/v1/alarm", Set.of(ALARM, APP_HOME, APP_TASKS)),
+            // 告警 / 消息：农户端只读告警（首页角标）
+            new Rule("GET", "/api/v1/alarm", Set.of(ALARM, APP_HOME, APP_TASKS)),
+            new Rule("*", "/api/v1/alarm", Set.of(ALARM)),
             new Rule("*", "/api/v1/message", Set.of(ALARM, APP_HOME, APP_MINE)),
 
             // 监管

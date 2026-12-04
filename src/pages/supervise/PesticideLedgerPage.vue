@@ -13,10 +13,11 @@ import { buildCsv, downloadText, today } from '@/utils/format'
 interface LedgerRow {
   id: string
   date: string
-  plot: string
+  plotId: string
   crop: string
   name: string
-  amount: string
+  amountNum: number
+  amountUnit: string
   operator: string
   method: string
   safetyDays: number
@@ -26,7 +27,7 @@ interface LedgerRow {
 
 const toast = useToast()
 const { session } = useAuth()
-const ledger: LedgerRow[] = pesticideLedger
+const ledger = computed(() => pesticideLedger as LedgerRow[])
 
 /**
  * 新增用药记录。
@@ -40,9 +41,10 @@ const methodOptions = ['叶面喷施', '灌根', '撒施', '熏蒸', '拌种']
 
 const blankForm = () => ({
   date: today(),
-  plot: '',
+  plotId: '',
   name: '',
-  amount: '',
+  amountNum: 0,
+  amountUnit: 'kg',
   operator: session('sup').value?.name ?? '监管人员',
   method: '叶面喷施',
   safetyDays: 7,
@@ -51,7 +53,7 @@ const blankForm = () => ({
 })
 
 const form = reactive(blankForm())
-const formCrop = computed(() => plots.find((item) => item.id === form.plot)?.crop ?? '')
+const formCrop = computed(() => plots.find((item) => item.id === form.plotId)?.crop ?? '')
 
 function openCreate() {
   Object.assign(form, blankForm())
@@ -64,7 +66,7 @@ async function submitCreate() {
     toast.warn('请选择用药日期')
     return
   }
-  if (!form.plot) {
+  if (!form.plotId) {
     toast.warn('请选择地块')
     return
   }
@@ -72,8 +74,8 @@ async function submitCreate() {
     toast.warn('请填写农药名称')
     return
   }
-  if (!form.amount.trim()) {
-    toast.warn('请填写用量')
+  if (!Number.isFinite(Number(form.amountNum)) || Number(form.amountNum) <= 0) {
+    toast.warn('请填写大于 0 的用药量')
     return
   }
   if (!Number.isFinite(Number(form.safetyDays)) || Number(form.safetyDays) < 0) {
@@ -84,10 +86,11 @@ async function submitCreate() {
   try {
     await createResource(ENDPOINTS.pesticideLedger, {
       date: form.date,
-      plot: form.plot,
+      plotId: Number(form.plotId),
       crop: formCrop.value || '未标注',
       name: form.name.trim(),
-      amount: form.amount.trim(),
+      amountNum: Number(form.amountNum),
+      amountUnit: form.amountUnit || 'kg',
       operator: form.operator.trim() || '未填写',
       method: form.method,
       safetyDays: Number(form.safetyDays),
@@ -110,15 +113,15 @@ const cropFilter = ref('')
 const compliantFilter = ref('')
 const keyword = ref('')
 
-const cropOptions = computed(() => Array.from(new Set(ledger.map((item) => item.crop))))
-const compliantCount = computed(() => ledger.filter((item) => item.compliant).length)
-const violatedCount = computed(() => ledger.filter((item) => !item.compliant).length)
-const plotCount = computed(() => new Set(ledger.map((item) => item.plot)).size)
+const cropOptions = computed(() => Array.from(new Set(ledger.value.map((item) => item.crop))))
+const compliantCount = computed(() => ledger.value.filter((item) => item.compliant).length)
+const violatedCount = computed(() => ledger.value.filter((item) => !item.compliant).length)
+const plotCount = computed(() => new Set(ledger.value.map((item) => item.plotId)).size)
 
 const filteredRows = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return ledger.filter((item) => {
-    const matchPlot = !plotFilter.value || item.plot === plotFilter.value
+  return ledger.value.filter((item) => {
+    const matchPlot = !plotFilter.value || item.plotId === plotFilter.value
     const matchCrop = !cropFilter.value || item.crop === cropFilter.value
     const matchCompliant =
       !compliantFilter.value ||
@@ -148,10 +151,10 @@ function resetFilters() {
 function exportCsv() {
   const rows = filteredRows.value.map((item) => [
     item.date,
-    plotName(item.plot),
+    plotName(item.plotId),
     item.crop,
     item.name,
-    item.amount,
+    `${item.amountNum} ${item.amountUnit}`,
     item.operator,
     item.method,
     item.safetyDays,
@@ -251,10 +254,10 @@ function exportCsv() {
               <template v-for="item in filteredRows" :key="item.id">
                 <tr :class="{ 'row--violation': !item.compliant }">
                   <td class="num">{{ item.date }}</td>
-                  <td>{{ plotName(item.plot) }}</td>
+                  <td>{{ plotName(item.plotId) }}</td>
                   <td>{{ item.crop }}</td>
                   <td class="cell-strong">{{ item.name }}</td>
-                  <td class="num">{{ item.amount }}</td>
+                  <td class="num">{{ item.amountNum }} {{ item.amountUnit }}</td>
                   <td>{{ item.operator }}</td>
                   <td>{{ item.method }}</td>
                   <td class="num">{{ item.safetyDays }} 天</td>
@@ -276,10 +279,10 @@ function exportCsv() {
         <div class="kv kv--3">
           <div class="kv__item"><span>记录编号</span><b>{{ detail.id }}</b></div>
           <div class="kv__item"><span>施用日期</span><b>{{ detail.date }}</b></div>
-          <div class="kv__item"><span>地块</span><b>{{ plotName(detail.plot) }}</b></div>
+          <div class="kv__item"><span>地块</span><b>{{ plotName(detail.plotId) }}</b></div>
           <div class="kv__item"><span>作物</span><b>{{ detail.crop }}</b></div>
           <div class="kv__item"><span>农药名称</span><b>{{ detail.name }}</b></div>
-          <div class="kv__item"><span>使用量</span><b>{{ detail.amount }}</b></div>
+          <div class="kv__item"><span>使用量</span><b>{{ detail.amountNum }} {{ detail.amountUnit }}</b></div>
           <div class="kv__item"><span>操作人</span><b>{{ detail.operator }}</b></div>
           <div class="kv__item"><span>施用方式</span><b>{{ detail.method }}</b></div>
           <div class="kv__item"><span>安全间隔期</span><b>{{ detail.safetyDays }} 天</b></div>
@@ -304,7 +307,7 @@ function exportCsv() {
         </label>
         <label class="field">
           <span class="field__label">地块</span>
-          <select v-model="form.plot" class="select">
+          <select v-model="form.plotId" class="select">
             <option value="">请选择地块</option>
             <option v-for="plot in plots" :key="plot.id" :value="plot.id">{{ plot.name }}（{{ plot.id }}）</option>
           </select>
@@ -318,8 +321,17 @@ function exportCsv() {
           <input v-model="form.name" class="input" placeholder="如：25% 吡虫啉可湿性粉剂" />
         </label>
         <label class="field">
-          <span class="field__label">用量</span>
-          <input v-model="form.amount" class="input" placeholder="含单位，如 1.2 L / 800 g" />
+          <span class="field__label">用量数值</span>
+          <input v-model.number="form.amountNum" class="input" type="number" min="0" step="0.01" placeholder="如 1.2" />
+        </label>
+        <label class="field">
+          <span class="field__label">用量单位</span>
+          <select v-model="form.amountUnit" class="select">
+            <option value="kg">kg</option>
+            <option value="g">g</option>
+            <option value="L">L</option>
+            <option value="mL">mL</option>
+          </select>
         </label>
         <label class="field">
           <span class="field__label">操作人</span>

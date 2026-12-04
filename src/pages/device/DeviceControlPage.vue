@@ -1,28 +1,36 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { useResourceWrite } from '@/composables/useResourceWrite'
-import { devices as seedDevices, plots, controlLogs as recordsSeed, cloneRows } from '@/api/store'
-import { ENDPOINTS, createControlLog } from '@/api/endpoints'
+import { ApiError } from '@/api/http'
+import { devices, plots } from '@/api/store'
+import { createFarmerDeviceControl } from '@/api/endpoints'
 import type { Device } from '@/data/types'
 import { nowDateTime } from '@/utils/format'
 
 const toast = useToast()
-const { patchRow } = useResourceWrite()
 
-const selectedPlotId = ref(plots[0]?.id ?? '')
-const deviceList = ref<Device[]>(seedDevices.map((item) => ({ ...item })))
+/** 可控类型：灌溉 / 控制器（传感器、摄像头、气象站只读） */
+const CONTROLLABLE: Device['type'][] = ['灌溉', '控制器']
+
+const selectedPlotId = ref('')
 const safetyLock = ref(true)
 
-const filteredDevices = computed(() =>
-  deviceList.value.filter(
-    (item) => item.plotId === selectedPlotId.value && item.type !== '传感器' && item.type !== '网关',
-  ),
+/** 地块异步加载后补默认选中，避免 setup 快照拿到空数组 */
+watch(
+  () => plots.map((item) => item.id).join(','),
+  () => {
+    if (!plots.some((item) => item.id === selectedPlotId.value)) {
+      selectedPlotId.value = plots[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
 )
 
-const runningCount = computed(() => filteredDevices.value.filter((item) => item.running).length)
+const filteredDevices = computed(() =>
+  devices.filter((item) => item.plotId === selectedPlotId.value && CONTROLLABLE.includes(item.type)),
+)
 
 interface OpRecord {
   id: number
@@ -30,26 +38,10 @@ interface OpRecord {
   text: string
 }
 
-interface ControlLogRow {
-  id?: string | number
-  device?: string
-  action?: string
-  result?: string
-  time?: string
-  createdAt?: string
-}
+/** 操作流水只保留本次会话（不回读全量控制日志，避免越权与数据串扰） */
+const records = ref<OpRecord[]>([])
+let recordSeq = 0
 
-/** 操作流水直接来自后端控制日志 */
-const records = ref<OpRecord[]>(
-  cloneRows<ControlLogRow>(recordsSeed).map((row, index) => ({
-    id: index + 1,
-    time: String(row.time ?? row.createdAt ?? ''),
-    text: [row.device, row.action, row.result].filter((part) => part !== undefined && part !== '').join(' · '),
-  })),
-)
-let recordSeq = records.value.length
-
-/** 操作流水：先更新内存保证即时反馈，真实日志由控制动作写入 controlLogs */
 function appendRecord(text: string) {
   recordSeq += 1
   records.value.unshift({ id: recordSeq, time: nowDateTime(), text })
@@ -61,25 +53,49 @@ function onLockChange() {
 }
 
 type ModalMode = 'toggle' | 'stopAll'
+type ControlAction = '启动' | '停止'
 
 const modalOpen = ref(false)
 const modalMode = ref<ModalMode>('toggle')
 const pendingId = ref('')
+const pendingAction = ref<ControlAction>('启动')
 
-const pendingDevice = computed(() => deviceList.value.find((item) => item.id === pendingId.value))
+const pendingDevice = computed(() => devices.find((item) => item.id === pendingId.value))
+const onlineDevices = computed(() => filteredDevices.value.filter((item) => item.status === '在线'))
 
-const modalTitle = computed(() => (modalMode.value === 'stopAll' ? '确认全部停止' : '确认设备操作'))
+const modalTitle = computed(() =>
+  modalMode.value === 'stopAll' ? '确认全部停止' : `确认${pendingAction.value}设备`,
+)
 
 const modalText = computed(() => {
   if (modalMode.value === 'stopAll') {
-    return `将停止 ${plots.find((item) => item.id === selectedPlotId.value)?.name ?? '当前地块'} 内全部 ${runningCount.value} 台运行中的设备，请确认现场安全。`
+    const plotName = plots.find((item) => item.id === selectedPlotId.value)?.name ?? '当前地块'
+    return `将向「${plotName}」内 ${onlineDevices.value.length} 台在线可控设备下发停止指令，请确认现场安全。`
   }
   const device = pendingDevice.value
   if (!device) return '未找到待操作的设备'
-  return `${device.name} 当前${device.running ? '运行中' : '已停止'}，确认${device.running ? '停止' : '启动'}该设备？`
+  return `确认向「${device.name}」下发${pendingAction.value}指令？`
 })
 
-function requestToggle(device: Device) {
+/** 下发指令：失败按 403 / 404 给出可理解提示，不假装成功 */
+async function sendControl(device: Device, action: ControlAction): Promise<boolean> {
+  try {
+    await createFarmerDeviceControl({ deviceId: Number(device.id), action })
+    return true
+  } catch (error) {
+    const status = error instanceof ApiError ? error.status : null
+    if (status === 403) {
+      toast.error(`无权操作「${device.name}」：设备不属于本人地块范围`)
+    } else if (status === 404) {
+      toast.error(`设备「${device.name}」不存在或已删除`)
+    } else {
+      toast.error(`「${device.name}」${action}指令下发失败：${(error as Error).message}`)
+    }
+    return false
+  }
+}
+
+function requestControl(device: Device, action: ControlAction) {
   if (safetyLock.value) {
     toast.warn('安全锁已开启，请先关闭安全锁')
     return
@@ -89,6 +105,7 @@ function requestToggle(device: Device) {
     return
   }
   pendingId.value = device.id
+  pendingAction.value = action
   modalMode.value = 'toggle'
   modalOpen.value = true
 }
@@ -98,8 +115,8 @@ function requestStopAll() {
     toast.warn('安全锁已开启，请先关闭安全锁')
     return
   }
-  if (runningCount.value === 0) {
-    toast.info('当前地块没有运行中的设备')
+  if (onlineDevices.value.length === 0) {
+    toast.info('当前地块没有在线可控设备')
     return
   }
   modalMode.value = 'stopAll'
@@ -108,47 +125,30 @@ function requestStopAll() {
 
 async function confirmAction() {
   if (modalMode.value === 'stopAll') {
-    const stopped = filteredDevices.value.filter((item) => item.running)
+    const targets = [...onlineDevices.value]
     modalOpen.value = false
-    if (stopped.length === 0) return
+    if (targets.length === 0) return
     let ok = 0
-    for (const item of stopped) {
-      const done = await patchRow(
-        ENDPOINTS.devices,
-        item.id,
-        { running: false, lastSeen: nowDateTime() },
-        [deviceList.value, seedDevices],
-        { success: '', silent: true },
-      )
-      if (done) ok += 1
+    for (const item of targets) {
+      if (await sendControl(item, '停止')) ok += 1
     }
     if (ok === 0) return
-    appendRecord(`批量停止 ${ok} 台设备`)
-    for (const item of stopped) {
-      void createControlLog({ deviceId: Number(item.id), action: '停止', result: '成功' })
-    }
-    if (ok < stopped.length) {
-      toast.warn(`已停止 ${ok} 台，${stopped.length - ok} 台保存失败`)
+    appendRecord(`向 ${ok} 台设备下发停止指令`)
+    if (ok < targets.length) {
+      toast.warn(`已受理 ${ok} 台，${targets.length - ok} 台下发失败`)
     } else {
-      toast.success(`已停止 ${ok} 台设备`)
+      toast.success(`已受理 ${ok} 台停止指令，网关回执待接入`)
     }
-  } else {
-    const device = pendingDevice.value
-    modalOpen.value = false
-    if (!device) return
-    const nextRunning = !device.running
-    const action = nextRunning ? '启动' : '停止'
-    const ok = await patchRow(
-      ENDPOINTS.devices,
-      device.id,
-      { running: nextRunning, lastSeen: nowDateTime() },
-      [deviceList.value, seedDevices],
-      { success: `${device.name}已${action}` },
-    )
-    if (!ok) return
-    appendRecord(`${device.name}${action}指令已保存`)
-    void createControlLog({ deviceId: Number(device.id), action, result: '成功' })
+    return
   }
+
+  const device = pendingDevice.value
+  const action = pendingAction.value
+  modalOpen.value = false
+  if (!device) return
+  if (!(await sendControl(device, action))) return
+  appendRecord(`${device.name} ${action}指令已记录`)
+  toast.success('指令已记录，网关回执待接入')
 }
 </script>
 
@@ -157,7 +157,7 @@ async function confirmAction() {
     <header class="page-head">
       <div>
         <h2>设备控制</h2>
-        <p>远程启停 · 当前 {{ runningCount }} 台运行中</p>
+        <p>远程启停 · 当前 {{ filteredDevices.length }} 台可控设备</p>
       </div>
       <span class="lock-badge" :class="{ 'lock-badge--off': !safetyLock }">
         {{ safetyLock ? '控制锁定' : '已解锁' }}
@@ -205,19 +205,26 @@ async function confirmAction() {
         </div>
         <div class="device-card__foot">
           <div class="run-state">
-            <span class="run-dot" :class="{ 'run-dot--on': device.running }" />
-            <span>{{ device.running ? '运行中' : '已停止' }}</span>
-            <span class="last-seen font-num">{{ device.lastSeen.slice(11) }}</span>
+            <span class="last-seen font-num">最近在线 {{ (device.lastSeen ?? '').slice(11) || '—' }}</span>
           </div>
-          <button
-            class="mobile-btn device-btn"
-            :class="{ 'mobile-btn--danger': device.running }"
-            type="button"
-            :disabled="safetyLock || device.status !== '在线'"
-            @click="requestToggle(device)"
-          >
-            {{ device.running ? '停止' : '启动' }}
-          </button>
+          <div class="device-actions">
+            <button
+              class="mobile-btn device-btn"
+              type="button"
+              :disabled="safetyLock || device.status !== '在线'"
+              @click="requestControl(device, '启动')"
+            >
+              启动
+            </button>
+            <button
+              class="mobile-btn mobile-btn--danger device-btn"
+              type="button"
+              :disabled="safetyLock || device.status !== '在线'"
+              @click="requestControl(device, '停止')"
+            >
+              停止
+            </button>
+          </div>
         </div>
       </div>
 
@@ -235,7 +242,7 @@ async function confirmAction() {
       <button
         class="mobile-btn mobile-btn--danger mobile-btn--full"
         type="button"
-        :disabled="runningCount === 0"
+        :disabled="onlineDevices.length === 0"
         @click="requestStopAll"
       >
         全部停止
@@ -262,7 +269,7 @@ async function confirmAction() {
 
     <AppModal v-model="modalOpen" :title="modalTitle">
       <p class="modal-text">{{ modalText }}</p>
-      <p class="modal-hint">确认后指令将写入设备状态，真实网关回执能力待接入。</p>
+      <p class="modal-hint">确认后服务端写入一条控制日志，真实网关回执能力待接入。</p>
       <template #footer>
         <button class="mobile-btn mobile-btn--ghost" type="button" @click="modalOpen = false">取消</button>
         <button class="mobile-btn" type="button" @click="confirmAction">确认执行</button>
@@ -401,9 +408,14 @@ async function confirmAction() {
   color: var(--faint);
 }
 
+.device-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .device-btn {
   height: 44px;
-  padding: 0 20px;
+  padding: 0 16px;
   font-size: 13px;
 }
 

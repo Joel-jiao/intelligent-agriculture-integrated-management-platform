@@ -4,14 +4,15 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { messages as seedMessages } from '@/api/store'
+import { messages } from '@/api/store'
 import type { MessageItem } from '@/data/types'
 import { today } from '@/utils/format'
 
 type TabKey = 'all' | 'unread' | 'alarm'
 
 const toast = useToast()
-const items = ref<MessageItem[]>(seedMessages.map((item) => ({ ...item })))
+/** 直接由 store 派生；路由 afterEach 异步填充后自动出现 */
+const items = computed(() => messages)
 const activeTab = ref<TabKey>('all')
 const expandedId = ref('')
 
@@ -57,7 +58,7 @@ async function toggle(item: MessageItem) {
     ENDPOINTS.messages,
     item.id,
     { read: true },
-    [items.value, seedMessages],
+    [messages],
     { success: `「${item.title}」已标记为已读` },
   )
   if (!ok) {
@@ -79,7 +80,7 @@ async function markAllRead() {
   }
   const results = await Promise.all(
     unread.map((item) =>
-      patchRow(ENDPOINTS.messages, item.id, { read: true }, [items.value, seedMessages], {
+      patchRow(ENDPOINTS.messages, item.id, { read: true }, [messages], {
         success: '已标记为已读',
         silent: true,
       }),
@@ -148,7 +149,7 @@ async function markAllRead() {
         <div class="message-title">{{ item.title }}</div>
         <div v-if="expandedId === item.id" class="message-body">{{ item.body }}</div>
         <div class="message-foot">
-          <span>来源：{{ item.from }}</span>
+          <span>来源：{{ item.fromAccount ?? item.from ?? '系统' }}</span>
           <span class="message-toggle">{{ expandedId === item.id ? '收起详情' : '展开详情' }}</span>
         </div>
       </div>

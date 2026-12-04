@@ -4,28 +4,22 @@ import { useRoute } from 'vue-router'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
-import {
-  plotName,
-  users,
-  workOrders as seedOrders,
-} from '@/api/store'
+import { createWorkOrderExecution, ENDPOINTS } from '@/api/endpoints'
+import { findPlot, myProfile, plotName, reloadData, workOrderExecutions, workOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { nowDateTime, today } from '@/utils/format'
+import { haversine, polygonCentroid } from '@/utils/geo'
 
 const route = useRoute()
 const toast = useToast()
 const { patchRow } = useResourceWrite()
 
-const orders = ref<WorkOrder[]>(seedOrders.map((item) => ({ ...item })))
 const routeId = computed(() => String(route.params.id ?? ''))
-const order = computed(() => orders.value.find((item) => item.id === routeId.value))
+// 路由 afterEach 异步填充 store，必须用 computed 读取
+const order = computed(() => workOrders.find((item) => item.id === routeId.value))
 
-// 验收人来自后端用户表（园区管理员），非前端硬编码
-const acceptor = computed(() => {
-  const admin = users.find((u) => u.role === '园区管理员' || u.account === 'admin')
-  return admin ? `${admin.name} · ${admin.role}` : '园区管理员'
-})
+// 农户无权读用户列表（403）；验收人取本人资料，角色名取自登录会话
+const acceptor = computed(() => (myProfile.name ? `${myProfile.name}（本人资料）` : '园区管理员'))
 
 function statusTone(status: WorkOrder['status']): 'ok' | 'warn' | 'brand' | 'info' {
   if (status === '待接单') return 'warn'
@@ -40,50 +34,71 @@ function priorityTone(priority: WorkOrder['priority']): 'danger' | 'warn' | 'mut
   return 'mute'
 }
 
-interface ActionRecord {
-  id: number
-  time: string
-  title: string
-  desc: string
-}
-
-const records = ref<ActionRecord[]>([])
-let recordSeq = 0
-
-function appendRecord(title: string, desc: string) {
-  recordSeq += 1
-  records.value.unshift({ id: recordSeq, time: nowDateTime(), title, desc })
-}
+/** 本工单的执行记录（GPS 打卡等），来自 `workOrderExecutions` */
+const executions = computed(() =>
+  workOrderExecutions.filter((item) => item.workOrderId === routeId.value),
+)
+const checkin = computed(() => executions.value.find((item) => item.type === '打卡'))
 
 async function acceptOrder() {
   const current = order.value
   if (!current) return
   const nextProgress = Math.max(current.progress, 15)
-  const ok = await patchRow(
+  await patchRow(
     ENDPOINTS.workOrders,
     current.id,
     { status: '进行中', progress: nextProgress },
-    [orders.value, seedOrders],
+    [workOrders],
     { success: '接单成功，请按时完成作业' },
   )
-  if (!ok) return
-  appendRecord('接单确认', '已领取任务，作业要求已确认')
 }
 
-interface CheckinRecord {
-  time: string
-  lat: string
-  lng: string
-  distance: string
-}
-
-const checkin = ref<CheckinRecord | null>(null)
+const checking = ref(false)
 
 /**
- * GPS 打卡接口尚未接入新后端：先提示占位，P1.4 以工单执行记录重做。
+ * GPS 打卡：真实定位后写入一条工单执行记录（`/farm/work-order-executions`）。
+ * 定位不可用或用户拒绝授权时如实提示，不伪造坐标。
  */
 async function handleCheckin() {
-  toast.warn('现场打卡将接入工单执行记录（P1.4），当前版本暂未开放')
+  const current = order.value
+  if (!current || checking.value) return
+  const plot = findPlot(current.plotId)
+  if (!plot || plot.polygon.length === 0) {
+    toast.warn('地块尚未绘制边界，无法校验打卡范围')
+    return
+  }
+  if (!navigator.geolocation) {
+    toast.warn('当前设备不支持定位，无法打卡')
+    return
+  }
+  checking.value = true
+  try {
+    const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        timeout: 10000,
+      })
+    })
+    const lat = position.coords.latitude
+    const lng = position.coords.longitude
+    const center = polygonCentroid(plot.polygon)
+    const distance = Math.round(haversine({ lng, lat }, center))
+    await createWorkOrderExecution({
+      workOrderId: Number(current.id),
+      type: '打卡',
+      checkinTime: nowDateTime(),
+      lat,
+      lng,
+      distanceNum: distance,
+      distanceUnit: '米',
+    })
+    await reloadData(['workOrderExecutions'])
+    toast.success(`打卡成功，距地块中心 ${distance} 米`)
+  } catch (error) {
+    toast.error(`打卡失败：${(error as Error).message || '定位被拒绝或不可用'}`)
+  } finally {
+    checking.value = false
+  }
 }
 
 interface PhotoItem {
@@ -91,6 +106,7 @@ interface PhotoItem {
   name: string
 }
 
+/** 照片无对象存储：仅本地记录文件名，不假装上传成功 */
 const photos = ref<PhotoItem[]>([])
 let photoSeq = 0
 
@@ -106,29 +122,20 @@ function onPhotoChange(event: Event) {
     photos.value.push({ id: photoSeq, name: file.name })
     added += 1
   }
-  if (added > 0) {
-    appendRecord('上传现场照片', `新增 ${added} 张现场照片`)
-    toast.success(`已添加 ${added} 张现场照片`)
-  }
+  if (added > 0) toast.info(`已记录 ${added} 个文件名（照片暂未上传服务端）`)
   input.value = ''
 }
 
 async function submitAcceptance() {
   const current = order.value
   if (!current) return
-  if (photos.value.length === 0) {
-    toast.warn('请先上传现场照片')
-    return
-  }
-  const ok = await patchRow(
+  await patchRow(
     ENDPOINTS.workOrders,
     current.id,
     { status: '待验收', progress: 100 },
-    [orders.value, seedOrders],
+    [workOrders],
     { success: '已提交验收，等待管理员确认' },
   )
-  if (!ok) return
-  appendRecord('提交验收', '作业结果已提交，等待管理员验收')
 }
 
 interface StepItem {
@@ -139,14 +146,14 @@ interface StepItem {
 const steps: StepItem[] = [
   { title: '接单确认', desc: '确认作业要求并领取任务' },
   { title: 'GPS 打卡', desc: '到达地块完成定位打卡' },
-  { title: '上传照片', desc: '上传现场作业过程照片' },
-  { title: '提交结果', desc: '上传现场照片后提交验收' },
+  { title: '上传照片', desc: '记录现场作业过程照片（暂存本地）' },
+  { title: '提交结果', desc: '完成作业后提交验收' },
   { title: '验收完成', desc: '园区管理员验收归档' },
 ]
 
 const stepStates = computed(() => [
   Boolean(order.value && order.value.status !== '待接单'),
-  checkin.value !== null,
+  Boolean(checkin.value),
   photos.value.length > 0,
   order.value?.status === '待验收' || order.value?.status === '已完成',
   order.value?.status === '已完成',
@@ -156,6 +163,23 @@ function stepState(index: number): 'done' | 'active' | '' {
   if (stepStates.value[index]) return 'done'
   const pendingIndex = stepStates.value.findIndex((item) => !item)
   return index === pendingIndex ? 'active' : ''
+}
+
+/** 执行记录展示：坐标（WGS84）与距地块中心距离 */
+function executionDesc(row: {
+  lat?: number
+  lng?: number
+  distanceNum?: number
+  distanceUnit?: string
+}): string {
+  const parts: string[] = []
+  if (typeof row.lat === 'number' && typeof row.lng === 'number') {
+    parts.push(`${row.lat.toFixed(5)}, ${row.lng.toFixed(5)}`)
+  }
+  if (typeof row.distanceNum === 'number') {
+    parts.push(`距地块中心 ${row.distanceNum} ${row.distanceUnit ?? '米'}`)
+  }
+  return parts.join(' · ') || '执行记录已提交'
 }
 </script>
 
@@ -175,14 +199,18 @@ function stepState(index: number): 'done' | 'active' | '' {
           <StatusTag :text="order.status" :tone="statusTone(order.status)" dot />
           <StatusTag :text="`优先级 ${order.priority}`" :tone="priorityTone(order.priority)" />
         </div>
-        <h3 class="detail-title">{{ order.title }}</h3>
+        <h3 class="detail-title">{{ order.woNo }} · {{ order.title }}</h3>
         <div class="detail-meta">
-          <span>{{ plotName(order.plot) }}（{{ order.plot }}）</span>
+          <span>{{ plotName(order.plotId) }}（地块 #{{ order.plotId }}）</span>
           <span>作物 {{ order.crop }}</span>
         </div>
         <div class="detail-meta">
           <span>{{ order.type }}</span>
           <span>截止 {{ order.deadline }}</span>
+          <span>负责人 #{{ order.assigneeId }}</span>
+        </div>
+        <div v-if="order.phone" class="detail-meta">
+          <span>联系电话 {{ order.phone }}</span>
         </div>
         <div class="progress-row detail-progress">
           <span>作业进度</span>
@@ -200,14 +228,14 @@ function stepState(index: number): 'done' | 'active' | '' {
         </div>
         <div class="mobile-card">
           <p class="requirement">{{ order.requirement }}</p>
-          <p class="requirement-note">完成后需上传现场照片方可提交验收；工时与农资记录待 P1.4 接入。</p>
+          <p class="requirement-note">现场照片仅本地留存（暂未上传服务端）；工时与农资记录待后续批次接入。</p>
         </div>
       </section>
 
       <section class="mobile-section">
         <div class="mobile-section__head">
           <h3>执行进度</h3>
-          <span class="step-time font-num">{{ checkin?.time ?? '待打卡' }}</span>
+          <span class="step-time font-num">{{ checkin?.checkinTime ?? '待打卡' }}</span>
         </div>
         <div class="mobile-card">
           <div class="timeline">
@@ -237,9 +265,12 @@ function stepState(index: number): 'done' | 'active' | '' {
           <StatusTag text="定位有效" tone="ok" dot />
         </div>
         <div class="mobile-card checkin-card">
-          <div class="checkin-row"><span>打卡时间</span><b class="font-num">{{ checkin.time }}</b></div>
+          <div class="checkin-row"><span>打卡时间</span><b class="font-num">{{ checkin.checkinTime ?? '—' }}</b></div>
           <div class="checkin-row"><span>GPS 坐标</span><b class="font-num">{{ checkin.lat }}, {{ checkin.lng }}</b></div>
-          <div class="checkin-row"><span>距地块中心</span><b class="font-num">{{ checkin.distance }}</b></div>
+          <div class="checkin-row">
+            <span>距地块中心</span>
+            <b class="font-num">{{ checkin.distanceNum }} {{ checkin.distanceUnit ?? '米' }}</b>
+          </div>
         </div>
       </section>
 
@@ -257,10 +288,10 @@ function stepState(index: number): 'done' | 'active' | '' {
             <div v-for="photo in photos" :key="photo.id" class="mobile-list-item photo-row">
               <span class="mobile-icon">图</span>
               <span class="photo-name">{{ photo.name }}</span>
-              <StatusTag text="已上传" tone="ok" />
+              <StatusTag text="本地记录" tone="info" />
             </div>
           </div>
-          <p v-else class="upload-hint">照片用于作业过程留档，提交验收时一并归档。</p>
+          <p v-else class="upload-hint">照片仅保存在本机，暂未上传服务端。</p>
         </div>
       </section>
 
@@ -290,16 +321,25 @@ function stepState(index: number): 'done' | 'active' | '' {
           </button>
 
           <template v-if="order.status === '进行中'">
-            <button class="mobile-btn mobile-btn--ghost mobile-btn--full" type="button" @click="handleCheckin">
-              GPS 打卡
+            <button
+              class="mobile-btn mobile-btn--ghost mobile-btn--full"
+              type="button"
+              :disabled="checking"
+              @click="handleCheckin"
+            >
+              {{ checking ? '定位中…' : 'GPS 打卡' }}
             </button>
             <p class="action-hint">
-              {{ checkin ? `最近打卡：${checkin.time} · ${checkin.distance}` : '到达地块后点击打卡，系统将记录定位与时间' }}
+              {{
+                checkin
+                  ? `最近打卡：${checkin.checkinTime ?? '—'} · 距地块中心 ${checkin.distanceNum ?? '—'} ${checkin.distanceUnit ?? '米'}`
+                  : '到达地块后点击打卡，系统将记录定位与时间'
+              }}
             </p>
             <button class="mobile-btn mobile-btn--full" type="button" @click="submitAcceptance">
               提交验收
             </button>
-            <p class="action-hint">提交前需至少上传 1 张现场照片并登记 1 条工时/农资用量</p>
+            <p class="action-hint">现场照片仅本地留存，未上传服务端</p>
           </template>
 
           <div v-if="order.status === '待验收'" class="status-note">
@@ -321,19 +361,21 @@ function stepState(index: number): 'done' | 'active' | '' {
         </div>
       </section>
 
-      <section v-if="records.length > 0" class="mobile-section">
+      <section v-if="executions.length > 0" class="mobile-section">
         <div class="mobile-section__head">
           <h3>作业记录</h3>
-          <span>{{ records.length }} 条</span>
+          <span>{{ executions.length }} 条</span>
         </div>
         <div class="mobile-card">
-          <div v-for="record in records" :key="record.id" class="mobile-list-item record-row">
+          <div v-for="record in executions" :key="record.id" class="mobile-list-item record-row">
             <span class="mobile-icon">记</span>
             <div class="record-main">
-              <div class="record-title">{{ record.title }}</div>
-              <div class="record-desc">{{ record.desc }}</div>
+              <div class="record-title">{{ record.type }}</div>
+              <div class="record-desc">{{ executionDesc(record) }}</div>
             </div>
-            <span class="record-time font-num">{{ record.time.slice(11) }}</span>
+            <span class="record-time font-num">
+              {{ (record.checkinTime ?? record.createdAt ?? '').slice(11) }}
+            </span>
           </div>
         </div>
       </section>

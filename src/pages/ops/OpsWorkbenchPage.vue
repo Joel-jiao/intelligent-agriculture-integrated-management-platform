@@ -5,21 +5,19 @@ import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { operationLogs, reloadData, sysInfo } from '@/api/store'
-import { formatNumber } from '@/utils/format'
 
 const toast = useToast()
 
-const healthStats = computed(() => [
-  { label: 'CPU 使用率', value: sysInfo.cpu, danger: sysInfo.cpu >= 80 },
-  { label: '内存使用率', value: sysInfo.memory, danger: sysInfo.memory >= 80 },
-  { label: '磁盘使用率', value: sysInfo.disk, danger: sysInfo.disk >= 80 },
-])
+/** 后端 `/system/info` 只有 version + databaseSizeMb，其余健康指标没有数据源 */
+const dbSizeText = computed(() =>
+  typeof sysInfo.dbSize === 'number' && sysInfo.dbSize >= 0 ? `${sysInfo.dbSize} MB` : '—',
+)
 
 const recentLogs = computed(() => operationLogs.slice(0, 5))
 
 async function refresh() {
   await reloadData(['sysInfo', 'operationLogs'])
-  toast.info('已重新拉取系统健康数据')
+  toast.info('已重新拉取系统信息与审计日志')
 }
 </script>
 
@@ -32,30 +30,26 @@ async function refresh() {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="在线用户" :value="sysInfo.onlineUsers" unit="人" />
-      <StatCard label="MQTT 消息累计" :value="formatNumber(sysInfo.mqttMessages)" unit="条" />
-      <StatCard label="接口调用累计" :value="formatNumber(sysInfo.apiCalls)" unit="次" accent />
+      <StatCard label="系统版本" :value="sysInfo.version || '—'" unit="" />
+      <StatCard label="数据库体积" :value="dbSizeText" unit="" />
+      <StatCard label="审计日志总数" :value="operationLogs.length" unit="条" accent />
     </div>
 
     <div class="grid grid--main">
       <div class="stack">
         <section class="card">
           <div class="card__head">
-            <div class="card__title">系统健康统计 <span class="card__sub">{{ sysInfo.env }} · {{ sysInfo.uptime }}</span></div>
-            <span class="tag tag--ok">运行平稳</span>
+            <div class="card__title">系统信息</div>
+            <span class="tag tag--ok">实时</span>
           </div>
-          <div class="card__body health">
-            <div v-for="item in healthStats" :key="item.label" class="health__row">
-              <span class="health__label">{{ item.label }}</span>
-              <div class="progress">
-                <div class="progress__bar" :class="{ 'progress__bar--warn': item.danger }" :style="{ width: `${item.value}%` }" />
-              </div>
-              <b>{{ item.value }}%</b>
+          <div class="card__body">
+            <div class="kv kv--3">
+              <div class="kv__item"><span>系统版本</span><b>{{ sysInfo.version || '—' }}</b></div>
+              <div class="kv__item"><span>数据库体积</span><b>{{ dbSizeText }}</b></div>
+              <div class="kv__item"><span>审计日志</span><b>{{ operationLogs.length }} 条</b></div>
             </div>
-            <div class="kv kv--3" style="margin-top: 4px">
-              <div class="kv__item"><span>部署环境</span><b>{{ sysInfo.env }}</b></div>
-              <div class="kv__item"><span>运行时长</span><b>{{ sysInfo.uptime }}</b></div>
-              <div class="kv__item"><span>在线用户</span><b>{{ sysInfo.onlineUsers }} 人</b></div>
+            <div class="card__sub" style="margin-top: 12px">
+              当前后端仅提供版本与数据库体积；CPU、内存、在线用户等指标尚无采集接口。
             </div>
           </div>
         </section>

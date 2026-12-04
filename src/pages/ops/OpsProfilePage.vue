@@ -53,10 +53,6 @@ async function loadProfile() {
     profile.dutyPhone = text(me.dutyPhone)
     profile.bio = text(me.bio)
     profile.lastLogin = text(me.lastLogin)
-    sessionTimeout.value = String(me.sessionTimeout ?? 720)
-    notify.alarm = me.notifyAlarm ?? true
-    notify.weekly = me.notifyWeekly ?? false
-    notify.sms = me.notifySms ?? true
     profileSnapshot = { ...profile }
     loaded.value = true
   } catch (error) {
@@ -112,13 +108,6 @@ function resetProfile() {
 
 const pwdForm = reactive({ current: '', next: '', confirm: '' })
 const pwdError = ref('')
-/**
- * 双因素认证**未启用**：真正实现需要 TOTP 密钥、登录二段式挑战与恢复码，
- * 属于独立安全专项。这里不做"存了开关但登录不校验"的假功能。
- */
-const twoFactorSupported = false
-const loginGuard = ref(true)
-const sessionTimeout = ref('720')
 
 async function changePassword() {
   pwdError.value = ''
@@ -147,49 +136,6 @@ async function changePassword() {
     pwdError.value = error instanceof ApiError ? error.message : '修改失败，请稍后重试'
     toast.error(pwdError.value)
   }
-}
-
-/** 会话超时真的生效：后端按该值签发令牌有效期，下次登录开始适用 */
-async function saveSession() {
-  const minutes = Number(sessionTimeout.value)
-  if (!Number.isFinite(minutes) || minutes < 5) {
-    toast.error('会话超时时间需不小于 5 分钟')
-    return
-  }
-  try {
-    await updateMyProfile({ sessionTimeout: minutes })
-  } catch (error) {
-    toast.error(`保存失败：${(error as Error).message}`)
-    return
-  }
-  toast.success(`已保存，下次登录后令牌有效期按 ${minutes} 分钟生效（当前会话不受影响）`)
-}
-
-const notify = reactive({
-  alarm: true,
-  backup: true,
-  loginRisk: true,
-  weekly: false,
-  sms: true,
-  channel: '站内 + 邮件',
-})
-
-/**
- * 通知偏好只落三个已有开关列：alarm→notifyAlarm、sms→notifySms、weekly→notifyWeekly。
- * `backup` 与 `channel` 还没有对应列，提示里如实说明，不假装保存。
- */
-async function saveNotify() {
-  try {
-    await updateMyProfile({
-      notifyAlarm: notify.alarm,
-      notifySms: notify.sms,
-      notifyWeekly: notify.weekly,
-    })
-  } catch (error) {
-    toast.error(`保存失败：${(error as Error).message}`)
-    return
-  }
-  toast.warn('告警/短信/周报三项已保存；备份通知与推送渠道暂无对应字段，仅本次会话生效')
 }
 </script>
 
@@ -315,111 +261,22 @@ async function saveNotify() {
             <div class="setting-row">
               <div>
                 <b>双因素认证</b>
-                <div class="setting-row__desc">登录时需输入手机动态口令，可显著降低账号被盗风险</div>
+                <div class="setting-row__desc">需 TOTP 密钥与登录二段式挑战，当前版本未启用</div>
               </div>
-              <label class="switch" :title="twoFactorSupported ? '' : '需 TOTP 挑战码流程，当前版本未启用'">
+              <label class="switch" title="需 TOTP 挑战码流程，当前版本未启用">
                 <input type="checkbox" :checked="false" disabled />
                 <span class="switch__track" />
                 <span>未启用</span>
               </label>
             </div>
-            <div class="setting-row">
-              <div>
-                <b>异地登录提醒</b>
-                <div class="setting-row__desc">检测到非常用 IP 登录时发送站内与短信提醒</div>
-              </div>
-              <label class="switch">
-                <input v-model="loginGuard" type="checkbox" />
-                <span class="switch__track" />
-                <span>{{ loginGuard ? '已开启' : '未开启' }}</span>
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>会话超时时间</b>
-                <div class="setting-row__desc">无操作超过设定时间后自动退出登录</div>
-              </div>
-              <select v-model="sessionTimeout" class="select" style="width: 140px">
-                <option value="15">15 分钟</option>
-                <option value="30">30 分钟</option>
-                <option value="60">60 分钟</option>
-                <option value="120">120 分钟</option>
-                <option value="720">12 小时（默认）</option>
-              </select>
-            </div>
-            <div class="form-foot">
-              <button class="btn btn--primary" type="button" @click="saveSession">保存安全策略</button>
+            <div class="notice" style="margin-top: 14px">
+              <span>异地登录提醒、会话超时等服务端暂未提供对应字段，暂未开放。</span>
             </div>
           </template>
 
           <template v-else>
-            <div class="setting-row">
-              <div>
-                <b>设备与告警通知</b>
-                <div class="setting-row__desc">设备离线、故障与告警升级时推送提醒</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.alarm" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>备份执行结果</b>
-                <div class="setting-row__desc">自动备份成功或失败时接收结果摘要</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.backup" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>登录异常提醒</b>
-                <div class="setting-row__desc">异常登录、连续失败与账号锁定事件</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.loginRisk" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>运维周报摘要</b>
-                <div class="setting-row__desc">每周一 09:00 推送上周系统健康与工单摘要</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.weekly" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>短信通道</b>
-                <div class="setting-row__desc">紧急事件同时通过短信下发至值班手机</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.sms" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="setting-row">
-              <div>
-                <b>通知方式</b>
-                <div class="setting-row__desc">选择接收运维通知的渠道组合</div>
-              </div>
-              <select v-model="notify.channel" class="select" style="width: 160px">
-                <option value="仅站内">仅站内</option>
-                <option value="站内 + 邮件">站内 + 邮件</option>
-                <option value="站内 + 短信">站内 + 短信</option>
-                <option value="站内 + 邮件 + 短信">站内 + 邮件 + 短信</option>
-              </select>
-            </div>
-            <div class="notice notice--brand" style="margin-top: 14px">
-              <span>紧急告警不受通知偏好限制，将始终通过值班电话与短信触达。</span>
-            </div>
-            <div class="form-foot">
-              <button class="btn btn--primary" type="button" @click="saveNotify">保存通知偏好</button>
+            <div class="notice">
+              <span>通知偏好暂无后端字段（`/system/me` 只接受 8 个资料字段），暂未开放。</span>
             </div>
           </template>
         </div>

@@ -28,7 +28,6 @@ const profile = reactive({
   email: '',
   unit: '',
   jurisdiction: '',
-  address: '',
   remark: '',
 })
 
@@ -36,13 +35,8 @@ const profile = reactive({
 const savedProfile = reactive({ ...profile })
 const lastSavedAt = ref('—')
 
-const notify = reactive({
-  sms: false,
-  weekly: false,
-})
-
 watch(
-  () => myProfile,
+  myProfile,
   (row) => {
     // 按需加载完成前容器是空对象，不能用它覆盖用户正在输入的内容
     if (!row || !row.account) return
@@ -52,15 +46,13 @@ watch(
     profile.position = row.position ?? row.role ?? ''
     profile.phone = row.phone ?? ''
     profile.email = row.email ?? ''
-    profile.unit = row.unit ?? ''
-    profile.jurisdiction = row.jurisdiction ?? ''
-    profile.address = row.address ?? ''
-    profile.remark = row.remark ?? ''
-    notify.sms = row.notifySms ?? false
-    notify.weekly = row.notifyWeekly ?? false
+    // 后端 /me 只接受 8 个字段：单位→department、辖区→office、职责→bio
+    profile.unit = row.department ?? ''
+    profile.jurisdiction = row.office ?? ''
+    profile.remark = row.bio ?? ''
     Object.assign(savedProfile, profile)
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 )
 
 const pwd = reactive({
@@ -79,21 +71,20 @@ const statusBadge = computed(() => {
 })
 
 async function saveProfile() {
-  if (!profile.name.trim() || !profile.unit.trim() || !profile.jurisdiction.trim()) {
-    toast.warn('请完善姓名、所属单位与辖区范围')
+  if (!profile.name.trim() || !profile.phone.trim() || !profile.email.trim()) {
+    toast.warn('请完善姓名、联系电话与工作邮箱')
     return
   }
-  // 单位 / 辖区 / 地址 / 备注 / 岗位 均在后端 SELF_EDITABLE 白名单内，走 /me 落库
+  // 仅提交 /me 白名单字段；单位/辖区/职责分别映射 department/office/bio
   try {
     await updateMyProfile({
       name: profile.name.trim(),
       position: profile.position.trim(),
       phone: profile.phone.trim(),
       email: profile.email.trim(),
-      unit: profile.unit.trim(),
-      jurisdiction: profile.jurisdiction.trim(),
-      address: profile.address.trim(),
-      remark: profile.remark.trim(),
+      department: profile.unit.trim(),
+      office: profile.jurisdiction.trim(),
+      bio: profile.remark.trim(),
     })
   } catch (error) {
     toast.error(`保存失败：${(error as Error).message}`)
@@ -112,16 +103,6 @@ async function saveProfile() {
 function resetProfile() {
   Object.assign(profile, savedProfile)
   toast.info('已还原为上次保存的监管人员资料')
-}
-
-async function saveNotify() {
-  try {
-    await updateMyProfile({ notifySms: notify.sms, notifyWeekly: notify.weekly })
-  } catch (error) {
-    toast.error(`保存失败：${(error as Error).message}`)
-    return
-  }
-  toast.success(`通知偏好已保存：预警短信${notify.sms ? '开启' : '关闭'}，监管周报${notify.weekly ? '开启' : '关闭'}`)
 }
 
 async function changePassword() {
@@ -207,10 +188,6 @@ async function changePassword() {
                 <input v-model="profile.jurisdiction" class="input" />
               </div>
               <div class="field span-2">
-                <span class="field__label">办公地址</span>
-                <input v-model="profile.address" class="input" />
-              </div>
-              <div class="field span-2">
                 <span class="field__label">监管职责说明</span>
                 <textarea v-model="profile.remark" class="textarea" />
               </div>
@@ -227,35 +204,9 @@ async function changePassword() {
         <section class="card">
           <div class="card__head">
             <div class="card__title">通知偏好</div>
-            <span class="tag tag--brand">即时生效</span>
           </div>
           <div class="card__body">
-            <div class="pref-row">
-              <div>
-                <div class="pref-row__title">预警短信</div>
-                <div class="pref-row__desc">高危预警发生时通过短信推送至绑定手机号</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.sms" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="pref-row">
-              <div>
-                <div class="pref-row__title">监管周报</div>
-                <div class="pref-row__desc">每周一推送辖区质量、溯源与预警处置摘要</div>
-              </div>
-              <label class="switch">
-                <input v-model="notify.weekly" type="checkbox" />
-                <span class="switch__track" />
-              </label>
-            </div>
-            <div class="notice notice--brand" style="margin-top: 14px">
-              <span v-if="!profile.phone">尚未填写联系电话，开启短信通知前请先补充手机号。</span>
-              <span v-else-if="notify.sms">短信通道已绑定 {{ profile.phone }}，修改联系电话后需重新验证。</span>
-              <span v-else>已关闭预警短信，不会向 {{ profile.phone }} 推送任何通知。</span>
-            </div>
-            <button class="btn btn--primary btn--full" type="button" style="margin-top: 14px" @click="saveNotify">保存通知偏好</button>
+            <div class="notice">通知偏好暂无后端字段（`/system/me` 只接受 8 个资料字段），暂未开放。</div>
           </div>
         </section>
 

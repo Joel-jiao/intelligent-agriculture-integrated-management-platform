@@ -1,33 +1,64 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
-import { dictTypes as seedDictTypes } from '@/api/store'
+import {
+  createDictItem,
+  createResource,
+  deleteDictItem,
+  fetchDictItems,
+  updateDictItem,
+} from '@/api/endpoints'
+import { dictTypes, reloadData } from '@/api/store'
 import type { DictItem, DictType } from '@/data/types'
 
 const toast = useToast()
-const { createRow, patchRow } = useResourceWrite()
 
-const dictTypes = ref<DictType[]>(cloneDictTypes())
+/** 类型来自 store；字典项独立加载（后端 dict-items 按 dictId 关联） */
+const typeList = computed(() => dictTypes)
+const items = ref<DictItem[]>([])
+const itemsLoading = ref(false)
 
-/** 本地编辑副本：字典数据来自后端 /api/v1/system/dicts */
-function cloneDictTypes(): DictType[] {
-  return JSON.parse(JSON.stringify(seedDictTypes)) as DictType[]
-}
-
-const activeId = ref(dictTypes.value[0]?.id ?? '')
+const activeId = ref('')
 const keyword = ref('')
 
-const currentType = computed(() => dictTypes.value.find((item) => item.id === activeId.value) ?? dictTypes.value[0])
+watch(
+  dictTypes,
+  (list) => {
+    if (!list.some((item) => item.id === activeId.value)) activeId.value = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+
+const currentType = computed(
+  () => typeList.value.find((item) => item.id === activeId.value) ?? typeList.value[0],
+)
+
+async function loadItems() {
+  itemsLoading.value = true
+  try {
+    items.value = await fetchDictItems()
+  } catch (error) {
+    toast.error(`字典项加载失败：${(error as Error).message}`)
+  } finally {
+    itemsLoading.value = false
+  }
+}
+
+onMounted(loadItems)
+
+function itemsOf(typeId?: string): DictItem[] {
+  return items.value.filter((item) => item.dictId === typeId)
+}
+
 const filteredItems = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  const list = currentType.value?.items ?? []
+  const list = itemsOf(currentType.value?.id)
   if (!kw) return list
-  return list.filter((item) => item.code.toLowerCase().includes(kw) || item.name.includes(kw) || item.note.includes(kw))
+  return list.filter(
+    (item) => item.itemCode.toLowerCase().includes(kw) || item.itemLabel.toLowerCase().includes(kw),
+  )
 })
 
 watch(activeId, () => {
@@ -40,65 +71,46 @@ function selectType(id: string) {
 
 const itemOpen = ref(false)
 const editingId = ref<string | null>(null)
-const itemForm = reactive<{ code: string; name: string; sort: number; status: '启用' | '停用'; note: string }>({
-  code: '',
-  name: '',
-  sort: 1,
-  status: '启用',
-  note: '',
+const itemForm = reactive<{ itemCode: string; itemLabel: string; sortNo: number }>({
+  itemCode: '',
+  itemLabel: '',
+  sortNo: 1,
 })
 
 function openItem(item?: DictItem) {
   editingId.value = item?.id ?? null
-  itemForm.code = item?.code ?? ''
-  itemForm.name = item?.name ?? ''
-  itemForm.sort = item?.sort ?? (currentType.value?.items.length ?? 0) + 1
-  itemForm.status = item?.status ?? '启用'
-  itemForm.note = item?.note ?? ''
+  itemForm.itemCode = item?.itemCode ?? ''
+  itemForm.itemLabel = item?.itemLabel ?? ''
+  itemForm.sortNo = item?.sortNo ?? itemsOf(currentType.value?.id).length + 1
   itemOpen.value = true
 }
 
 async function saveItem() {
   const type = currentType.value
   if (!type) return
-  if (!itemForm.code.trim() || !itemForm.name.trim()) {
+  if (!itemForm.itemCode.trim() || !itemForm.itemLabel.trim()) {
     toast.error('字典编码与名称不能为空')
     return
   }
   const payload = {
-    code: itemForm.code.trim().toUpperCase(),
-    name: itemForm.name.trim(),
-    sort: itemForm.sort,
-    status: itemForm.status,
-    note: itemForm.note.trim() || '—',
+    dictId: Number(type.id),
+    itemCode: itemForm.itemCode.trim().toUpperCase(),
+    itemLabel: itemForm.itemLabel.trim(),
+    sortNo: Number(itemForm.sortNo) || 1,
   }
-  const editing = editingId.value
-  const nextItems: DictItem[] = editing
-    ? type.items.map((item) => (item.id === editing ? { ...item, ...payload } : item))
-    : [...type.items, { id: `${type.code}-${type.items.length + 1}`, ...payload }]
-  const ok = await patchRow(
-    ENDPOINTS.dictTypes,
-    type.id,
-    { items: nextItems },
-    [dictTypes.value, seedDictTypes],
-    { success: editing ? `字典项「${payload.name}」已更新` : `字典项「${payload.name}」已新增` },
-  )
-  if (!ok) return
+  try {
+    if (editingId.value) {
+      await updateDictItem(editingId.value, payload)
+    } else {
+      await createDictItem(payload)
+    }
+    await loadItems()
+  } catch (error) {
+    toast.error(`字典项保存失败：${(error as Error).message}`)
+    return
+  }
+  toast.success(editingId.value ? `字典项「${payload.itemLabel}」已更新` : `字典项「${payload.itemLabel}」已新增`)
   itemOpen.value = false
-}
-
-async function toggleItem(item: DictItem) {
-  const type = currentType.value
-  if (!type) return
-  const next = item.status === '启用' ? '停用' : '启用'
-  const nextItems = type.items.map((row) => (row.id === item.id ? { ...row, status: next } : row))
-  await patchRow(
-    ENDPOINTS.dictTypes,
-    type.id,
-    { items: nextItems },
-    [dictTypes.value, seedDictTypes],
-    { success: `字典项「${item.name}」已${next}` },
-  )
 }
 
 const deleteTarget = ref<DictItem | null>(null)
@@ -110,18 +122,16 @@ const deleteOpen = computed({
 })
 
 async function confirmDelete() {
-  const type = currentType.value
   const target = deleteTarget.value
-  if (!type || !target) return
-  const nextItems = type.items.filter((item) => item.id !== target.id)
-  const ok = await patchRow(
-    ENDPOINTS.dictTypes,
-    type.id,
-    { items: nextItems },
-    [dictTypes.value, seedDictTypes],
-    { success: `字典项「${target.name}」已删除` },
-  )
-  if (!ok) return
+  if (!target) return
+  try {
+    await deleteDictItem(target.id)
+    await loadItems()
+  } catch (error) {
+    toast.error(`删除失败：${(error as Error).message}`)
+    return
+  }
+  toast.success(`字典项「${target.itemLabel}」已删除`)
   deleteTarget.value = null
 }
 
@@ -142,20 +152,26 @@ async function createType() {
     toast.error('字典类型名称与标识不能为空')
     return
   }
-  if (dictTypes.value.some((item) => item.code === code)) {
+  if (typeList.value.some((item) => item.code === code)) {
     toast.error(`字典标识 ${code} 已存在`)
     return
   }
-  const id = `DT-${String(dictTypes.value.length + 1).padStart(2, '0')}`
-  const created: DictType = { id, code, name, desc: typeForm.desc.trim() || '未填写说明', items: [] }
-  const saved = await createRow(ENDPOINTS.dictTypes, created, [dictTypes.value, seedDictTypes], {
-    success: `字典类型「${name}」已创建，请添加字典项`,
-    local: created,
-    position: 'append',
-  })
-  if (!saved) return
-  activeId.value = id
+  let created: DictType
+  try {
+    created = await createResource<DictType>('/system/dict-types', {
+      code,
+      name,
+      desc: typeForm.desc.trim() || '未填写说明',
+    })
+    await reloadData(['dictTypes'])
+    await loadItems()
+  } catch (error) {
+    toast.error(`字典类型创建失败：${(error as Error).message}`)
+    return
+  }
+  activeId.value = created.id === undefined || created.id === null ? '' : String(created.id)
   typeOpen.value = false
+  toast.success(`字典类型「${name}」已创建，请添加字典项`)
 }
 </script>
 
@@ -171,11 +187,11 @@ async function createType() {
     <div class="grid grid--sidebar">
       <section class="card">
         <div class="card__head">
-          <div class="card__title">字典类型 <span class="card__sub">{{ dictTypes.length }} 类</span></div>
+          <div class="card__title">字典类型 <span class="card__sub">{{ typeList.length }} 类</span></div>
         </div>
         <div class="card__body type-list">
           <button
-            v-for="type in dictTypes"
+            v-for="type in typeList"
             :key="type.id"
             class="type-item"
             :class="{ 'type-item--active': type.id === activeId }"
@@ -184,7 +200,7 @@ async function createType() {
           >
             <span class="type-item__top">
               <b>{{ type.name }}</b>
-              <span class="tag" :class="type.id === activeId ? 'tag--brand' : ''">{{ type.items.length }} 项</span>
+              <span class="tag" :class="type.id === activeId ? 'tag--brand' : ''">{{ itemsOf(type.id).length }} 项</span>
             </span>
             <code>{{ type.code }}</code>
             <small>{{ type.desc }}</small>
@@ -196,7 +212,7 @@ async function createType() {
         <div class="card__head">
           <div class="card__title">
             {{ currentType?.name }}
-            <span class="card__sub">{{ currentType?.code }} · {{ currentType?.items.length ?? 0 }} 个字典项</span>
+            <span class="card__sub">{{ currentType?.code }} · {{ itemsOf(currentType?.id).length }} 个字典项</span>
           </div>
           <button class="btn btn--sm btn--primary" type="button" @click="openItem()">新增字典项</button>
         </div>
@@ -208,10 +224,10 @@ async function createType() {
           <div class="toolbar">
             <div class="field" style="flex: 1; min-width: 200px">
               <span class="field__label">搜索字典项</span>
-              <input v-model="keyword" class="input" placeholder="按编码 / 名称 / 备注搜索" />
+              <input v-model="keyword" class="input" placeholder="按编码 / 名称搜索" />
             </div>
             <div class="toolbar__spacer" />
-            <span class="tag tag--brand" style="margin-top: 18px">启用以 {{ currentType?.items.filter((item) => item.status === '启用').length ?? 0 }} 项</span>
+            <span class="tag tag--brand" style="margin-top: 18px">共 {{ itemsOf(currentType?.id).length }} 项</span>
           </div>
 
           <div class="table-wrap">
@@ -221,29 +237,24 @@ async function createType() {
                   <th>编码</th>
                   <th>名称</th>
                   <th>排序</th>
-                  <th>状态</th>
-                  <th>备注</th>
                   <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="item in filteredItems" :key="item.id">
-                  <td class="cell-strong num">{{ item.code }}</td>
-                  <td>{{ item.name }}</td>
-                  <td class="num">{{ item.sort }}</td>
-                  <td><StatusTag :text="item.status" :tone="item.status === '启用' ? 'ok' : 'mute'" dot /></td>
-                  <td class="cell-muted">{{ item.note }}</td>
+                  <td class="cell-strong num">{{ item.itemCode }}</td>
+                  <td>{{ item.itemLabel }}</td>
+                  <td class="num">{{ item.sortNo }}</td>
                   <td>
                     <div class="table-actions">
                       <button class="link-action" type="button" @click="openItem(item)">编辑</button>
-                      <button class="link-action" type="button" @click="toggleItem(item)">{{ item.status === '启用' ? '停用' : '启用' }}</button>
                       <button class="link-action link-action--danger" type="button" @click="deleteTarget = item">删除</button>
                     </div>
                   </td>
                 </tr>
                 <tr v-if="filteredItems.length === 0">
-                  <td colspan="6">
-                    <div class="empty"><span class="empty__mark">空</span>{{ currentType?.items.length ? '没有匹配的字典项' : '该字典类型暂无字典项' }}</div>
+                  <td colspan="4">
+                    <div class="empty"><span class="empty__mark">空</span>{{ itemsOf(currentType?.id).length ? '没有匹配的字典项' : '该字典类型暂无字典项' }}</div>
                   </td>
                 </tr>
               </tbody>
@@ -257,26 +268,15 @@ async function createType() {
       <div class="form-grid">
         <label class="field">
           <span class="field__label">字典编码</span>
-          <input v-model="itemForm.code" class="input" placeholder="英文大写，如 VEG" />
+          <input v-model="itemForm.itemCode" class="input" placeholder="英文大写，如 VEG" />
         </label>
         <label class="field">
           <span class="field__label">显示名称</span>
-          <input v-model="itemForm.name" class="input" placeholder="如：蔬菜类" />
+          <input v-model="itemForm.itemLabel" class="input" placeholder="如：蔬菜类" />
         </label>
         <label class="field">
           <span class="field__label">排序值</span>
-          <input v-model.number="itemForm.sort" class="input" type="number" min="1" max="999" />
-        </label>
-        <label class="field">
-          <span class="field__label">状态</span>
-          <select v-model="itemForm.status" class="select">
-            <option value="启用">启用</option>
-            <option value="停用">停用</option>
-          </select>
-        </label>
-        <label class="field span-2">
-          <span class="field__label">备注</span>
-          <textarea v-model="itemForm.note" class="textarea" placeholder="说明该枚举的适用范围" />
+          <input v-model.number="itemForm.sortNo" class="input" type="number" min="1" max="999" />
         </label>
       </div>
       <template #footer>
@@ -308,13 +308,12 @@ async function createType() {
 
     <AppModal v-model="deleteOpen" title="删除字典项">
       <div class="notice notice--danger">
-        <span>删除字典项「{{ deleteTarget?.name }}」可能影响正在使用该枚举的历史数据展示，请确认无业务引用。</span>
+        <span>删除字典项「{{ deleteTarget?.itemLabel }}」可能影响正在使用该枚举的历史数据展示，请确认无业务引用。</span>
       </div>
       <div class="kv" style="margin-top: 14px">
-        <div class="kv__item"><span>字典编码</span><b>{{ deleteTarget?.code }}</b></div>
+        <div class="kv__item"><span>字典编码</span><b>{{ deleteTarget?.itemCode }}</b></div>
         <div class="kv__item"><span>所属类型</span><b>{{ currentType?.name }}</b></div>
-        <div class="kv__item"><span>状态</span><b>{{ deleteTarget?.status }}</b></div>
-        <div class="kv__item"><span>备注</span><b>{{ deleteTarget?.note }}</b></div>
+        <div class="kv__item"><span>排序</span><b>{{ deleteTarget?.sortNo }}</b></div>
       </div>
       <template #footer>
         <button class="btn" type="button" @click="deleteTarget = null">取消</button>

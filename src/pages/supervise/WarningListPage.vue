@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
@@ -8,6 +8,7 @@ import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
 import { supWarnings } from '@/api/store'
+import { reloadData } from '@/api/store'
 import type { SupWarning } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
 
@@ -16,21 +17,29 @@ type WarningStatus = SupWarning['status']
 
 const toast = useToast()
 const { patchRow } = useResourceWrite()
-const warnings = reactive<SupWarning[]>(supWarnings.map((item) => ({ ...item })))
+/** 直接由 store 派生；路由 afterEach 异步填充后自动出现 */
+const warnings = computed(() => supWarnings)
+
+function warningNo(row: SupWarning): string {
+  return row.no ?? row.id
+}
 
 const typeFilter = ref('')
 const levelFilter = ref('')
 const statusFilter = ref('')
 const keyword = ref('')
 
-const pendingCount = computed(() => warnings.filter((item) => item.status === '待处理').length)
-const handlingCount = computed(() => warnings.filter((item) => item.status === '处理中').length)
-const closedCount = computed(() => warnings.filter((item) => item.status === '已办结').length)
-const highCount = computed(() => warnings.filter((item) => item.level === '高').length)
+/** 类型后端为自由文本，筛选选项从数据生成 */
+const typeOptions = computed(() => Array.from(new Set(warnings.value.map((item) => item.type).filter(Boolean))))
+
+const pendingCount = computed(() => warnings.value.filter((item) => item.status === '待处理').length)
+const handlingCount = computed(() => warnings.value.filter((item) => item.status === '处理中').length)
+const closedCount = computed(() => warnings.value.filter((item) => item.status === '已办结').length)
+const highCount = computed(() => warnings.value.filter((item) => item.level === '高').length)
 
 const filteredRows = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  return warnings.filter((item) => {
+  return warnings.value.filter((item) => {
     const matchType = !typeFilter.value || item.type === typeFilter.value
     const matchLevel = !levelFilter.value || item.level === levelFilter.value
     const matchStatus = !statusFilter.value || item.status === statusFilter.value
@@ -42,12 +51,11 @@ const filteredRows = computed(() => {
 
 const detailOpen = ref(false)
 const selectedId = ref('')
-const selected = computed(() => warnings.find((item) => item.id === selectedId.value) ?? null)
+const selected = computed(() => warnings.value.find((item) => item.id === selectedId.value) ?? null)
 
 const handleOpen = ref(false)
 const handleId = ref('')
-const handleComment = ref('')
-const handleTarget = computed(() => warnings.find((item) => item.id === handleId.value) ?? null)
+const handleTarget = computed(() => warnings.value.find((item) => item.id === handleId.value) ?? null)
 
 function openDetail(row: SupWarning) {
   selectedId.value = row.id
@@ -56,7 +64,6 @@ function openDetail(row: SupWarning) {
 
 function openHandle(row: SupWarning) {
   handleId.value = row.id
-  handleComment.value = ''
   handleOpen.value = true
 }
 
@@ -70,20 +77,16 @@ function handleFromDetail() {
 async function submitHandle(next: WarningStatus) {
   const target = handleTarget.value
   if (!target) return
-  const comment = handleComment.value.trim()
-  if (!comment) {
-    toast.warn('请填写处置意见后再提交')
-    return
-  }
   const ok = await patchRow(
     ENDPOINTS.supWarnings,
     target.id,
     { status: next },
-    [warnings, supWarnings],
-    { success: `预警 ${target.id} 已${next === '已办结' ? '办结' : '转入处理中'}` },
+    [supWarnings],
+    { success: `预警 ${warningNo(target)} 已${next === '已办结' ? '办结' : '转入处理中'}` },
   )
   if (!ok) return
   handleOpen.value = false
+  void reloadData(['supWarnings'])
 }
 
 function resetFilters() {
@@ -96,7 +99,7 @@ function resetFilters() {
 
 function exportCsv() {
   const rows = filteredRows.value.map((item) => [
-    item.id,
+    warningNo(item),
     item.title,
     item.type,
     item.entity,
@@ -155,10 +158,7 @@ function statusTone(status: string): Tone {
             <span class="field__label">类型</span>
             <select v-model="typeFilter" class="select" style="width: 130px">
               <option value="">全部类型</option>
-              <option value="质量异常">质量异常</option>
-              <option value="农事违规">农事违规</option>
-              <option value="设备告警">设备告警</option>
-              <option value="台账缺失">台账缺失</option>
+              <option v-for="item in typeOptions" :key="item" :value="item">{{ item }}</option>
             </select>
           </div>
           <div class="field field--inline">
@@ -226,7 +226,7 @@ function statusTone(status: string): Tone {
       </div>
     </section>
 
-    <AppModal v-model="handleOpen" :title="`预警处置 · ${handleTarget?.id ?? ''}`">
+    <AppModal v-model="handleOpen" :title="`预警处置 · ${handleTarget ? warningNo(handleTarget) : ''}`">
       <template v-if="handleTarget">
         <div class="kv" style="margin-bottom: 14px">
           <div class="kv__item"><span>预警内容</span><b>{{ handleTarget.title }}</b></div>
@@ -235,15 +235,7 @@ function statusTone(status: string): Tone {
           <div class="kv__item"><span>当前状态</span><b>{{ handleTarget.status }}</b></div>
         </div>
         <div class="notice notice--warn" style="margin-bottom: 14px">
-          处置意见将记入监管台账，办结后预警不可再次退回待处理状态，请确认处置措施已落实。
-        </div>
-        <div class="field">
-          <span class="field__label">处置意见</span>
-          <textarea
-            v-model="handleComment"
-            class="textarea"
-            placeholder="请填写现场核查情况、整改要求与处置结果"
-          />
+          处置意见栏暂无后端字段，当前版本只更新状态；办结后不可退回待处理。
         </div>
       </template>
       <template #footer>
@@ -256,7 +248,7 @@ function statusTone(status: string): Tone {
     <AppModal v-model="detailOpen" title="预警详情" size="lg">
       <template v-if="selected">
         <div class="kv kv--3">
-          <div class="kv__item"><span>预警编号</span><b>{{ selected.id }}</b></div>
+          <div class="kv__item"><span>预警编号</span><b>{{ warningNo(selected) }}</b></div>
           <div class="kv__item"><span>预警类型</span><b>{{ selected.type }}</b></div>
           <div class="kv__item"><span>预警等级</span><b>{{ selected.level }}</b></div>
           <div class="kv__item span-2"><span>预警内容</span><b>{{ selected.title }}</b></div>

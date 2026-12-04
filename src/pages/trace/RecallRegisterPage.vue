@@ -1,20 +1,25 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
+import { ENDPOINTS, createResource } from '@/api/endpoints'
 import { batches, recalls, reloadData } from '@/api/store'
 import type { RecallRecord } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
-const { createRow, patchRow } = useResourceWrite()
+const { patchRow } = useResourceWrite()
 
-const rows = ref<RecallRecord[]>(recalls.map((item) => ({ ...item })))
+/** 直接由 store 派生 */
+const rows = computed(() => recalls)
+
+function batchNoOf(batchId: string): string {
+  return batches.find((item) => item.id === batchId)?.batchNo ?? `批次#${batchId}`
+}
 
 const statusFilter = ref('全部')
 const levelFilter = ref('全部')
@@ -37,14 +42,24 @@ const recoveryRate = computed(() =>
 
 const createOpen = ref(false)
 const form = reactive({
-  batchNo: batches[0]?.batchNo ?? '',
+  batchId: batches[0]?.id ?? '',
   reason: '',
   level: '二级',
+  affected: 0,
 })
-const selectedBatch = computed(() => batches.find((item) => item.batchNo === form.batchNo))
+const selectedBatch = computed(() => batches.find((item) => item.id === form.batchId))
 
 const detailOpen = ref(false)
 const selected = ref<RecallRecord | null>(null)
+
+// 批次数据异步到达后再补默认值
+watch(
+  batches,
+  (list) => {
+    if (!form.batchId && list.length > 0) form.batchId = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
 
 function levelTone(level: RecallRecord['level']): 'danger' | 'warn' {
   return level === '一级' ? 'danger' : 'warn'
@@ -67,7 +82,7 @@ function openDetail(row: RecallRecord) {
 }
 
 async function createRecall() {
-  if (!form.batchNo) {
+  if (!form.batchId) {
     toast.error('请选择召回批次')
     return
   }
@@ -75,57 +90,47 @@ async function createRecall() {
     toast.error('请填写召回原因')
     return
   }
-  if (rows.value.some((item) => item.batchNo === form.batchNo && item.status !== '已完成')) {
+  if (rows.value.some((item) => item.batchId === form.batchId && item.status !== '已完成')) {
     toast.error('该批次已存在进行中的召回记录')
     return
   }
   const batch = selectedBatch.value
-  // 主键由服务端发号（IdService 的 RC- 号段）；受影响数量取该批次赋码数，而不是重量
   const payload = {
-    batchNo: form.batchNo,
+    batchId: Number(form.batchId),
     crop: batch?.crop ?? '未知作物',
     reason: form.reason.trim(),
     level: (form.level === '一级' ? '一级' : '二级') as '一级' | '二级',
     createdAt: nowDateTime(),
-    affected: batch?.qrCount ?? 0,
+    affected: Number(form.affected) || 0,
     recovered: 0,
     status: '通知中' as const,
   }
-  const created: RecallRecord = { id: '', ...payload }
-  const saved = await createRow<RecallRecord>(ENDPOINTS.recalls, payload, [rows.value, recalls], {
-    success: `批次 ${form.batchNo} 召回登记已创建`,
-    local: created,
-    position: 'prepend',
-  })
-  if (!saved) return
+  try {
+    await createResource<RecallRecord>(ENDPOINTS.recalls, payload)
+    await reloadData(['recalls', 'batches'])
+  } catch (error) {
+    toast.error(`召回登记失败：${(error as Error).message}`)
+    return
+  }
   createOpen.value = false
   form.reason = ''
-  // 后端在同一次请求里已把批次置「已召回」、把该批次单品码置「已作废」
-  const cascaded = saved as unknown as { cascadedBatch?: boolean; cascadedCodes?: number }
-  toast.warn(
-    `已冻结：批次状态 → 已召回${cascaded.cascadedBatch ? '' : '（原本已是召回状态）'}，` +
-      `${cascaded.cascadedCodes ?? 0} 枚单品码 → 已作废`,
-  )
-  void reloadData(['batches'])
-}
-
-function sendNotice(row: RecallRecord) {
-  toast.warn(`召回通知通道尚未接入，未真正发出通知（批次 ${row.batchNo}，${formatNumber(row.affected)} 件）`)
+  toast.warn('召回已登记：批次状态已置「已召回」，该批次全部单品码已被服务端级联作废')
 }
 
 async function completeRecall(row: RecallRecord) {
-  await patchRow(
+  const ok = await patchRow(
     ENDPOINTS.recalls,
     row.id,
     { recovered: row.affected, status: '已完成' },
-    [rows.value, recalls],
-    { success: `批次 ${row.batchNo} 召回已完成，回收率 100%` },
+    [recalls],
+    { success: `批次 ${batchNoOf(row.batchId)} 召回已完成，回收率 100%` },
   )
+  if (ok) void reloadData(['recalls'])
 }
 
 function exportCsv() {
   const data = filtered.value.map((row) => [
-    row.batchNo,
+    batchNoOf(row.batchId),
     row.crop,
     row.reason,
     row.level,
@@ -208,7 +213,7 @@ function exportCsv() {
           </thead>
           <tbody>
             <tr v-for="row in filtered" :key="row.id">
-              <td class="num cell-strong">{{ row.batchNo }}</td>
+              <td class="num cell-strong">{{ batchNoOf(row.batchId) }}</td>
               <td>{{ row.crop }}</td>
               <td style="max-width: 300px; white-space: normal">{{ row.reason }}</td>
               <td><span class="tag" :class="`tag--${levelTone(row.level)}`">{{ row.level }}</span></td>
@@ -231,14 +236,6 @@ function exportCsv() {
               <td>
                 <div class="table-actions">
                   <button class="link-action" type="button" @click="openDetail(row)">详情</button>
-                  <button
-                    v-if="row.status !== '已完成'"
-                    class="link-action"
-                    type="button"
-                    @click="sendNotice(row)"
-                  >
-                    发送通知
-                  </button>
                   <button
                     v-if="row.status !== '已完成'"
                     class="link-action"
@@ -267,8 +264,8 @@ function exportCsv() {
       <div class="form-grid">
         <label class="field">
           <span class="field__label">召回批次</span>
-          <select v-model="form.batchNo" class="select">
-            <option v-for="batch in batches" :key="batch.id" :value="batch.batchNo">
+          <select v-model="form.batchId" class="select">
+            <option v-for="batch in batches" :key="batch.id" :value="batch.id">
               {{ batch.batchNo }} · {{ batch.crop }} {{ batch.variety }}
             </option>
           </select>
@@ -284,9 +281,13 @@ function exportCsv() {
           <div class="kv kv--3">
             <div class="kv__item"><span>作物 / 品种</span><b>{{ selectedBatch.crop }} / {{ selectedBatch.variety }}</b></div>
             <div class="kv__item"><span>采收日期</span><b>{{ selectedBatch.harvestedAt }}</b></div>
-            <div class="kv__item"><span>受影响数量</span><b>{{ formatNumber(selectedBatch.weight) }} 件</b></div>
+            <div class="kv__item"><span>批次状态</span><b>{{ selectedBatch.status }}</b></div>
           </div>
         </div>
+        <label class="field">
+          <span class="field__label">受影响数量（件）</span>
+          <input v-model.number="form.affected" class="input" type="number" min="0" step="1" />
+        </label>
         <label class="field span-2">
           <span class="field__label">召回原因</span>
           <textarea
@@ -296,7 +297,9 @@ function exportCsv() {
           />
         </label>
         <div class="field span-2">
-          <div class="notice notice--warn">提交后将向销售终端发送召回通知，并自动建立回收进度台账。</div>
+          <div class="notice notice--warn">
+            提交后服务端会把该批次置「已召回」并级联作废全部单品码；通知渠道尚未接入，请线下同步销售终端。
+          </div>
         </div>
       </div>
       <div class="form-foot">
@@ -308,7 +311,7 @@ function exportCsv() {
     <AppModal v-model="detailOpen" title="召回详情" size="lg">
       <div v-if="selected">
         <div class="row row--between" style="margin-bottom: 14px">
-          <div class="num" style="font-size: 15px; font-weight: 700">{{ selected.batchNo }}</div>
+          <div class="num" style="font-size: 15px; font-weight: 700">{{ batchNoOf(selected.batchId) }}</div>
           <div class="row" style="gap: 6px">
             <span class="tag" :class="`tag--${levelTone(selected.level)}`">{{ selected.level }}</span>
             <StatusTag :text="selected.status" :tone="statusTone(selected.status)" dot />
@@ -344,14 +347,6 @@ function exportCsv() {
       </div>
       <div class="form-foot">
         <button class="btn" type="button" @click="detailOpen = false">关闭</button>
-        <button
-          v-if="selected && selected.status !== '已完成'"
-          class="btn"
-          type="button"
-          @click="selected && sendNotice(selected)"
-        >
-          发送召回通知
-        </button>
         <button
           v-if="selected && selected.status !== '已完成'"
           class="btn btn--primary"

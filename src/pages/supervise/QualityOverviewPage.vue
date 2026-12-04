@@ -6,7 +6,7 @@ import LineChart from '@/components/ui/LineChart.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { inspections } from '@/api/store'
+import { batches, inspections } from '@/api/store'
 import type { InspectReport } from '@/data/types'
 import { buildCsv, downloadText, monthOffset } from '@/utils/format'
 
@@ -80,6 +80,10 @@ const resultFilter = ref('')
 
 const cropOptions = computed(() => Array.from(new Set(inspections.map((item) => item.crop))))
 
+function batchNoOf(batchId: string): string {
+  return batches.find((item) => item.id === batchId)?.batchNo ?? `批次#${batchId}`
+}
+
 const filteredInspections = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return inspections.filter((item) => {
@@ -87,7 +91,7 @@ const filteredInspections = computed(() => {
     const matchResult = !resultFilter.value || item.result === resultFilter.value
     const matchKeyword =
       !kw ||
-      [item.batchNo, item.crop, item.reportNo, item.agency].some((value) => value.toLowerCase().includes(kw))
+      [batchNoOf(item.batchId), item.crop, item.reportNo, item.agency].some((value) => value.toLowerCase().includes(kw))
     return matchCrop && matchResult && matchKeyword
   })
 })
@@ -109,7 +113,7 @@ function resetFilters() {
 
 function exportCsv() {
   const rows = filteredInspections.value.map((item) => [
-    item.batchNo,
+    batchNoOf(item.batchId),
     item.crop,
     item.agency,
     item.testedAt,
@@ -250,7 +254,7 @@ function resultTone(result: string): 'ok' | 'danger' {
             </thead>
             <tbody>
               <tr v-for="item in filteredInspections" :key="item.id">
-                <td class="cell-strong num">{{ item.batchNo }}</td>
+                <td class="cell-strong num">{{ batchNoOf(item.batchId) }}</td>
                 <td>{{ item.crop }}</td>
                 <td>{{ item.agency }}</td>
                 <td class="num">{{ item.testedAt }}</td>
@@ -271,7 +275,7 @@ function resultTone(result: string): 'ok' | 'danger' {
       <template v-if="detail">
         <div class="kv kv--3" style="margin-bottom: 16px">
           <div class="kv__item"><span>报告编号</span><b>{{ detail.reportNo }}</b></div>
-          <div class="kv__item"><span>批次号</span><b>{{ detail.batchNo }}</b></div>
+          <div class="kv__item"><span>批次号</span><b>{{ batchNoOf(detail.batchId) }}</b></div>
           <div class="kv__item"><span>作物</span><b>{{ detail.crop }}</b></div>
           <div class="kv__item"><span>检测机构</span><b>{{ detail.agency }}</b></div>
           <div class="kv__item"><span>检测日期</span><b>{{ detail.testedAt }}</b></div>

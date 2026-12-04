@@ -13,7 +13,7 @@ import { buildCsv, downloadText, today } from '@/utils/format'
 const toast = useToast()
 const todayKey = today()
 
-const rows = ref<LogRecord[]>(operationLogs.map((item) => ({ ...item })))
+const rows = computed(() => operationLogs)
 const moduleFilter = ref('')
 const resultFilter = ref('')
 const keyword = ref('')
@@ -84,7 +84,7 @@ function auditDetail(log: LogRecord | null): string {
       <StatCard label="今日操作" :value="todayLogs.length" unit="次" />
       <StatCard label="成功操作" :value="todaySuccess" unit="次" note="指令执行与数据写入正常" />
       <StatCard label="失败操作" :value="todayFail" unit="次" />
-      <StatCard label="审计留存" :value="180" unit="天" note="满足等保合规要求" accent />
+      <StatCard label="日志总数" :value="rows.length" unit="条" note="当前审计表累计记录" accent />
     </div>
 
     <section class="card">

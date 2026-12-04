@@ -5,8 +5,8 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import QrCode from '@/components/ui/QrCode.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { generateTraceCodes } from '@/api/endpoints'
-import { batches } from '@/api/store'
+import { generateTraceCodes, updateResource } from '@/api/endpoints'
+import { batches, reloadData } from '@/api/store'
 import type { TraceBatch } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
@@ -16,23 +16,18 @@ const route = useRoute()
 interface GeneratedCode {
   seq: number
   code: string
-  batchNo: string
   status: '待打印'
 }
 
 const pendingBatches = computed(() => batches.filter((item) => item.status === '待赋码'))
 const codedBatches = computed(() => batches.filter((item) => item.status === '已赋码'))
 
-const initialBatchNo = typeof route.query.batch === 'string' ? route.query.batch : ''
-const requestedBatch = pendingBatches.value.find((item) => item.batchNo === initialBatchNo)
-const selectedNo = ref(requestedBatch?.batchNo ?? (pendingBatches.value[0]?.batchNo ?? ''))
-const selectedBatch = computed(() => pendingBatches.value.find((item) => item.batchNo === selectedNo.value))
+const selectedId = ref(typeof route.query.batch === 'string' ? route.query.batch : '')
+const selectedBatch = computed(() => pendingBatches.value.find((item) => item.id === selectedId.value))
 
 /**
- * 当前展示的批次。
- *
- * 生成成功后后端会把批次状态改成「已赋码」，它随即从 pendingBatches 里消失，
- * 如果直接绑 selectedBatch，刚生成完的结果区就会整块变空。这里保留一份快照兜底。
+ * 赋码成功后后端会把批次改成「已赋码」，它随即从 pendingBatches 消失。
+ * 用快照兜底，避免结果区整块变空。
  */
 const snapshot = ref<TraceBatch | null>(null)
 const currentBatch = computed(() => selectedBatch.value ?? snapshot.value)
@@ -43,11 +38,8 @@ const generating = ref(false)
 const progress = ref(0)
 const results = ref<GeneratedCode[]>([])
 
-const maxQuantity = computed(() => {
-  const batch = currentBatch.value
-  if (!batch) return 0
-  return Math.max(0, Math.min(50, batch.weight - batch.qrCount))
-})
+/** 单次赋码上限（现场打印限制） */
+const maxQuantity = 50
 
 const previewCode = computed(() => results.value[0]?.code ?? '')
 
@@ -62,24 +54,30 @@ function stopTimer() {
 
 onBeforeUnmount(stopTimer)
 
-watch(selectedNo, () => {
+// 路由数据异步填充：没有选中项时默认第一个待赋码批次
+watch(
+  pendingBatches,
+  (list) => {
+    if (!list.some((item) => item.id === selectedId.value) && !snapshot.value) {
+      selectedId.value = list[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+watch(selectedId, () => {
   stopTimer()
   generating.value = false
   progress.value = 0
   results.value = []
-  if (quantity.value > maxQuantity.value) quantity.value = Math.max(1, maxQuantity.value)
-})
-
-watch(maxQuantity, (value) => {
-  if (quantity.value > value) quantity.value = Math.max(1, value)
+  snapshot.value = null
 })
 
 /**
- * 赋码改为真实落库：POST /trace/batches/{batchNo}/codes。
+ * 赋码：POST /trace/codes/assign（batchId + count）。
  *
- * 之前是前端拼 `${batchNo}-0001` 再走一个假进度条——码只存在于这一页，
- * 刷新即丢、批次 qrCount 不动、扫任意码都查不到东西。
- * 现在服务端按批次内最大 seq 继续发号（保证唯一），并同步累加 qrCount。
+ * 后端没有「批次赋码数」列，因此不再用 weight - qrCount 计算剩余量；
+ * 赋码完成后由前端把批次状态从「待赋码」推进到「已赋码」。
  */
 async function generate() {
   const batch = currentBatch.value
@@ -92,8 +90,8 @@ async function generate() {
     toast.error('生成数量需大于 0')
     return
   }
-  if (total > maxQuantity.value) {
-    toast.error(`单次最多生成 ${maxQuantity.value} 枚溯源码`)
+  if (total > maxQuantity) {
+    toast.error(`单次最多生成 ${maxQuantity} 枚溯源码`)
     return
   }
   stopTimer()
@@ -101,18 +99,20 @@ async function generate() {
   progress.value = 10
   results.value = []
   try {
-    const created = await generateTraceCodes(batch.batchNo, total)
+    const created = await generateTraceCodes(batch.id, total)
     progress.value = 100
     results.value = created.map((item) => ({
-      seq: item.seq,
-      code: item.code,
-      batchNo: item.batchNo,
+      seq: item.seq ?? 0,
+      code: item.code ?? '',
       status: '待打印' as const,
     }))
-    // 批次统计与本地集合同步，避免"码生成了、批次还是待赋码"
-    batch.qrCount = batch.qrCount + total
-    batch.status = '已赋码'
-    snapshot.value = { ...batch }
+    try {
+      await updateResource('/trace/batches', batch.id, { status: '已赋码' })
+    } catch (error) {
+      toast.error(`批次状态更新失败：${(error as Error).message}`)
+    }
+    snapshot.value = { ...batch, status: '已赋码' }
+    await reloadData(['batches'])
     toast.success(`批次 ${batch.batchNo} 已生成 ${total} 枚溯源码并入库`)
   } catch (error) {
     progress.value = 0
@@ -128,7 +128,7 @@ function downloadAll() {
     return
   }
   const batchNo = currentBatch.value?.batchNo ?? 'unknown'
-  const data = results.value.map((item) => [item.seq, item.code, item.batchNo, item.status])
+  const data = results.value.map((item) => [item.seq, item.code, batchNo, item.status])
   downloadText(
     `溯源码_${batchNo}_${today()}.csv`,
     buildCsv(['序号', '溯源码', '批次号', '状态'], data),
@@ -186,9 +186,9 @@ function exportCodes() {
           <div class="form-grid">
             <label class="field span-2">
               <span class="field__label">选择批次（仅显示待赋码批次）</span>
-              <select v-model="selectedNo" class="select" :disabled="pendingBatches.length === 0 || generating">
+              <select v-model="selectedId" class="select" :disabled="pendingBatches.length === 0 || generating">
                 <option v-if="pendingBatches.length === 0" value="">暂无待赋码批次</option>
-                <option v-for="batch in pendingBatches" :key="batch.id" :value="batch.batchNo">
+                <option v-for="batch in pendingBatches" :key="batch.id" :value="batch.id">
                   {{ batch.batchNo }} · {{ batch.crop }} {{ batch.variety }} · {{ formatNumber(batch.weight) }} kg
                 </option>
               </select>
@@ -199,8 +199,7 @@ function exportCodes() {
                 <div class="kv__item"><span>批次号</span><b>{{ currentBatch.batchNo }}</b></div>
                 <div class="kv__item"><span>作物 / 品种</span><b>{{ currentBatch.crop }} / {{ currentBatch.variety }}</b></div>
                 <div class="kv__item"><span>采收重量</span><b>{{ formatNumber(currentBatch.weight) }} kg</b></div>
-                <div class="kv__item"><span>已赋码</span><b>{{ formatNumber(currentBatch.qrCount) }} 枚</b></div>
-                <div class="kv__item"><span>剩余可赋码</span><b>{{ formatNumber(maxQuantity) }} 枚</b></div>
+                <div class="kv__item"><span>单次上限</span><b>{{ maxQuantity }} 枚</b></div>
                 <div class="kv__item"><span>当前状态</span><b>{{ currentBatch.status }}</b></div>
               </div>
             </div>
@@ -284,7 +283,7 @@ function exportCodes() {
             <QrCode :text="item.code" :size="58" />
             <div class="qr-item__info">
               <b class="num">{{ item.code }}</b>
-              <span>{{ item.batchNo }}</span>
+              <span>{{ currentBatch?.batchNo ?? '—' }}</span>
               <div class="row" style="gap: 6px">
                 <span class="tag">#{{ item.seq }}</span>
                 <StatusTag text="待打印" tone="info" />

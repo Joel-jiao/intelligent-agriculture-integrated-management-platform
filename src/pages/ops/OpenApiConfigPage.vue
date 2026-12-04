@@ -6,14 +6,14 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { openApis, sysInfo } from '@/api/store'
+import { openApis } from '@/api/store'
 import type { OpenApi } from '@/data/types'
-import { buildCsv, downloadText, formatNumber, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const { createRow, patchRow, removeRow } = useResourceWrite()
 
-const rows = ref<OpenApi[]>(openApis.map((item) => ({ ...item })))
+const rows = computed(() => openApis)
 const keyword = ref('')
 
 const filtered = computed(() => {
@@ -23,7 +23,6 @@ const filtered = computed(() => {
 })
 
 const enabledCount = computed(() => rows.value.filter((item) => item.enabled).length)
-const totalCalls = computed(() => rows.value.reduce((sum, item) => sum + item.calls, 0))
 
 function copyText(text: string, label: string) {
   const clipboard = navigator.clipboard
@@ -120,7 +119,6 @@ async function createApi() {
     method: addForm.method,
     target: addForm.target.trim(),
     enabled: true,
-    calls: 0,
     updatedAt: nowDateTime(),
   }
   const local: OpenApi = { id: '', key: '', ...payload }
@@ -152,8 +150,8 @@ async function confirmDelete() {
 }
 
 function exportApis() {
-  const list = filtered.value.map((item) => [item.name, item.path, item.method, item.target, item.enabled ? '启用' : '停用', item.calls, item.updatedAt, item.key])
-  downloadText('第三方接口清单_20261106.csv', buildCsv(['名称', '路径', '方法', '对接目标', '状态', '调用次数', '更新时间', '密钥'], list))
+  const list = filtered.value.map((item) => [item.no ?? item.id, item.name, item.path, item.method, item.target, item.enabled ? '启用' : '停用', item.updatedAt])
+  downloadText('第三方接口清单_20261106.csv', buildCsv(['编号', '名称', '路径', '方法', '对接目标', '状态', '更新时间'], list))
   toast.success(`已导出 ${list.length} 条接口配置`)
 }
 </script>
@@ -170,7 +168,7 @@ function exportApis() {
     <div class="stat-grid">
       <StatCard label="接口总数" :value="rows.length" unit="个" />
       <StatCard label="已启用" :value="enabledCount" unit="个" note="停用接口不对外响应" />
-      <StatCard label="接口调用累计" :value="formatNumber(sysInfo.apiCalls)" unit="次" accent />
+      <StatCard label="停用接口" :value="rows.length - enabledCount" unit="个" note="不对外响应" accent />
     </div>
 
     <section class="card">
@@ -182,7 +180,7 @@ function exportApis() {
           </div>
           <button class="btn btn--sm" type="button" style="margin-top: 18px" @click="keyword = ''">重置</button>
           <div class="toolbar__spacer" />
-          <span class="tag tag--brand" style="margin-top: 18px">累计调用 {{ formatNumber(totalCalls) }} 次</span>
+          <span class="tag tag--brand" style="margin-top: 18px">已启用 {{ enabledCount }} 个</span>
         </div>
 
         <div class="table-wrap">
@@ -194,7 +192,6 @@ function exportApis() {
                 <th>方法</th>
                 <th>对接目标</th>
                 <th>状态</th>
-                <th>调用次数</th>
                 <th>更新时间</th>
                 <th>操作</th>
               </tr>
@@ -214,7 +211,6 @@ function exportApis() {
                     <span class="switch__text">{{ api.enabled ? '启用' : '停用' }}</span>
                   </label>
                 </td>
-                <td class="num">{{ formatNumber(api.calls) }}</td>
                 <td class="num">{{ api.updatedAt }}</td>
                 <td>
                   <div class="table-actions">
@@ -323,7 +319,7 @@ function exportApis() {
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>接口名称</span><b>{{ deleteTarget?.name }}</b></div>
         <div class="kv__item"><span>请求路径</span><b class="num">{{ deleteTarget?.path }}</b></div>
-        <div class="kv__item"><span>累计调用</span><b>{{ formatNumber(deleteTarget?.calls ?? 0) }} 次</b></div>
+        <div class="kv__item"><span>状态</span><b>{{ deleteTarget?.enabled ? '启用' : '停用' }}</b></div>
         <div class="kv__item"><span>状态</span><b>{{ deleteTarget?.enabled ? '启用' : '停用' }}</b></div>
       </div>
       <template #footer>

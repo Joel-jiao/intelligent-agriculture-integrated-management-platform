@@ -4,17 +4,17 @@ import { useRouter } from 'vue-router'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useToast } from '@/composables/useToast'
-import { park, plots, sysInfo, users } from '@/api/store'
+import { myProfile, park, plots, sysInfo } from '@/api/store'
 
 const auth = useAuth()
 const session = auth.session('app')
 // 路由守卫保证进入时已登录，当前用户来自后端登录态
 const profile = computed(() => session.value)
-const accountUser = computed(() => users.find((item) => item.account === profile.value?.account))
 const router = useRouter()
 const toast = useToast()
 
-const plotCount = computed(() => plots.filter((item) => item.manager === profile.value?.name).length)
+// 农户无权读用户列表（/system/users 需要 users 模块），地块已由后端按 plotScope 过滤
+const plotCount = computed(() => plots.length)
 
 interface NavRow {
   label: string
@@ -116,9 +116,9 @@ function confirmLogout() {
       <div class="detail-row"><span>姓名</span><b>{{ profile?.name ?? '—' }}</b></div>
       <div class="detail-row"><span>角色</span><b>{{ profile?.role ?? '—' }}</b></div>
       <div class="detail-row"><span>登录账号</span><b class="font-num">{{ profile?.account ?? '—' }}</b></div>
-      <div class="detail-row"><span>联系电话</span><b class="font-num">{{ accountUser?.phone ?? '—' }}</b></div>
-      <div class="detail-row"><span>负责地块</span><b>{{ accountUser?.plotScope ?? '—' }}</b></div>
-      <div class="detail-row"><span>最近登录</span><b class="font-num">{{ accountUser?.lastLogin ?? '—' }}</b></div>
+      <div class="detail-row"><span>联系电话</span><b class="font-num">{{ myProfile.phone ?? '—' }}</b></div>
+      <div class="detail-row"><span>负责地块</span><b>{{ myProfile.plotScope ?? '—' }}</b></div>
+      <div class="detail-row"><span>最近登录</span><b class="font-num">{{ myProfile.lastLogin ?? '—' }}</b></div>
       <template #footer>
         <button class="mobile-btn mobile-btn--ghost" type="button" @click="accountOpen = false">关闭</button>
       </template>

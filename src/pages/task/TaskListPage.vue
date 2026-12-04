@@ -2,14 +2,15 @@
 import { computed, ref } from 'vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { plotName, workOrders as seedOrders, reloadData } from '@/api/store'
+import { plotName, reloadData, workOrders } from '@/api/store'
 import type { WorkOrder, WorkStatus } from '@/data/types'
 import { today } from '@/utils/format'
 
 type TabKey = 'all' | WorkStatus
 
 const toast = useToast()
-const orders = ref<WorkOrder[]>(seedOrders.map((item) => ({ ...item })))
+// store 容器由路由 afterEach 异步填充，必须用 computed 读取（setup 快照会拿到空数组）
+const orders = computed(() => workOrders)
 const activeTab = ref<TabKey>('all')
 
 const tabs: Array<{ key: TabKey; label: string }> = [
@@ -44,12 +45,7 @@ function priorityClass(priority: WorkOrder['priority']): string {
   return 'tag--info'
 }
 
-/**
- * 刷新任务列表。
- *
- * 之前只弹「已刷新，数据更新至最新时刻」，实际一个请求都没发；
- * 农户接单后状态变化也看不到。现在真的从服务端重拉并回填本地副本。
- */
+/** 刷新任务列表：从服务端重拉（数据隔离由后端 DataScopeService 完成） */
 async function refresh() {
   try {
     await reloadData(['workOrders'])
@@ -57,7 +53,6 @@ async function refresh() {
     toast.error(`刷新失败：${(error as Error).message}`)
     return
   }
-  orders.value = seedOrders.map((item) => ({ ...item }))
   toast.success(`任务列表已刷新，共 ${orders.value.length} 项`)
 }
 </script>
@@ -94,17 +89,17 @@ async function refresh() {
         :to="`/app/tasks/${order.id}`"
       >
         <div class="mobile-task__top">
-          <span class="mobile-task__title">{{ order.title }}</span>
+          <span class="mobile-task__title">{{ order.woNo }} · {{ order.title }}</span>
           <StatusTag :text="order.status" :tone="statusTone(order.status)" dot />
         </div>
         <div class="mobile-task__meta">
-          <span>{{ plotName(order.plot) }}</span>
+          <span>{{ plotName(order.plotId) }}</span>
           <span>截止 {{ order.deadline }}</span>
         </div>
         <div class="task-foot">
           <span class="tag" :class="priorityClass(order.priority)">优先级 {{ order.priority }}</span>
           <span class="tag tag--outline">{{ order.type }}</span>
-          <span class="task-owner">{{ order.assignee }}</span>
+          <span class="task-owner">负责人 #{{ order.assigneeId }}</span>
         </div>
         <div class="progress-row">
           <span class="progress-label">作业进度</span>

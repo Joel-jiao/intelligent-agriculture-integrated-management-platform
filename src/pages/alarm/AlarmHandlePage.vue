@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
@@ -8,27 +8,16 @@ import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { alarms, plotName } from '@/api/store'
+import { alarms, devices, myProfile, plotName } from '@/api/store'
 import type { Alarm, AlarmLevel, AlarmStatus } from '@/data/types'
-import { buildCsv, downloadText, today } from '@/utils/format'
-
-interface AlarmRow extends Alarm {
-  started: boolean
-  remark: string
-}
+import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
 const { session } = useAuth()
 const { patchRow } = useResourceWrite()
-const operatorName = computed(() => session('admin').value?.name ?? '')
 
-const alarmRows = reactive<AlarmRow[]>(
-  alarms.map((item) => ({
-    ...item,
-    started: item.status === '处置中',
-    remark: item.status === '已归档' ? '现场已恢复，告警闭环归档。' : '',
-  })),
-)
+/** 直接由 store 派生；路由 afterEach 异步填充后自动出现 */
+const alarmRows = computed(() => alarms)
 
 const tab = ref<'current' | 'history'>('current')
 const levelFilter = ref('全部')
@@ -39,8 +28,23 @@ const dateFilter = ref('')
 const levelOptions = ['全部', '紧急', '重要', '一般']
 const statusOptions = ['全部', '待确认', '处置中', '已归档']
 
-const currentRows = computed(() => alarmRows.filter((item) => item.status !== '已归档'))
-const historyRows = computed(() => alarmRows.filter((item) => item.status === '已归档'))
+const currentRows = computed(() => alarmRows.value.filter((item) => item.status !== '已归档'))
+const historyRows = computed(() => alarmRows.value.filter((item) => item.status === '已归档'))
+
+function alarmNo(row: Alarm): string {
+  return row.no ?? row.id
+}
+
+function deviceLabel(deviceId?: string): string {
+  if (!deviceId) return '—'
+  return devices.find((item) => item.id === deviceId)?.name ?? `设备#${deviceId}`
+}
+
+function handlerLabel(row: Alarm): string {
+  if (!row.handlerId) return '—'
+  if (myProfile.id && row.handlerId === myProfile.id) return session('admin').value?.name ?? '本人'
+  return `用户#${row.handlerId}`
+}
 
 const filtered = computed(() => {
   const source = tab.value === 'current' ? currentRows.value : historyRows.value
@@ -48,25 +52,23 @@ const filtered = computed(() => {
   return source.filter((row) => {
     const matchLevel = levelFilter.value === '全部' || row.level === levelFilter.value
     const matchStatus = statusFilter.value === '全部' || row.status === statusFilter.value
-    const matchDate = !dateFilter.value || row.createdAt.slice(0, 10) === dateFilter.value
+    const matchDate = !dateFilter.value || (row.createdAt ?? '').slice(0, 10) === dateFilter.value
     const matchKeyword =
       !text ||
-      [row.id, row.title, row.source, row.plot, plotName(row.plot), row.device].some((value) =>
-        value.toLowerCase().includes(text),
-      )
+      [alarmNo(row), row.title, row.source, row.plotId ?? '', plotName(row.plotId ?? ''), deviceLabel(row.deviceId)]
+        .some((value) => value.toLowerCase().includes(text))
     return matchLevel && matchStatus && matchDate && matchKeyword
   })
 })
 
 const urgentCount = computed(() => currentRows.value.filter((item) => item.level === '紧急').length)
 const importantCount = computed(() => currentRows.value.filter((item) => item.level === '重要').length)
-const waitingCount = computed(() => alarmRows.filter((item) => item.status === '待确认').length)
-const archivedCount = computed(() => alarmRows.filter((item) => item.status === '已归档').length)
+const waitingCount = computed(() => alarmRows.value.filter((item) => item.status === '待确认').length)
+const archivedCount = computed(() => alarmRows.value.filter((item) => item.status === '已归档').length)
 
 const detailOpen = ref(false)
 const selectedId = ref('')
-const selected = computed(() => alarmRows.find((item) => item.id === selectedId.value))
-const remarkDraft = ref('')
+const selected = computed(() => alarmRows.value.find((item) => item.id === selectedId.value))
 
 function levelTone(level: AlarmLevel): 'danger' | 'warn' | 'info' {
   if (level === '紧急') return 'danger'
@@ -80,67 +82,40 @@ function statusTone(status: AlarmStatus): 'warn' | 'brand' | 'ok' {
   return 'ok'
 }
 
-function openDetail(row: AlarmRow) {
+function openDetail(row: Alarm) {
   selectedId.value = row.id
-  remarkDraft.value = row.remark
   detailOpen.value = true
 }
 
-function saveRemark() {
-  if (!selected.value) return
-  selected.value.remark = remarkDraft.value.trim()
-  toast.warn('处置备注暂未持久化（告警表缺少备注列），仅在本次会话保留')
+/** 处置人取当前登录账号（/system/me），后端列为 handlerId */
+function handlerPatch(): Record<string, number> {
+  const id = Number(myProfile.id ?? 0)
+  return id > 0 ? { handlerId: id } : {}
 }
 
 async function confirmAlarm() {
   const row = selected.value
   if (!row) return
-  const handler = operatorName.value || row.handler
-  const ok = await patchRow(
+  await patchRow(
     ENDPOINTS.alarms,
     row.id,
-    { status: '处置中', handler },
-    [alarmRows, alarms],
-    { success: `告警 ${row.id} 已确认，转入处置中` },
+    { status: '处置中', ...handlerPatch() },
+    [alarms],
+    { success: `告警 ${alarmNo(row)} 已确认，转入处置中` },
   )
-  if (!ok) return
-  row.started = false
-  row.handler = handler
-  row.remark = remarkDraft.value.trim() || '已确认告警，转入现场处置。'
-}
-
-async function startAlarm() {
-  const row = selected.value
-  if (!row) return
-  const handler = operatorName.value || row.handler
-  const ok = await patchRow(
-    ENDPOINTS.alarms,
-    row.id,
-    { status: '处置中', handler },
-    [alarmRows, alarms],
-    { success: `告警 ${row.id} 已开始处置，处置人${handler}` },
-  )
-  if (!ok) return
-  row.started = true
-  row.handler = handler
-  row.remark = remarkDraft.value.trim() || '已开始现场处置，等待设备恢复。'
 }
 
 async function archiveAlarm() {
   const row = selected.value
   if (!row) return
-  const handler = operatorName.value || row.handler
   const ok = await patchRow(
     ENDPOINTS.alarms,
     row.id,
-    { status: '已归档', handler },
-    [alarmRows, alarms],
-    { success: `告警 ${row.id} 已归档，闭环完成` },
+    { status: '已归档', ...handlerPatch() },
+    [alarms],
+    { success: `告警 ${alarmNo(row)} 已归档，闭环完成` },
   )
-  if (!ok) return
-  row.started = true
-  row.remark = remarkDraft.value.trim() || row.remark
-  detailOpen.value = false
+  if (ok) detailOpen.value = false
 }
 
 function resetFilters() {
@@ -153,20 +128,21 @@ function resetFilters() {
 
 function exportCsv() {
   const data = filtered.value.map((row) => [
-    row.id,
+    alarmNo(row),
     row.level,
     row.title,
     row.source,
-    plotName(row.plot),
+    plotName(row.plotId ?? ''),
+    deviceLabel(row.deviceId),
     row.createdAt,
     row.status,
-    row.handler,
-    row.value,
-    row.threshold,
+    handlerLabel(row),
+    row.valueNum ?? '',
+    row.thresholdNum ?? '',
   ])
   downloadText(
     `告警处理_${today()}.csv`,
-    buildCsv(['告警编号', '级别', '标题', '来源', '地块', '发生时间', '状态', '处置人', '当前值', '阈值'], data),
+    buildCsv(['告警编号', '级别', '标题', '来源', '地块', '设备', '发生时间', '状态', '处置人', '当前值', '阈值'], data),
   )
   toast.success(`已导出 ${data.length} 条告警记录`)
 }
@@ -256,13 +232,13 @@ function exportCsv() {
               <td><span class="tag" :class="`tag--${levelTone(row.level)}`">{{ row.level }}</span></td>
               <td>
                 <div class="cell-strong">{{ row.title }}</div>
-                <div class="cell-muted" style="font-size: 10.5px">{{ row.id }} · {{ row.device }}</div>
+                <div class="cell-muted" style="font-size: 10.5px">{{ alarmNo(row) }} · {{ deviceLabel(row.deviceId) }}</div>
               </td>
               <td>{{ row.source }}</td>
-              <td>{{ plotName(row.plot) }}<span class="cell-muted">（{{ row.plot }}）</span></td>
+              <td>{{ plotName(row.plotId ?? '') }}<span class="cell-muted">（{{ row.plotId ?? '—' }}）</span></td>
               <td class="num">{{ row.createdAt }}</td>
               <td><StatusTag :text="row.status" :tone="statusTone(row.status)" dot /></td>
-              <td>{{ row.handler }}</td>
+              <td>{{ handlerLabel(row) }}</td>
               <td>
                 <button class="link-action" type="button" @click="openDetail(row)">
                   {{ row.status === '已归档' ? '查看' : '处理' }}
@@ -287,7 +263,7 @@ function exportCsv() {
         <div class="row row--between" style="margin-bottom: 14px; align-items: flex-start">
           <div>
             <div style="font-size: 15px; font-weight: 700">{{ selected.title }}</div>
-            <div class="cell-muted" style="font-size: 11.5px">{{ selected.id }} · {{ selected.source }} · {{ selected.createdAt }}</div>
+            <div class="cell-muted" style="font-size: 11.5px">{{ alarmNo(selected) }} · {{ selected.source }} · {{ selected.createdAt }}</div>
           </div>
           <div class="row" style="gap: 6px">
             <span class="tag" :class="`tag--${levelTone(selected.level)}`">{{ selected.level }}</span>
@@ -298,21 +274,21 @@ function exportCsv() {
         <div class="alarm-compare">
           <div class="alarm-compare__item">
             <span>当前值</span>
-            <b>{{ selected.value }}</b>
+            <b>{{ formatNumber(selected.valueNum ?? 0) }}</b>
           </div>
           <div class="alarm-compare__arrow">对比</div>
           <div class="alarm-compare__item alarm-compare__item--threshold">
             <span>告警阈值</span>
-            <b>{{ selected.threshold }}</b>
+            <b>{{ formatNumber(selected.thresholdNum ?? 0) }}</b>
           </div>
         </div>
 
         <div class="kv kv--3" style="margin-top: 16px">
           <div class="kv__item"><span>来源</span><b>{{ selected.source }}</b></div>
-          <div class="kv__item"><span>关联设备</span><b>{{ selected.device }}</b></div>
-          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plot) }}</b></div>
+          <div class="kv__item"><span>关联设备</span><b>{{ deviceLabel(selected.deviceId) }}</b></div>
+          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plotId ?? '') }}</b></div>
           <div class="kv__item"><span>发生时间</span><b>{{ selected.createdAt }}</b></div>
-          <div class="kv__item"><span>处置人</span><b>{{ selected.handler }}</b></div>
+          <div class="kv__item"><span>处置人</span><b>{{ handlerLabel(selected) }}</b></div>
           <div class="kv__item"><span>当前状态</span><b>{{ selected.status }}</b></div>
         </div>
 
@@ -320,7 +296,7 @@ function exportCsv() {
         <div class="timeline">
           <div class="timeline__item timeline__item--done">
             <div class="timeline__title">告警触发</div>
-            <div class="timeline__desc">{{ selected.value }}，触发规则「{{ selected.threshold }}」</div>
+            <div class="timeline__desc">{{ formatNumber(selected.valueNum ?? 0) }}，触发阈值「{{ formatNumber(selected.thresholdNum ?? 0) }}」</div>
           </div>
           <div
             class="timeline__item"
@@ -330,23 +306,22 @@ function exportCsv() {
             }"
           >
             <div class="timeline__title">确认告警</div>
-            <div class="timeline__desc">{{ selected.status === '待确认' ? '等待管理员确认' : `已由 ${selected.handler} 确认` }}</div>
-          </div>
-          <div
-            class="timeline__item"
-            :class="{
-              'timeline__item--done': selected.started || selected.status === '已归档',
-              'timeline__item--active': selected.status === '处置中' && !selected.started,
-            }"
-          >
-            <div class="timeline__title">开始处置</div>
-            <div class="timeline__desc">{{ selected.started ? '现场处置已开始' : '等待开始现场处置' }}</div>
+            <div class="timeline__desc">{{ selected.status === '待确认' ? '等待管理员确认' : `已由 ${handlerLabel(selected)} 确认` }}</div>
           </div>
           <div
             class="timeline__item"
             :class="{
               'timeline__item--done': selected.status === '已归档',
-              'timeline__item--active': selected.status === '处置中' && selected.started,
+              'timeline__item--active': selected.status === '处置中',
+            }"
+          >
+            <div class="timeline__title">现场处置</div>
+            <div class="timeline__desc">{{ selected.status === '已归档' ? '现场处置已完成' : '处置中，完成后归档' }}</div>
+          </div>
+          <div
+            class="timeline__item"
+            :class="{
+              'timeline__item--done': selected.status === '已归档',
             }"
           >
             <div class="timeline__title">归档闭环</div>
@@ -354,24 +329,12 @@ function exportCsv() {
           </div>
         </div>
 
-        <label class="field" style="margin-top: 16px">
-          <span class="field__label">处置备注</span>
-          <textarea
-            v-model="remarkDraft"
-            class="textarea"
-            placeholder="记录现场排查过程、处理措施与结果"
-            :disabled="selected.status === '已归档'"
-          />
-        </label>
-        <div class="notice notice--brand" style="margin-top: 10px">
+        <div class="notice notice--brand" style="margin-top: 16px">
           已归档告警保留完整处置记录，可在历史告警中查询。
         </div>
       </div>
       <div class="form-foot">
         <button class="btn" type="button" @click="detailOpen = false">关闭</button>
-        <button v-if="selected && selected.status !== '已归档'" class="btn" type="button" @click="saveRemark">
-          保存备注
-        </button>
         <button
           v-if="selected && selected.status === '待确认'"
           class="btn btn--primary"
@@ -381,15 +344,7 @@ function exportCsv() {
           确认告警
         </button>
         <button
-          v-if="selected && selected.status === '处置中' && !selected.started"
-          class="btn btn--primary"
-          type="button"
-          @click="startAlarm"
-        >
-          开始处置
-        </button>
-        <button
-          v-if="selected && selected.status === '处置中' && selected.started"
+          v-if="selected && selected.status === '处置中'"
           class="btn btn--primary"
           type="button"
           @click="archiveAlarm"

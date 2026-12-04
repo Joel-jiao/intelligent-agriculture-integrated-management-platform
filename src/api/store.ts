@@ -29,6 +29,7 @@ import {
   fetchLoginLogs,
   fetchMaterials,
   fetchMessages,
+  fetchMyFarmerPlots,
   fetchMyProfile,
   fetchOpenApis,
   fetchOperationLogs,
@@ -45,8 +46,10 @@ import {
   fetchUsers,
   fetchVideoReplays,
   fetchWaterElectric,
+  fetchWorkOrderExecutions,
   fetchWorkOrders,
 } from './endpoints'
+import type { LoginSessionRow } from './endpoints'
 import type {
   Alarm,
   Device,
@@ -73,6 +76,7 @@ import type {
   TraceTimelineItem,
   WaterElectric,
   WorkOrder,
+  WorkOrderExecution,
 } from '@/data/types'
 
 export type BackendStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -164,7 +168,7 @@ export const inspections: InspectReport[] = reactive<InspectReport[]>([])
 export const recalls: RecallRecord[] = reactive<RecallRecord[]>([])
 export const users: SysUser[] = reactive<SysUser[]>([])
 export const roles: Role[] = reactive<Role[]>([])
-export const loginLogs: LogRecord[] = reactive<LogRecord[]>([])
+export const loginLogs: LoginSessionRow[] = reactive<LoginSessionRow[]>([])
 /**
  * 本人用户档案（`GET /system/me`）。
  *
@@ -179,7 +183,12 @@ export const supWarnings: SupWarning[] = reactive<SupWarning[]>([])
 export const messages: MessageItem[] = reactive<MessageItem[]>([])
 export const traceTimeline: TraceTimelineItem[] = reactive<TraceTimelineItem[]>([])
 export const pesticideLedger: PesticideLedgerRow[] = reactive<PesticideLedgerRow[]>([])
+/** 管理端审核用全量申报（`/farm/farmer-plots`，需要 FARM 权限） */
 export const farmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
+/** 农户本人申报（`/farmer/plots`，登录农户仅见本人） */
+export const myFarmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
+/** 工单执行记录（GPS 打卡等；按 workOrderId 过滤） */
+export const workOrderExecutions: WorkOrderExecution[] = reactive<WorkOrderExecution[]>([])
 export const dictTypes: DictType[] = reactive<DictType[]>([])
 
 /* ---------- 页面级明细记录：结构由使用页面声明，数据同样只来自后端 ---------- */
@@ -242,6 +251,8 @@ function clearAll() {
   fillArray(traceTimeline, [])
   fillArray(pesticideLedger, [])
   fillArray(farmerPlots, [])
+  fillArray(myFarmerPlots, [])
+  fillArray(workOrderExecutions, [])
   fillArray(dictTypes, [])
   fillArray(envLabels, [])
   fillArray(controlLogs, [])
@@ -293,6 +304,8 @@ export type DataKey =
   | 'traceTimeline'
   | 'pesticideLedger'
   | 'farmerPlots'
+  | 'myFarmerPlots'
+  | 'workOrderExecutions'
   | 'dictTypes'
   | 'controlLogs'
   | 'linkageStrategies'
@@ -337,7 +350,7 @@ const loaders: Record<DataKey, Loader> = {
   recalls: { load: fetchRecalls, fill: (d) => fillArray(recalls, d as RecallRecord[]) },
   users: { load: fetchUsers, fill: (d) => fillArray(users, d as SysUser[]) },
   roles: { load: fetchRoles, fill: (d) => fillArray(roles, d as Role[]) },
-  loginLogs: { load: fetchLoginLogs, fill: (d) => fillArray(loginLogs, d as LogRecord[]) },
+  loginLogs: { load: fetchLoginLogs, fill: (d) => fillArray(loginLogs, d as LoginSessionRow[]) },
   myProfile: { load: fetchMyProfile, fill: (d) => fillObjectIfPresent(myProfile, d as SysUser) },
   operationLogs: { load: fetchOperationLogs, fill: (d) => fillArray(operationLogs, d as LogRecord[]) },
   openApis: { load: fetchOpenApis, fill: (d) => fillArray(openApis, d as OpenApi[]) },
@@ -351,6 +364,15 @@ const loaders: Record<DataKey, Loader> = {
   },
   /* 农户地块申报：审核走 PATCH /farm/farmer-plots/{id} */
   farmerPlots: { load: fetchFarmerPlots, fill: (d) => fillArray(farmerPlots, d as FarmerPlot[]) },
+  /* 农户本人申报：只读 /farmer/plots，避免 app 门户读全量审核列表 403 */
+  myFarmerPlots: {
+    load: fetchMyFarmerPlots,
+    fill: (d) => fillArray(myFarmerPlots, d as FarmerPlot[]),
+  },
+  workOrderExecutions: {
+    load: fetchWorkOrderExecutions,
+    fill: (d) => fillArray(workOrderExecutions, d as WorkOrderExecution[]),
+  },
   dictTypes: { load: fetchDictTypes, fill: (d) => fillArray(dictTypes, d as DictType[]) },
 
   /* 页面级明细记录（结构由页面声明，这里只做搬运） */

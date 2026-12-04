@@ -82,15 +82,31 @@ export interface Alarm {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  /** 告警编号（alarms.no） */
+  no?: string
   level: AlarmLevel
   title: string
   source: string
-  device: string
-  plot: string
+  /** 关联设备（alarms.deviceId） */
+  deviceId?: string
+  /** 关联地块（alarms.plotId） */
+  plotId?: string
   createdAt: string
   status: AlarmStatus
+  /** 当前值 / 告警阈值（数值列） */
+  valueNum?: number
+  thresholdNum?: number
+  /** 处置人（users.id） */
+  handlerId?: string
+  /** @deprecated 后端无 device 列，改用 deviceId */
+  device: string
+  /** @deprecated 后端无 plot 列，改用 plotId */
+  plot: string
+  /** @deprecated 后端改为 valueNum */
   value: string
+  /** @deprecated 后端改为 thresholdNum */
   threshold: string
+  /** @deprecated 后端改为 handlerId */
   handler: string
 }
 
@@ -126,6 +142,20 @@ export interface WorkOrder {
   assignee: string
 }
 
+/** 工单执行记录（`farm/work-order-executions`；GPS 打卡等） */
+export interface WorkOrderExecution {
+  id: string
+  workOrderId: string
+  /** 执行类型（如 打卡） */
+  type: string
+  checkinTime?: string
+  lat?: number
+  lng?: number
+  distanceNum?: number
+  distanceUnit?: string
+  createdAt?: string
+}
+
 export interface Material {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
@@ -146,15 +176,23 @@ export interface TraceBatch {
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
   batchNo: string
-  plot: string
+  /** 地块（plots.id） */
+  plotId: string
   crop: string
   variety: string
   plantedAt: string
   harvestedAt: string
   weight: number
+  weightUnit?: string
   grade: string
+  origin?: string
+  operator?: string
   status: '已赋码' | '待赋码' | '已召回'
+  /** @deprecated 后端无 plot 列，改用 plotId */
+  plot: string
+  /** @deprecated 后端无 qrCount 列 */
   qrCount: number
+  /** @deprecated 后端无 scans 列 */
   scans: number
 }
 
@@ -162,7 +200,8 @@ export interface InspectReport {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
-  batchNo: string
+  /** 所属批次（trace/batches.id） */
+  batchId: string
   crop: string
   reportNo: string
   agency: string
@@ -171,13 +210,16 @@ export interface InspectReport {
   heavyMetal: string
   result: '合格' | '不合格'
   file: string
+  /** @deprecated 后端无 batchNo 列，改用 batchId */
+  batchNo: string
 }
 
 export interface RecallRecord {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
-  batchNo: string
+  /** 召回批次（trace/batches.id） */
+  batchId: string
   crop: string
   reason: string
   level: '一级' | '二级'
@@ -185,6 +227,8 @@ export interface RecallRecord {
   affected: number
   recovered: number
   status: '通知中' | '召回中' | '已完成'
+  /** @deprecated 后端无 batchNo 列，改用 batchId */
+  batchNo: string
 }
 
 export interface SysUser {
@@ -228,9 +272,11 @@ export interface Role {
   version?: number
   name: string
   code: string
-  members: number
+  /** @deprecated 后端 roles 表无 members 列，成员数由 users.roleId 聚合 */
+  members?: number
   description: string
-  permissions: string[]
+  /** @deprecated 后端无该列，权限走 /system/roles/{id}/permissions */
+  permissions?: string[]
 }
 
 export interface LogRecord {
@@ -251,23 +297,28 @@ export interface OpenApi {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  no?: string
   name: string
   path: string
   method: 'GET' | 'POST' | 'PUT'
   target: string
   enabled: boolean
-  calls: number
   updatedAt: string
   key: string
+  scope?: string
+  /** @deprecated 后端无调用次数统计 */
+  calls?: number
 }
 
 export interface FileRecord {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  no?: string
   name: string
   type: '图片' | '文档' | '视频'
-  size: string
+  /** 文件大小（MB），后端 files.sizeMB */
+  sizeMB: number
   uploader: string
   uploadedAt: string
   url: string
@@ -277,8 +328,11 @@ export interface SupWarning {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  /** 预警编号（supWarnings.no） */
+  no?: string
   title: string
-  type: '质量异常' | '农事违规' | '设备告警' | '台账缺失'
+  /** 预警类型（后端为自由文本，如 质量/台账） */
+  type: string
   entity: string
   level: '高' | '中' | '低'
   createdAt: string
@@ -289,11 +343,15 @@ export interface MessageItem {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
+  no?: string
   title: string
   body: string
   time: string
   level: '紧急' | '重要' | '一般'
   read: boolean
+  /** 来源账号（messages.fromAccount） */
+  fromAccount?: string
+  /** @deprecated 后端无 from 列，改用 fromAccount */
   from: string
 }
 
@@ -383,6 +441,9 @@ export interface PermissionModuleItem {
 }
 
 export interface TraceTimelineItem {
+  id: string
+  /** 所属批次（trace/timeline.batchId） */
+  batchId: string
   date: string
   title: string
   desc: string
@@ -447,10 +508,12 @@ export interface PesticideLedgerRow {
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
   date: string
-  plot: string
+  /** 地块（plots.id） */
+  plotId: string
   crop: string
   name: string
-  amount: string
+  amountNum: number
+  amountUnit: string
   operator: string
   method: string
   safetyDays: number
@@ -462,11 +525,13 @@ export interface DictItem {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
   version?: number
-  code: string
-  name: string
-  sort: number
-  status: '启用' | '停用'
-  note: string
+  /** 所属字典类型（dictTypes.id） */
+  dictId: string
+  /** 字典项编码 */
+  itemCode: string
+  /** 字典项名称 */
+  itemLabel: string
+  sortNo: number
 }
 
 export interface DictType {
@@ -476,7 +541,8 @@ export interface DictType {
   code: string
   name: string
   desc: string
-  items: DictItem[]
+  /** @deprecated 后端 dict-types 无 items 列，字典项在 dict-items */
+  items?: DictItem[]
 }
 
 export interface FarmerPlot {
@@ -499,8 +565,5 @@ export interface FarmerPlot {
   /** 提交时是否已绘制闭合边界 */
   boundaryClosed?: boolean
   submittedAt?: string
-  deviceCount: number
-  envTemp: number
-  envHumidity: number
   polygon: MapPoint[]
 }

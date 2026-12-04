@@ -5,8 +5,8 @@ import StatCard from '@/components/ui/StatCard.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
 import { createExportRecord } from '@/api/endpoints'
-import { exportRecords as exportRecordSeed } from '@/api/store'
-import { batches, inspections, pesticideLedger, plotName, supWarnings } from '@/api/store'
+import { exportRecords as exportRecordRows } from '@/api/store'
+import { batches, inspections, pesticideLedger, plotName, reloadData, supWarnings } from '@/api/store'
 import { buildCsv, downloadText, monthOffset, nowDateTime, today } from '@/utils/format'
 
 type ReportKey = 'quality' | 'trace' | 'pesticide' | 'warning'
@@ -17,6 +17,7 @@ interface ExportRecord {
   name: string
   type: string
   range: string
+  rows: number
   createdAt: string
   status: string
 }
@@ -89,7 +90,7 @@ const statCards = computed<StatItem[]>(() => {
     return [
       { label: '溯源批次', value: batches.length, unit: '批', icon: '批', note: '按地块归档' },
       { label: '已赋码批次', value: batches.filter((item) => item.status === '已赋码').length, unit: '批', icon: '码', note: '完成赋码即可流通' },
-      { label: '累计扫码', value: batches.reduce((sum, item) => sum + item.scans, 0).toLocaleString('zh-CN'), unit: '次', icon: '扫', note: '消费者访问量' },
+      { label: '已召回批次', value: batches.filter((item) => item.status === '已召回').length, unit: '批', icon: '召', note: '已启动召回流程' },
       { label: '召回批次', value: batches.filter((item) => item.status === '已召回').length, unit: '批', icon: '召', note: '已同步 H5 提示' },
     ]
   }
@@ -98,7 +99,7 @@ const statCards = computed<StatItem[]>(() => {
       { label: '用药记录', value: pesticideLedger.length, unit: '条', icon: '药', note: '近 30 天登记' },
       { label: '合规记录', value: pesticideLedger.filter((item) => item.compliant).length, unit: '条', icon: '合', note: '安全间隔期符合规定' },
       { label: '违规记录', value: pesticideLedger.filter((item) => !item.compliant).length, unit: '条', icon: '违', note: '需整改并复检' },
-      { label: '涉及地块', value: new Set(pesticideLedger.map((item) => item.plot)).size, unit: '个', icon: '地', note: '覆盖蔬菜、水果与粮油' },
+      { label: '涉及地块', value: new Set(pesticideLedger.map((item) => item.plotId)).size, unit: '个', icon: '地', note: '覆盖蔬菜、水果与粮油' },
     ]
   }
   return [
@@ -129,7 +130,7 @@ const previewRows = computed<Array<Array<string | number>>>(() => {
     return batches.map((item) => [
       item.batchNo,
       item.crop,
-      plotName(item.plot),
+      plotName(item.plotId),
       item.harvestedAt,
       item.weight,
       item.status,
@@ -138,10 +139,10 @@ const previewRows = computed<Array<Array<string | number>>>(() => {
   if (active.value === 'pesticide') {
     return pesticideLedger.map((item) => [
       item.date,
-      plotName(item.plot),
+      plotName(item.plotId),
       item.crop,
       item.name,
-      item.amount,
+      `${item.amountNum} ${item.amountUnit}`,
       item.compliant ? '合规' : '违规',
     ])
   }
@@ -176,15 +177,13 @@ const chartUnit = computed(() => {
   return ' 条'
 })
 
-/**
- * 导出记录：展示后端 exportRecords（管理端导出也在其中），无记录时如实空态。
- */
-const exportRecords = reactive<ExportRecord[]>(
-  (exportRecordSeed as Array<Record<string, unknown>>).map((row) => ({
+const exportRecords = computed<ExportRecord[]>(() =>
+  (exportRecordRows as Array<Record<string, unknown>>).map((row) => ({
     id: String(row.id ?? ''),
     name: String(row.name ?? ''),
     type: String(row.format ?? '报表'),
-    range: String(row.time ?? ''),
+    range: `${Number(row.rows ?? 0)} 行`,
+    rows: Number(row.rows ?? 0),
     createdAt: String(row.time ?? ''),
     status: String(row.status ?? '已生成'),
   })),
@@ -215,11 +214,11 @@ async function exportCsv() {
   const fileName = `监管报表_${label}_${endDate.value.replace(/-/g, '')}.csv`
   const rowCount = previewRows.value.length
   downloadText(fileName, buildCsv(previewHeaders.value, previewRows.value))
-  addRecord(label, '已生成')
 
-  // 导出留痕：之前只写页面本地数组，管理端有记录、监管端没有
+  // 导出留痕：只登记后端，本地不再造 ER-xx 记录
   try {
     await createExportRecord({ name: fileName, format: 'CSV', rows: rowCount })
+    await reloadData(['exportRecords'])
     toast.info(`${label}已导出为 CSV 文件，共 ${rowCount} 条记录`)
   } catch (error) {
     toast.warn(`文件已下载，但导出记录登记失败：${(error as Error).message}`)
@@ -227,20 +226,8 @@ async function exportCsv() {
 }
 
 function exportPdf() {
-  // 服务端 PDF 渲染未接入（批次 C5），不再写一条「生成中」的假记录
+  // 服务端 PDF 渲染未接入，不再写一条「生成中」的假记录
   toast.warn('PDF 导出需服务端报表服务支持，当前版本请使用 CSV')
-}
-
-function addRecord(label: string, status: string) {
-  exportRecords.unshift({
-    id: `ER-${Date.now().toString().slice(-6)}`,
-    name: `${district.value} · ${label}`,
-    type: label,
-    range: `${startDate.value} ~ ${endDate.value}`,
-    createdAt: nowDateTime(),
-    status,
-  })
-  if (exportRecords.length > 8) exportRecords.splice(8)
 }
 </script>
 
@@ -374,7 +361,7 @@ function addRecord(label: string, status: string) {
               <td class="cell-strong num">{{ item.id }}</td>
               <td>{{ item.name }}</td>
               <td>{{ item.type }}</td>
-              <td class="num cell-muted">{{ item.range }}</td>
+              <td class="num cell-muted">{{ item.rows }} 行</td>
               <td class="num cell-muted">{{ item.createdAt }}</td>
               <td>
                 <span class="tag" :class="item.status === '已生成' ? 'tag--ok' : 'tag--warn'">{{ item.status }}</span>

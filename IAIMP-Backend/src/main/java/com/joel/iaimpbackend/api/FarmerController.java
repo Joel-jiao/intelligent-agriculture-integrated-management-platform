@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.joel.iaimpbackend.common.exception.ApiException;
 import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.common.security.CurrentUser;
+import com.joel.iaimpbackend.common.security.DataScopeService;
 import com.joel.iaimpbackend.entity.Batch;
 import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.BatchMapper;
@@ -25,11 +26,14 @@ public class FarmerController {
     private final BatchMapper batchMapper;
     private final UserMapper userMapper;
     private final NaturalKeyGenerator generator;
+    private final DataScopeService dataScope;
 
-    public FarmerController(BatchMapper batchMapper, UserMapper userMapper, NaturalKeyGenerator generator) {
+    public FarmerController(BatchMapper batchMapper, UserMapper userMapper,
+                            NaturalKeyGenerator generator, DataScopeService dataScope) {
         this.batchMapper = batchMapper;
         this.userMapper = userMapper;
         this.generator = generator;
+        this.dataScope = dataScope;
     }
 
     @PostMapping("/trace-submissions")
@@ -40,6 +44,11 @@ public class FarmerController {
         if (current == null) {
             throw ApiException.unauthorized("未登录");
         }
+        if (batch.getPlotId() == null) {
+            throw ApiException.badRequest("缺少地块编号");
+        }
+        // 农户只能给本人 plotScope 内的地块录入批次
+        dataScope.assertPlotAllowed(batch.getPlotId());
         User farmer = userMapper.selectOne(
                 new LambdaQueryWrapper<User>().eq(User::getAccount, current.account()));
         batch.setBatchNo(generator.next("batches.batchNo", "batches", "batchNo", "TB-", 2, false));

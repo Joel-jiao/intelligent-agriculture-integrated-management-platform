@@ -25,7 +25,7 @@ const cropOptions = computed(() => Array.from(new Set(batches.map((item) => item
 const resultRows = computed(() => {
   const kw = activeKeyword.value.trim().toLowerCase()
   return batches.filter((item) => {
-    const haystack = [item.batchNo, item.crop, item.variety, item.plot, plotName(item.plot), `trace-${item.batchNo}`]
+    const haystack = [item.batchNo, item.crop, item.variety, item.plotId, plotName(item.plotId)]
     const matchCrop = !activeCrop.value || item.crop === activeCrop.value
     const matchKeyword = !kw || haystack.some((value) => value.toLowerCase().includes(kw))
     return matchCrop && matchKeyword
@@ -40,7 +40,6 @@ const pagedRows = computed(() => {
 const summary = computed(() => ({
   total: resultRows.value.length,
   coded: resultRows.value.filter((item) => item.status === '已赋码').length,
-  scans: resultRows.value.reduce((sum, item) => sum + item.scans, 0),
   recalls: resultRows.value.filter((item) => item.status === '已召回').length,
 }))
 
@@ -51,9 +50,11 @@ watch([activeKeyword, activeCrop], () => {
 const detailOpen = ref(false)
 const selected = ref<TraceBatch | null>(null)
 const selectedInspection = computed(() =>
-  selected.value ? inspections.find((item) => item.batchNo === selected.value?.batchNo) ?? null : null,
+  selected.value ? inspections.find((item) => item.batchId === selected.value?.id) ?? null : null,
 )
-const selectedPath = computed(() => (selected.value ? `/trace/h5/${selected.value.batchNo}` : '/sup/trace'))
+const selectedTimeline = computed(() =>
+  selected.value ? traceTimeline.filter((item) => item.batchId === selected.value?.id) : [],
+)
 
 function search() {
   activeKeyword.value = keyword.value
@@ -83,18 +84,16 @@ function openDetail(row: TraceBatch) {
 function exportCsv() {
   const rows = resultRows.value.map((item) => [
     item.batchNo,
-    plotName(item.plot),
+    plotName(item.plotId),
     item.crop,
     item.harvestedAt,
     item.weight,
     item.grade,
-    item.qrCount,
-    item.scans,
     item.status,
   ])
   downloadText(
     '辖区溯源批次台账_20261106.csv',
-    buildCsv(['批次号', '地块', '作物', '采收日期', '重量(kg)', '等级', '赋码数', '扫码数', '状态'], rows),
+    buildCsv(['批次号', '地块', '作物', '采收日期', '重量(kg)', '等级', '状态'], rows),
   )
   toast.info(`已导出 ${rows.length} 条溯源批次台账`)
 }
@@ -155,10 +154,8 @@ function statusTone(status: string): Tone {
         <div class="kv kv--3">
           <div class="kv__item"><span>匹配批次</span><b class="num">{{ summary.total }} 个</b></div>
           <div class="kv__item"><span>已赋码批次</span><b class="num">{{ summary.coded }} 个</b></div>
-          <div class="kv__item"><span>累计扫码</span><b class="num">{{ formatNumber(summary.scans) }} 次</b></div>
           <div class="kv__item"><span>待赋码</span><b class="num">{{ resultRows.filter((item) => item.status === '待赋码').length }} 个</b></div>
           <div class="kv__item"><span>已召回</span><b class="num">{{ summary.recalls }} 个</b></div>
-          <div class="kv__item"><span>累计赋码</span><b class="num">{{ formatNumber(resultRows.reduce((sum, item) => sum + item.qrCount, 0)) }} 枚</b></div>
         </div>
       </div>
     </section>
@@ -183,8 +180,6 @@ function statusTone(status: string): Tone {
                 <th>采收日期</th>
                 <th>重量（kg）</th>
                 <th>等级</th>
-                <th>赋码数</th>
-                <th>扫码数</th>
                 <th>状态</th>
                 <th>操作</th>
               </tr>
@@ -192,18 +187,16 @@ function statusTone(status: string): Tone {
             <tbody>
               <tr v-for="item in pagedRows" :key="item.id">
                 <td class="cell-strong num">{{ item.batchNo }}</td>
-                <td>{{ plotName(item.plot) }}</td>
+                <td>{{ plotName(item.plotId) }}</td>
                 <td>{{ item.crop }}</td>
                 <td class="num">{{ item.harvestedAt }}</td>
                 <td class="num">{{ formatNumber(item.weight) }}</td>
                 <td>{{ item.grade }}</td>
-                <td class="num">{{ formatNumber(item.qrCount) }}</td>
-                <td class="num">{{ formatNumber(item.scans) }}</td>
                 <td><StatusTag :text="item.status" :tone="statusTone(item.status)" dot /></td>
                 <td>
                   <div class="table-actions">
                     <button class="link-action" type="button" @click="openDetail(item)">查看详情</button>
-                    <RouterLink class="link-action" :to="`/trace/h5/${item.batchNo}`">预览 H5</RouterLink>
+                    <span class="cell-muted" style="font-size: 10.5px">按单品码预览 H5</span>
                   </div>
                 </td>
               </tr>
@@ -225,12 +218,10 @@ function statusTone(status: string): Tone {
         <div class="kv kv--3" style="margin-bottom: 18px">
           <div class="kv__item"><span>批次号</span><b>{{ selected.batchNo }}</b></div>
           <div class="kv__item"><span>作物 / 品种</span><b>{{ selected.crop }} · {{ selected.variety }}</b></div>
-          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plot) }}（{{ selected.plot }}）</b></div>
+          <div class="kv__item"><span>地块</span><b>{{ plotName(selected.plotId) }}（{{ selected.plotId }}）</b></div>
           <div class="kv__item"><span>定植日期</span><b>{{ selected.plantedAt }}</b></div>
           <div class="kv__item"><span>采收日期</span><b>{{ selected.harvestedAt }}</b></div>
           <div class="kv__item"><span>等级 / 重量</span><b>{{ selected.grade }} · {{ formatNumber(selected.weight) }} kg</b></div>
-          <div class="kv__item"><span>赋码数量</span><b>{{ formatNumber(selected.qrCount) }} 枚</b></div>
-          <div class="kv__item"><span>扫码次数</span><b>{{ formatNumber(selected.scans) }} 次</b></div>
           <div class="kv__item"><span>批次状态</span><b>{{ selected.status }}</b></div>
         </div>
 
@@ -251,10 +242,10 @@ function statusTone(status: string): Tone {
           <div class="detail-block__title">生长农事记录</div>
           <div class="timeline">
             <div
-              v-for="(item, index) in traceTimeline"
-              :key="`${item.date}-${index}`"
+              v-for="(item, index) in selectedTimeline"
+              :key="item.id || `${item.date}-${index}`"
               class="timeline__item"
-              :class="index === traceTimeline.length - 1 ? 'timeline__item--active' : 'timeline__item--done'"
+              :class="index === selectedTimeline.length - 1 ? 'timeline__item--active' : 'timeline__item--done'"
             >
               <div class="timeline__title">{{ item.title }}</div>
               <div class="timeline__desc">{{ item.desc }}</div>
@@ -268,7 +259,6 @@ function statusTone(status: string): Tone {
         </div>
       </template>
       <template #footer>
-        <RouterLink v-if="selected" class="btn" :to="selectedPath">预览消费者页面</RouterLink>
         <button class="btn btn--primary" type="button" @click="detailOpen = false">关闭</button>
       </template>
     </AppModal>

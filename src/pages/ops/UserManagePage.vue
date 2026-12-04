@@ -15,14 +15,23 @@ import { buildCsv, downloadText } from '@/utils/format'
 const toast = useToast()
 const { createRow, patchRow, removeRow } = useResourceWrite()
 
-/** 后端仅在「随机生成初始密码」时返回该字段，且只返回一次 */
-function initialPasswordOf(row: unknown): string {
-  const value = (row as { initialPassword?: unknown } | null)?.initialPassword
-  return typeof value === 'string' ? value : ''
+/** 直接由 store 派生；路由 afterEach 异步填充后自动出现 */
+const rows = computed(() => users)
+
+const roleOptions = computed(() => roles)
+
+function roleName(roleId?: string): string {
+  return roles.find((item) => item.id === roleId)?.name ?? '—'
 }
 
-const rows = ref<SysUser[]>(users.map((item) => ({ ...item })))
-const roleOptions = roles.map((item) => item.name)
+function portalOf(roleId: string): string {
+  const code = roles.find((item) => item.id === roleId)?.code ?? ''
+  if (code === 'ADMIN' || code === 'SCREEN') return 'admin'
+  if (code === 'OPS') return 'ops'
+  if (code === 'SUPERVISE') return 'sup'
+  return 'app'
+}
+
 const scopeOptions = Array.from(
   new Set(['全部地块', '系统全部', '璧山区辖区', ...plots.map((item) => item.name), ...users.map((item) => item.plotScope)]),
 )
@@ -36,10 +45,10 @@ const pageSize = 6
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return rows.value.filter((item) => {
-    if (roleFilter.value && item.role !== roleFilter.value) return false
+    if (roleFilter.value && item.roleId !== roleFilter.value) return false
     if (statusFilter.value && item.status !== statusFilter.value) return false
     if (!kw) return true
-    return [item.account, item.name, item.phone, item.plotScope].some((field) => field.toLowerCase().includes(kw))
+    return [item.account, item.name, item.phone ?? '', item.plotScope].some((field) => field.toLowerCase().includes(kw))
   })
 })
 
@@ -55,12 +64,14 @@ watch([roleFilter, statusFilter, keyword], () => {
 const totalCount = computed(() => rows.value.length)
 const enabledCount = computed(() => rows.value.filter((item) => item.status === '启用').length)
 const disabledCount = computed(() => rows.value.filter((item) => item.status === '停用').length)
-const farmerCount = computed(() => rows.value.filter((item) => item.role === '农户').length)
+const farmerRoleId = computed(() => roles.find((item) => item.code === 'FARMER')?.id ?? '')
+const farmerCount = computed(() => rows.value.filter((item) => item.roleId === farmerRoleId.value).length)
 
 interface UserForm {
   account: string
   name: string
-  role: string
+  roleId: string
+  password: string
   phone: string
   plotScope: string
   status: '启用' | '停用'
@@ -71,7 +82,8 @@ const editingId = ref<string | null>(null)
 const form = reactive<UserForm>({
   account: '',
   name: '',
-  role: '农户',
+  roleId: '',
+  password: '',
   phone: '',
   plotScope: '全部地块',
   status: '启用',
@@ -80,11 +92,23 @@ const form = reactive<UserForm>({
 function resetForm() {
   form.account = ''
   form.name = ''
-  form.role = '农户'
+  form.roleId = roles.find((item) => item.code === 'FARMER')?.id ?? roles[0]?.id ?? ''
+  form.password = ''
   form.phone = ''
   form.plotScope = '全部地块'
   form.status = '启用'
 }
+
+// 角色异步到达后补默认值
+watch(
+  roles,
+  (list) => {
+    if (!form.roleId && list.length > 0) {
+      form.roleId = list.find((item) => item.code === 'FARMER')?.id ?? list[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
 
 function openCreate() {
   editingId.value = null
@@ -96,7 +120,8 @@ function openEdit(user: SysUser) {
   editingId.value = user.id
   form.account = user.account
   form.name = user.name
-  form.role = user.role
+  form.roleId = user.roleId ?? ''
+  form.password = ''
   form.phone = user.phone
   form.plotScope = user.plotScope
   form.status = user.status
@@ -110,46 +135,58 @@ async function saveUser() {
     toast.error('账号与姓名不能为空')
     return
   }
+  if (!form.roleId) {
+    toast.error('请选择角色')
+    return
+  }
   const duplicated = rows.value.some((item) => item.account === account && item.id !== editingId.value)
   if (duplicated) {
     toast.error(`账号 ${account} 已存在，请更换`)
     return
   }
-  const roleCode = roles.find((item) => item.name === form.role)?.code ?? ''
-  const payload = {
+  const base = {
     account,
     name,
-    role: form.role,
-    // 角色编码才是后端权限依据；只传中文角色名时后端只能按门户兜底
-    roleCode,
+    roleId: Number(form.roleId),
+    portal: portalOf(form.roleId),
     phone: form.phone.trim() || '—',
     plotScope: form.plotScope,
     status: form.status,
   }
   if (editingId.value) {
-    const ok = await patchRow(ENDPOINTS.users, editingId.value, payload, [rows.value, users], {
-      success: (row) => {
-        const initial = initialPasswordOf(row)
-        return initial
-          ? `用户 ${name} 的资料已更新；历史账号已补建，初始密码 ${initial}（仅显示一次）`
-          : `用户 ${name} 的资料已更新；角色变更需本人重新登录才生效`
-      },
+    const ok = await patchRow(ENDPOINTS.users, editingId.value, base, [users], {
+      success: `用户 ${name} 的资料已更新；角色变更需本人重新登录才生效`,
     })
     if (!ok) return
   } else {
-    // 主键由服务端发号（IdService），前端不再用「长度+1」——删过一条就会撞号
-    const created: SysUser = { id: '', ...payload, lastLogin: '—', createdAt: '—' }
-    const saved = await createRow(ENDPOINTS.users, payload, [rows.value, users], {
-      // 后端同事务创建登录账号；未指定密码时随机生成，仅在响应里返回一次
-      success: (row) => {
-        const initial = initialPasswordOf(row)
-        return initial
-          ? `用户 ${name} 已创建，登录账号 ${account}，初始密码 ${initial}（仅显示一次，请本人登录后修改）`
-          : `用户 ${name} 已创建，登录账号 ${account}`
+    // 后端不再生成随机密码：password 为空会因 NOT NULL 失败，必须要求填写
+    if (form.password.length < 6) {
+      toast.error('请填写至少 6 位的初始密码')
+      return
+    }
+    const local: SysUser = {
+      id: '',
+      account,
+      name,
+      role: roleName(form.roleId),
+      roleId: form.roleId,
+      portal: base.portal,
+      phone: base.phone,
+      plotScope: form.plotScope,
+      status: form.status,
+      lastLogin: '—',
+      createdAt: '—',
+    }
+    const saved = await createRow<SysUser>(
+      ENDPOINTS.users,
+      { ...base, password: form.password },
+      [users],
+      {
+        success: `用户 ${name} 已创建，登录账号 ${account}`,
+        local,
+        position: 'prepend',
       },
-      local: created,
-      position: 'prepend',
-    })
+    )
     if (!saved) return
   }
   editOpen.value = false
@@ -157,12 +194,13 @@ async function saveUser() {
 
 async function toggleStatus(user: SysUser) {
   const next = user.status === '启用' ? '停用' : '启用'
-  await patchRow(ENDPOINTS.users, user.id, { status: next }, [rows.value, users], {
+  await patchRow(ENDPOINTS.users, user.id, { status: next }, [users], {
     success: `用户 ${user.name} 已${next}`,
   })
 }
 
 const resetTarget = ref<SysUser | null>(null)
+const resetPassword = ref('')
 const resetOpen = computed({
   get: () => resetTarget.value !== null,
   set: (value: boolean) => {
@@ -172,13 +210,26 @@ const resetOpen = computed({
 
 function openReset(user: SysUser) {
   resetTarget.value = user
+  resetPassword.value = ''
 }
 
-function confirmReset() {
+async function confirmReset() {
   const target = resetTarget.value
   if (!target) return
-  toast.warn('密码重置需要短信/邮件通道，当前未接入，未做任何修改')
+  if (resetPassword.value.length < 6) {
+    toast.error('新密码长度不能少于 6 位')
+    return
+  }
+  const ok = await patchRow(
+    ENDPOINTS.users,
+    target.id,
+    { password: resetPassword.value },
+    [users],
+    { success: `账号 ${target.account} 的密码已重置` },
+  )
+  if (!ok) return
   resetTarget.value = null
+  resetPassword.value = ''
 }
 
 const deleteTarget = ref<SysUser | null>(null)
@@ -200,7 +251,7 @@ function openDelete(user: SysUser) {
 async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-  const ok = await removeRow(ENDPOINTS.users, target.id, [rows.value, users], {
+  const ok = await removeRow(ENDPOINTS.users, target.id, [users], {
     success: `用户 ${target.name} 已删除`,
   })
   if (!ok) return
@@ -209,7 +260,15 @@ async function confirmDelete() {
 }
 
 function exportUsers() {
-  const rowsToExport = filtered.value.map((item) => [item.account, item.name, item.role, item.phone, item.plotScope, item.status, item.lastLogin])
+  const rowsToExport = filtered.value.map((item) => [
+    item.account,
+    item.name,
+    roleName(item.roleId),
+    item.phone,
+    item.plotScope,
+    item.status,
+    item.lastLogin,
+  ])
   downloadText('系统用户清单_20261106.csv', buildCsv(['账号', '姓名', '角色', '手机', '地块范围', '状态', '最后登录'], rowsToExport))
   toast.success(`已导出 ${rowsToExport.length} 条用户记录`)
 }
@@ -238,7 +297,7 @@ function exportUsers() {
             <span class="field__label">角色</span>
             <select v-model="roleFilter" class="select" style="width: 132px">
               <option value="">全部角色</option>
-              <option v-for="role in roleOptions" :key="role" :value="role">{{ role }}</option>
+              <option v-for="role in roleOptions" :key="role.id" :value="role.id">{{ role.name }}</option>
             </select>
           </div>
           <div class="field">
@@ -277,7 +336,7 @@ function exportUsers() {
                 <td class="cell-strong">{{ user.account }}</td>
                 <td>{{ user.name }}</td>
                 <td>
-                  <span class="tag" :class="user.role === '运维' ? 'tag--brand' : user.role === '农户' ? 'tag--info' : ''">{{ user.role }}</span>
+                  <span class="tag">{{ roleName(user.roleId) }}</span>
                 </td>
                 <td class="num">{{ user.phone }}</td>
                 <td class="cell-muted">{{ user.plotScope }}</td>
@@ -316,10 +375,14 @@ function exportUsers() {
         </label>
         <label class="field">
           <span class="field__label">角色</span>
-          <select v-model="form.role" class="select">
-            <option v-for="role in roleOptions" :key="role" :value="role">{{ role }}</option>
+          <select v-model="form.roleId" class="select">
+            <option v-for="role in roleOptions" :key="role.id" :value="role.id">{{ role.name }}</option>
           </select>
           <small class="cell-muted">角色决定接口权限；变更后该用户需重新登录才生效</small>
+        </label>
+        <label v-if="!editingId" class="field">
+          <span class="field__label">初始密码</span>
+          <input v-model="form.password" class="input" type="password" placeholder="至少 6 位，创建后可让用户自行修改" />
         </label>
         <label class="field">
           <span class="field__label">手机号</span>
@@ -340,7 +403,7 @@ function exportUsers() {
         </label>
       </div>
       <div class="notice notice--brand" style="margin-top: 14px">
-        <span>新建账号将随机生成初始密码，有效期为 24 小时，首次登录需强制修改。</span>
+        <span>新建账号必须填写初始密码；编辑时不会修改密码，如需重置请使用列表中的「重置密码」。</span>
       </div>
       <template #footer>
         <button class="btn" type="button" @click="editOpen = false">取消</button>
@@ -352,10 +415,13 @@ function exportUsers() {
       <div class="notice notice--warn">
         <span>即将重置账号 <b>{{ resetTarget?.name }}</b>（{{ resetTarget?.account }}）的登录密码，原密码立即失效。</span>
       </div>
+      <label class="field" style="margin-top: 14px">
+        <span class="field__label">新密码</span>
+        <input v-model="resetPassword" class="input" type="password" placeholder="至少 6 位" />
+      </label>
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>绑定手机</span><b>{{ resetTarget?.phone }}</b></div>
-        <div class="kv__item"><span>重置方式</span><b>短信临时密码</b></div>
-        <div class="kv__item"><span>有效期</span><b>24 小时</b></div>
+        <div class="kv__item"><span>重置方式</span><b>直接设置新密码</b></div>
         <div class="kv__item"><span>最近登录</span><b>{{ resetTarget?.lastLogin }}</b></div>
       </div>
       <template #footer>
@@ -371,7 +437,7 @@ function exportUsers() {
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>账号</span><b>{{ deleteTarget?.account }}</b></div>
         <div class="kv__item"><span>姓名</span><b>{{ deleteTarget?.name }}</b></div>
-        <div class="kv__item"><span>角色</span><b>{{ deleteTarget?.role }}</b></div>
+        <div class="kv__item"><span>角色</span><b>{{ roleName(deleteTarget?.roleId) }}</b></div>
         <div class="kv__item"><span>最后登录</span><b>{{ deleteTarget?.lastLogin }}</b></div>
       </div>
       <template #footer>

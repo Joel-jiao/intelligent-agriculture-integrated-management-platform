@@ -16,7 +16,7 @@ const toast = useToast()
 const { session } = useAuth()
 const uploaderName = computed(() => session('ops').value?.name ?? '')
 
-const rows = ref<FileRecord[]>(files.map((item) => ({ ...item })))
+const rows = computed(() => files)
 const typeFilter = ref('')
 const keyword = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -40,17 +40,14 @@ function countOf(type: FileRecord['type']): number {
   return rows.value.filter((item) => item.type === type).length
 }
 
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${bytes} B`
-}
-
 function detectType(file: File): FileRecord['type'] {
   if (file.type.startsWith('image/')) return '图片'
   if (file.type.startsWith('video/')) return '视频'
   return '文档'
+}
+
+function toSizeMB(bytes: number): number {
+  return Math.round((bytes / 1024 / 1024) * 1000) / 1000
 }
 
 function triggerUpload() {
@@ -71,14 +68,13 @@ async function onFilePick(event: Event) {
   const payload = {
     name: picked.name,
     type: detectType(picked),
-    size: formatSize(picked.size),
+    sizeMB: toSizeMB(picked.size),
     uploader: uploaderName.value || '未登录用户',
     url: `/files/pending/${encodeURIComponent(picked.name)}`,
   }
   try {
-    const saved = await createFileRecord(payload)
-    rows.value.unshift({ ...payload, id: saved.id, uploadedAt: nowDateTime() })
-    void reloadData(['files'])
+    await createFileRecord(payload)
+    await reloadData(['files'])
     toast.warn(`文件「${picked.name}」元数据已登记；二进制上传需接入对象存储后启用`)
   } catch (error) {
     toast.error(`文件登记失败：${(error as Error).message}`)
@@ -124,17 +120,17 @@ async function confirmDelete() {
   if (!target) return
   try {
     await deleteResource('/system/files', target.id)
+    await reloadData(['files'])
   } catch (error) {
     toast.error(`删除失败：${(error as Error).message}`)
     return
   }
-  rows.value = rows.value.filter((item) => item.id !== target.id)
   deleteTarget.value = null
   toast.success(`文件「${target.name}」的记录已删除`)
 }
 
 function exportFiles() {
-  const list = filtered.value.map((item) => [item.name, item.type, item.size, item.uploader, item.uploadedAt])
+  const list = filtered.value.map((item) => [item.name, item.type, `${item.sizeMB} MB`, item.uploader, item.uploadedAt])
   downloadText('文件存储清单_20261106.csv', buildCsv(['文件名', '类型', '大小', '上传人', '上传时间'], list))
   toast.success(`已导出 ${list.length} 条文件记录`)
 }
@@ -172,7 +168,7 @@ function exportFiles() {
     <section class="card">
       <div class="card__head">
         <div class="card__title">文件列表 <span class="card__sub">{{ filtered.length }} 个文件</span></div>
-        <span class="tag tag--brand">保留策略 180 天</span>
+        <span class="tag tag--brand">仅登记元数据</span>
       </div>
       <div class="card__body">
         <div class="toolbar">
@@ -212,7 +208,7 @@ function exportFiles() {
                 <td>
                   <StatusTag :text="record.type" :tone="record.type === '图片' ? 'brand' : record.type === '文档' ? 'info' : 'warn'" />
                 </td>
-                <td class="num">{{ record.size }}</td>
+                <td class="num">{{ record.sizeMB }} MB</td>
                 <td>{{ record.uploader }}</td>
                 <td class="num">{{ record.uploadedAt }}</td>
                 <td>
@@ -238,7 +234,7 @@ function exportFiles() {
       <div v-if="previewTarget" class="preview-box">
         <span class="preview-box__mark">{{ previewTarget.type === '图片' ? '图' : previewTarget.type === '视频' ? '视' : '文' }}</span>
         <b>{{ previewTarget.name }}</b>
-        <small>{{ previewTarget.size }} · {{ previewTarget.type }} · {{ previewTarget.uploader }}</small>
+        <small>{{ previewTarget.sizeMB }} MB · {{ previewTarget.type }} · {{ previewTarget.uploader }}</small>
       </div>
       <div v-if="previewTarget" class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>文件编号</span><b>{{ previewTarget.id }}</b></div>
@@ -262,7 +258,7 @@ function exportFiles() {
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>文件名</span><b>{{ deleteTarget?.name }}</b></div>
         <div class="kv__item"><span>类型</span><b>{{ deleteTarget?.type }}</b></div>
-        <div class="kv__item"><span>大小</span><b>{{ deleteTarget?.size }}</b></div>
+        <div class="kv__item"><span>大小</span><b>{{ deleteTarget?.sizeMB }} MB</b></div>
         <div class="kv__item"><span>上传人</span><b>{{ deleteTarget?.uploader }}</b></div>
       </div>
       <template #footer>

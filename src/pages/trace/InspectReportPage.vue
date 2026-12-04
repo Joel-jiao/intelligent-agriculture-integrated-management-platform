@@ -1,34 +1,45 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
-import { batches, inspections } from '@/api/store'
+import { ENDPOINTS, createResource } from '@/api/endpoints'
+import { batches, inspections, reloadData } from '@/api/store'
 import type { InspectReport } from '@/data/types'
 import { buildCsv, downloadText, formatNumber, today } from '@/utils/format'
 
 const toast = useToast()
-const { createRow, removeRow } = useResourceWrite()
+const { removeRow } = useResourceWrite()
 
-const rows = ref<InspectReport[]>(inspections.map((item) => ({ ...item })))
+/** 直接由 store 派生 */
+const rows = computed(() => inspections)
+
+function batchNoOf(batchId: string): string {
+  return batches.find((item) => item.id === batchId)?.batchNo ?? `批次#${batchId}`
+}
 
 const resultFilter = ref('全部')
 const batchFilter = ref('全部')
 const keyword = ref('')
 const resultOptions = ['全部', '合格', '不合格']
-const batchOptions = computed(() => ['全部', ...Array.from(new Set(rows.value.map((item) => item.batchNo)))])
+const batchOptions = computed(() => [
+  '全部',
+  ...Array.from(new Set(rows.value.map((item) => item.batchId).filter(Boolean))),
+])
 
 const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase()
   return rows.value.filter((row) => {
     const matchResult = resultFilter.value === '全部' || row.result === resultFilter.value
-    const matchBatch = batchFilter.value === '全部' || row.batchNo === batchFilter.value
+    const matchBatch = batchFilter.value === '全部' || row.batchId === batchFilter.value
     const matchKeyword =
-      !text || [row.reportNo, row.batchNo, row.crop, row.agency, row.file].some((value) => value.toLowerCase().includes(text))
+      !text ||
+      [row.reportNo, batchNoOf(row.batchId), row.crop, row.agency, row.file].some((value) =>
+        value.toLowerCase().includes(text),
+      )
     return matchResult && matchBatch && matchKeyword
   })
 })
@@ -42,7 +53,7 @@ const selected = ref<InspectReport | null>(null)
 
 const uploadOpen = ref(false)
 const form = reactive({
-  batchNo: batches[0]?.batchNo ?? '',
+  batchId: batches[0]?.id ?? '',
   agency: '重庆市农产品质量检测中心',
   testedAt: today(),
   pesticide: '未检出',
@@ -54,18 +65,27 @@ const form = reactive({
 const deleteOpen = ref(false)
 const deleting = ref<InspectReport | null>(null)
 
+// 批次数据异步到达后再补默认值
+watch(
+  batches,
+  (list) => {
+    if (!form.batchId && list.length > 0) form.batchId = list[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+
 function openDetail(row: InspectReport) {
   selected.value = row
   detailOpen.value = true
 }
 
 function openUpload() {
-  form.file = `${form.batchNo.replace(/[^0-9A-Za-z-]/g, '')}_检测报告.pdf`
+  form.file = `${batchNoOf(form.batchId).replace(/[^0-9A-Za-z-]/g, '')}_检测报告.pdf`
   uploadOpen.value = true
 }
 
 async function submitUpload() {
-  if (!form.batchNo) {
+  if (!form.batchId) {
     toast.error('请选择批次')
     return
   }
@@ -73,13 +93,11 @@ async function submitUpload() {
     toast.error('请填写附件文件名')
     return
   }
-  const batch = batches.find((item) => item.batchNo === form.batchNo)
-  const batchTag = form.testedAt.replace(/-/g, '')
-  const created: InspectReport = {
-    id: `IR-${String(rows.value.length + 1).padStart(2, '0')}`,
-    batchNo: form.batchNo,
+  const batch = batches.find((item) => item.id === form.batchId)
+  // 报告编号由服务端发号（RPT-），批次用 batchId 关联
+  const payload = {
+    batchId: Number(form.batchId),
     crop: batch?.crop ?? '未知作物',
-    reportNo: `CQ-JC-${batchTag}-${String(rows.value.length + 1).padStart(3, '0')}`,
     agency: form.agency.trim() || '未填写机构',
     testedAt: form.testedAt,
     pesticide: form.pesticide.trim() || '未检出',
@@ -87,13 +105,15 @@ async function submitUpload() {
     result: form.result === '不合格' ? '不合格' : '合格',
     file: form.file.trim(),
   }
-  const saved = await createRow(ENDPOINTS.inspections, created, [rows.value, inspections], {
-    success: `批次 ${form.batchNo} 的检测报告已上传`,
-    local: created,
-    position: 'prepend',
-  })
-  if (!saved) return
+  try {
+    await createResource<InspectReport>(ENDPOINTS.inspections, payload)
+    await reloadData(['inspections'])
+  } catch (error) {
+    toast.error(`报告提交失败：${(error as Error).message}`)
+    return
+  }
   uploadOpen.value = false
+  toast.success(`批次 ${batchNoOf(form.batchId)} 的检测报告已上传`)
 }
 
 function askDelete(row: InspectReport) {
@@ -104,7 +124,7 @@ function askDelete(row: InspectReport) {
 async function confirmDelete() {
   const target = deleting.value
   if (!target) return
-  const ok = await removeRow(ENDPOINTS.inspections, target.id, [rows.value, inspections], {
+  const ok = await removeRow(ENDPOINTS.inspections, target.id, [inspections], {
     success: `检测报告 ${target.reportNo} 已删除`,
   })
   if (!ok) return
@@ -119,7 +139,7 @@ function viewFile(row: InspectReport) {
 function exportCsv() {
   const data = filtered.value.map((row) => [
     row.reportNo,
-    row.batchNo,
+    batchNoOf(row.batchId),
     row.crop,
     row.agency,
     row.testedAt,
@@ -171,7 +191,7 @@ function exportCsv() {
       <div class="field field--inline">
         <span class="field__label">批次</span>
         <select v-model="batchFilter" class="select" style="width: 160px">
-          <option v-for="item in batchOptions" :key="item" :value="item">{{ item }}</option>
+          <option v-for="item in batchOptions" :key="item" :value="item">{{ item === '全部' ? '全部批次' : batchNoOf(item) }}</option>
         </select>
       </div>
       <div class="field field--inline" style="flex: 1; min-width: 220px">
@@ -206,7 +226,7 @@ function exportCsv() {
           <tbody>
             <tr v-for="row in filtered" :key="row.id">
               <td class="num cell-strong">{{ row.reportNo }}</td>
-              <td class="num">{{ row.batchNo }}</td>
+              <td class="num">{{ batchNoOf(row.batchId) }}</td>
               <td>{{ row.crop }}</td>
               <td class="cell-muted">{{ row.agency }}</td>
               <td class="num">{{ row.testedAt }}</td>
@@ -245,7 +265,7 @@ function exportCsv() {
           <StatusTag :text="selected.result" :tone="selected.result === '合格' ? 'ok' : 'danger'" dot />
         </div>
         <div class="kv kv--3">
-          <div class="kv__item"><span>批次号</span><b>{{ selected.batchNo }}</b></div>
+          <div class="kv__item"><span>批次号</span><b>{{ batchNoOf(selected.batchId) }}</b></div>
           <div class="kv__item"><span>作物</span><b>{{ selected.crop }}</b></div>
           <div class="kv__item"><span>检测日期</span><b>{{ selected.testedAt }}</b></div>
           <div class="kv__item"><span>检测机构</span><b>{{ selected.agency }}</b></div>
@@ -280,8 +300,8 @@ function exportCsv() {
       <div class="form-grid">
         <label class="field">
           <span class="field__label">批次</span>
-          <select v-model="form.batchNo" class="select">
-            <option v-for="batch in batches" :key="batch.id" :value="batch.batchNo">
+          <select v-model="form.batchId" class="select">
+            <option v-for="batch in batches" :key="batch.id" :value="batch.id">
               {{ batch.batchNo }} · {{ batch.crop }}
             </option>
           </select>
@@ -329,7 +349,7 @@ function exportCsv() {
     <AppModal v-model="deleteOpen" title="删除检测报告">
       <div v-if="deleting">
         <p style="font-size: 13px; color: var(--ink-2)">
-          确认删除报告 <b class="num">{{ deleting.reportNo }}</b>（批次 {{ deleting.batchNo }}）？
+          确认删除报告 <b class="num">{{ deleting.reportNo }}</b>（批次 {{ batchNoOf(deleting.batchId) }}）？
         </p>
         <div class="notice notice--warn" style="margin-top: 12px">删除后该报告将从批次溯源档案中移除，操作不可撤销。</div>
       </div>

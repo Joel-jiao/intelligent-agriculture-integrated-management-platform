@@ -3,7 +3,7 @@
  *
  * 统一以真实后端风格地址声明，接入后端时按实际接口调整本文件即可，页面无需改动。
  */
-import { apiDelete, apiGet, apiPatch, apiPost } from './http'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './http'
 import { callApi } from './client'
 import { normalizeRow, normalizeRows } from './adapters'
 import {
@@ -16,6 +16,7 @@ import {
   farmFarmerPlotsList,
   farmMaterialsList,
   farmPlotsList,
+  farmWorkOrderExecutionsCreate,
   farmWorkOrderExecutionsList,
   farmWorkOrdersList,
   iotDevicesList,
@@ -26,6 +27,7 @@ import {
   qualityPesticideLedgerList,
   superviseWarningsList,
   systemAuditLogsList,
+  systemDictItemsList,
   systemDictTypesList,
   systemExportRecordsList,
   systemFilesList,
@@ -44,6 +46,7 @@ import {
 import type {
   Alarm,
   Device,
+  DictItem,
   DictType,
   EnvReadingRow,
   EnvSeries,
@@ -70,6 +73,7 @@ import type {
   TraceTimelineItem,
   WaterElectric,
   WorkOrder,
+  WorkOrderExecution,
 } from '@/data/types'
 
 /** 集合型资源：列表接口地址 */
@@ -162,6 +166,14 @@ export const fetchFarmerPlots = () =>
     callApi<PageLike<FarmerPlot>>(farmFarmerPlotsList({ query }), '/farm/farmer-plots'),
   )
 
+export const fetchWorkOrderExecutions = () =>
+  fetchAllPages<WorkOrderExecution>((query) =>
+    callApi<PageLike<WorkOrderExecution>>(
+      farmWorkOrderExecutionsList({ query }),
+      '/farm/work-order-executions',
+    ),
+  )
+
 export const fetchDevices = () =>
   fetchAllPages<Device>((query) =>
     callApi<PageLike<Device>>(iotDevicesList({ query }), '/iot/devices'),
@@ -208,14 +220,39 @@ export const fetchRoles = () =>
   )
 
 export const fetchLoginLogs = () =>
-  fetchAllPages<LogRecord>((query) =>
-    callApi<PageLike<LogRecord>>(systemLoginSessionsList({ query }), '/system/login-sessions'),
+  fetchAllPages<LoginSessionRow>((query) =>
+    callApi<PageLike<LoginSessionRow>>(systemLoginSessionsList({ query }), '/system/login-sessions'),
   )
 
-export const fetchOperationLogs = () =>
-  fetchAllPages<LogRecord>((query) =>
-    callApi<PageLike<LogRecord>>(systemAuditLogsList({ query }), '/system/audit-logs'),
+/** 登录会话行（后端 system/login-sessions；无 account/name，只有 accountId） */
+export interface LoginSessionRow {
+  id: string
+  accountId: string
+  device: string
+  client: string
+  ip: string
+  location: string
+  current: boolean
+  time: string
+}
+
+export const fetchOperationLogs = async (): Promise<LogRecord[]> => {
+  const rows = await fetchAllPages<Record<string, unknown>>((query) =>
+    callApi<PageLike<Record<string, unknown>>>(systemAuditLogsList({ query }), '/system/audit-logs'),
   )
+  // AuditLog 只有 name（无 account）：账号列复用操作人姓名
+  return rows.map((row) => ({
+    id: String(row.id ?? ''),
+    account: String(row.name ?? ''),
+    name: String(row.name ?? ''),
+    action: String(row.action ?? ''),
+    module: String(row.module ?? ''),
+    ip: String(row.ip ?? ''),
+    time: String(row.time ?? ''),
+    result: row.result === '失败' ? '失败' : '成功',
+    detail: row.detail === null || row.detail === undefined ? '' : String(row.detail),
+  }))
+}
 
 export const fetchOpenApis = () =>
   fetchAllPages<OpenApi>((query) =>
@@ -231,6 +268,36 @@ export const fetchDictTypes = () =>
   fetchAllPages<DictType>((query) =>
     callApi<PageLike<DictType>>(systemDictTypesList({ query }), '/system/dict-types'),
   )
+
+/** 字典项（全量；页面按 dictId 过滤） */
+export const fetchDictItems = () =>
+  fetchAllPages<DictItem>((query) =>
+    callApi<PageLike<DictItem>>(systemDictItemsList({ query }), '/system/dict-items'),
+  )
+
+export const createDictItem = (payload: {
+  dictId: number
+  itemCode: string
+  itemLabel: string
+  sortNo: number
+}) => apiPost<DictItem>('/system/dict-items', payload)
+
+export const updateDictItem = (id: string, payload: Record<string, unknown>) =>
+  apiPatch<DictItem>(`/system/dict-items/${encodeURIComponent(id)}`, payload)
+
+export const deleteDictItem = (id: string) =>
+  apiDelete<void>(`/system/dict-items/${encodeURIComponent(id)}`)
+
+/** 角色已授权模块键 */
+export const fetchRolePermissions = async (roleId: string): Promise<string[]> => {
+  const rows = await apiGet<Array<{ permission?: string }>>(
+    `/system/roles/${encodeURIComponent(roleId)}/permissions`,
+  )
+  return rows.map((row) => row.permission ?? '').filter(Boolean)
+}
+
+export const updateRolePermissions = (roleId: string, permissions: string[]) =>
+  apiPut<void>(`/system/roles/${encodeURIComponent(roleId)}/permissions`, permissions)
 
 export const fetchPesticideLedger = () =>
   fetchAllPages<PesticideLedgerRow>((query) =>
@@ -322,14 +389,30 @@ export const fetchWaterElectric = async (): Promise<WaterElectric> => {
   }
 }
 
-export const fetchSysInfo = async (): Promise<SysInfo> =>
-  (await callApi<SysInfo>(systemInfoList(), '/system/info')) as unknown as SysInfo
+export const fetchSysInfo = async (): Promise<SysInfo> => {
+  const raw = await callApi<Record<string, unknown>>(systemInfoList(), '/system/info')
+  const num = (value: unknown) => (typeof value === 'number' ? value : 0)
+  return {
+    version: typeof raw?.version === 'string' ? raw.version : '',
+    env: '',
+    db: '',
+    api: '',
+    uptime: '',
+    cpu: 0,
+    memory: 0,
+    disk: 0,
+    onlineUsers: 0,
+    mqttMessages: 0,
+    apiCalls: 0,
+    dbSize: num(raw?.databaseSizeMb),
+  }
+}
 
 export const fetchScreenConfig = async (): Promise<ScreenConfig> =>
   (await callApi<ScreenConfig>(systemScreenConfigList(), '/system/screen-config')) as unknown as ScreenConfig
 
-/** 溯源时间线（当前后端列表不支持按批次过滤，batchNo 待 P1.4 用二维码接口替代） */
-export const fetchTraceTimeline = async (_batchNo?: string): Promise<TraceTimelineItem[]> =>
+/** 溯源时间线（全量；页面按 batchId 过滤） */
+export const fetchTraceTimeline = async (): Promise<TraceTimelineItem[]> =>
   (await fetchAllPages<unknown>((query) =>
     callApi<PageLike<unknown>>(traceTimelineList({ query }), '/trace/timeline'),
   )) as unknown as TraceTimelineItem[]
@@ -407,13 +490,14 @@ export function deleteResource(path: string, id: string) {
 
 /* ---------------- 单品溯源码 ---------------- */
 
-/** 某批次下的单品码列表 */
-export const fetchTraceCodes = (batchNo: string) =>
-  apiGet<TraceCode[]>(`/trace/batches/${encodeURIComponent(batchNo)}/codes`)
-
-/** 批量赋码：返回新建的码，并同步累加批次 qrCount */
-export const generateTraceCodes = (batchNo: string, quantity: number) =>
-  apiPost<TraceCode[]>(`/trace/batches/${encodeURIComponent(batchNo)}/codes`, { quantity })
+/**
+ * 批量赋码。
+ *
+ * 后端端点为 `POST /trace/codes/assign`（body: batchId + count），
+ * 没有「按批次列出单品码」的接口，因此不再提供 fetchTraceCodes。
+ */
+export const generateTraceCodes = (batchId: string | number, quantity: number) =>
+  apiPost<TraceCode[]>('/trace/codes/assign', { batchId: Number(batchId), count: quantity })
 
 /** 扫码入口（公开）：按单品码取详情 + 时间线，并累加扫码次数 */
 export const fetchTraceByCode = (code: string) =>
@@ -453,37 +537,70 @@ export const createLinkageLog = (payload: {
 /* ---------------- 农户自助 ---------------- */
 
 /**
- * 提交地块审核。
+ * 本人地块申报列表（`GET /farmer/plots`，仅当前登录农户）。
  *
- * 走后端专用端点而不是直接 POST /farm/plot-audits：
- * 后者接受请求体任意列，农户可以自己传 status:'已通过' 完成自审自批。
- * 这里 status / farmerId / submitBy / submittedAt 全部由服务端强制。
+ * 与 `fetchFarmerPlots` 的区别：后者是管理端审核用的全量列表（需要 FARM 权限），
+ * 农户端读了会 403，也不能看到他人申报。
  */
-export const submitFarmerPlotAudit = (payload: {
-  plotCode: string
+export const fetchMyFarmerPlots = () =>
+  fetchAllPages<FarmerPlot>((query) =>
+    apiGet<PageLike<FarmerPlot>>('/farmer/plots', { page: query.page, size: query.size }),
+  )
+
+/** 提交地块申报：ownerId / 待审核 / 提交时间由服务端强制 */
+export const createFarmerPlot = (payload: {
   name: string
-  crop?: string
+  crop: string
   variety?: string
-  area?: number
+  area: number
   greenhouse?: string
   plantedAt?: string
   expectedHarvest?: string
   polygon?: unknown
-}) => apiPost<FarmerPlot>('/farmer/plot-audits', payload)
+}) => apiPost<FarmerPlot>('/farmer/plots', payload).then((row) => normalizeRow<FarmerPlot>(row))
+
+/** 重新提交本人被驳回的申报：服务端强制回待审核并清空驳回原因 */
+export const updateFarmerPlot = (id: string, payload: Record<string, unknown>) =>
+  apiPatch<FarmerPlot>(`/farmer/plots/${encodeURIComponent(id)}`, payload).then((row) =>
+    normalizeRow<FarmerPlot>(row),
+  )
+
+/** 农户启停留痕：服务端校验设备所属地块在本人 plotScope 内 */
+export const createFarmerDeviceControl = (payload: { deviceId: number; action: '启动' | '停止' }) =>
+  apiPost<unknown>('/farmer/device-controls', payload)
+
+/** 写一条工单执行记录（GPS 打卡等；operator 由服务端按登录用户补齐） */
+export const createWorkOrderExecution = (payload: {
+  workOrderId: number
+  type: string
+  checkinTime?: string
+  lat?: number
+  lng?: number
+  distanceNum?: number
+  distanceUnit?: string
+}) =>
+  callApi<WorkOrderExecution>(
+    farmWorkOrderExecutionsCreate({ body: payload }),
+    '/farm/work-order-executions',
+  ).then((row) => normalizeRow<WorkOrderExecution>(row))
 
 /**
  * 扫码录入：采收记录 + 溯源批次一次事务写入。
  *
+ * 批次号由服务端发号（前端输入不再作为批次号）；返回的是`批次`本身。
  * 分成两次调用时，中间失败会留下「有采收、没批次」的孤儿数据，溯源页查不到。
  */
 export const submitTraceScan = (payload: {
-  plotId: string
+  plotId: number
   crop?: string
   variety?: string
   weight: number
+  weightUnit?: string
   grade: string
-  batchNo?: string
-}) => apiPost<{ batch: TraceBatch }>('/farmer/trace-submissions', payload)
+  harvestedAt?: string
+  origin?: string
+  operator?: string
+}) => apiPost<TraceBatch>('/farmer/trace-submissions', payload)
 
 /* ---------------- 库存 ---------------- */
 
@@ -566,7 +683,7 @@ export const createExportRecord = (payload: {
 export const createFileRecord = (payload: {
   name: string
   type: string
-  size: string
+  sizeMB: number
   uploader: string
   url: string
   uploadedAt?: string
