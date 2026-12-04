@@ -88,7 +88,7 @@ async function submitRecord() {
     })
     // 服务端可能在撞号时换号，提示与记录都以真实批次号为准
     batchNo = result.batch?.batchNo ?? batchNo
-    await reloadData(['batches', 'harvests'])
+    await reloadData(['batches'])
   } catch (error) {
     toast.error(`录入失败：${(error as Error).message}`)
     submitting.value = false

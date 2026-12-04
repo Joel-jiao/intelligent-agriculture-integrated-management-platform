@@ -37,7 +37,6 @@ export const adminMenu: MenuGroup[] = [
       { label: 'GIS 地块档案', to: '/farm/plots', icon: '地' },
       { label: '农事工单管理', to: '/farm/work-orders', icon: '工' },
       { label: '农资库存管理', to: '/farm/materials', icon: '资' },
-      { label: '采收登记', to: '/farm/harvest', icon: '收' },
     ],
   },
   {
@@ -71,10 +70,6 @@ export const opsMenu: MenuGroup[] = [
     items: [{ label: '运维工作台', to: '/ops/workbench', icon: '台' }],
   },
   {
-    title: '租户管理',
-    items: [{ label: '租户信息管理', to: '/ops/tenants', icon: '租' }],
-  },
-  {
     title: '用户与权限',
     items: [
       { label: '系统用户管理', to: '/ops/users', icon: '用' },
@@ -95,7 +90,6 @@ export const opsMenu: MenuGroup[] = [
     items: [
       { label: '登录日志', to: '/ops/logs/login', icon: '登' },
       { label: '操作审计日志', to: '/ops/logs/operation', icon: '审' },
-      { label: '数据库备份恢复', to: '/ops/backup', icon: '备' },
     ],
   },
   {

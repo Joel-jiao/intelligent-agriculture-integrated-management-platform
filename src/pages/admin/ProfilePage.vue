@@ -4,20 +4,10 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { myLoginLogs, plots, users, loginDevices as loginDevicesSeed, cloneRows } from '@/api/store'
+import { plots, users } from '@/api/store'
 import { changePassword as changePasswordApi, updateMyProfile } from '@/api/endpoints'
 import { reloadData } from '@/api/store'
 import { ApiError } from '@/api/http'
-import { formatNumber } from '@/utils/format'
-
-interface LoginDevice {
-  id: string
-  name: string
-  client: string
-  ip: string
-  time: string
-  current: boolean
-}
 
 const toast = useToast()
 const { session } = useAuth()
@@ -57,12 +47,6 @@ const prefs = reactive({
   workOrder: true,
   dailyReport: false,
 })
-
-const loginDevices = ref<LoginDevice[]>(cloneRows<LoginDevice>(loginDevicesSeed))
-
-const securityLogs = computed(() =>
-  myLoginLogs.filter((item) => item.account === (currentUser.value?.account ?? '')).slice(0, 5),
-)
 
 async function saveProfile() {
   if (!profile.name.trim()) {
@@ -149,10 +133,6 @@ async function savePrefs() {
   }
   toast.success('消息偏好已保存')
 }
-
-function formatRowsCount(value: number): string {
-  return formatNumber(value)
-}
 </script>
 
 <template>
@@ -222,26 +202,6 @@ function formatRowsCount(value: number): string {
           </div>
         </section>
 
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">登录设备 <span class="card__sub">{{ loginDevices.length }} 台</span></div>
-          </div>
-          <div class="card__body device-list">
-            <div v-for="device in loginDevices" :key="device.id" class="device-row">
-              <div class="device-row__body">
-                <div class="device-row__name">
-                  {{ device.name }}
-                  <span v-if="device.current" class="tag tag--brand">当前设备</span>
-                </div>
-                <div class="device-row__meta">{{ device.client }} · {{ device.ip }} · {{ device.time }}</div>
-              </div>
-            </div>
-            <div v-if="loginDevices.length === 0" class="empty">
-              <div class="empty__mark">设</div>
-              <span>暂无其他登录设备</span>
-            </div>
-          </div>
-        </section>
       </div>
 
       <div class="stack">
@@ -356,44 +316,6 @@ function formatRowsCount(value: number): string {
                 <span class="switch__track" />
               </label>
             </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">最近安全记录</div>
-            <span class="tag tag--outline">仅展示本账号</span>
-          </div>
-          <div class="table-wrap" style="border: 0; border-radius: 0 0 14px 14px; margin-top: 14px">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>操作</th>
-                  <th>时间</th>
-                  <th>IP 地址</th>
-                  <th>结果</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="log in securityLogs" :key="log.id">
-                  <td>{{ log.action }}<span class="cell-muted"> · {{ log.module }}</span></td>
-                  <td class="num">{{ log.time }}</td>
-                  <td class="num">{{ log.ip }}</td>
-                  <td><StatusTag :text="log.result" :tone="log.result === '成功' ? 'ok' : 'danger'" dot /></td>
-                </tr>
-                <tr v-if="securityLogs.length === 0">
-                  <td colspan="4">
-                    <div class="empty">
-                      <div class="empty__mark">安</div>
-                      <span>暂无安全记录</span>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="card__footer" style="padding-top: 10px">
-            <span class="cell-muted" style="font-size: 11.5px">共 {{ formatRowsCount(securityLogs.length) }} 条记录，异常登录请及时修改密码</span>
           </div>
         </section>
       </div>

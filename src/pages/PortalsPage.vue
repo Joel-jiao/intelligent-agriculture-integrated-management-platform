@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { park, plots, sysInfo, traceDetail } from '@/api/store'
+import { RouterLink } from 'vue-router'
+import { park, plots, sysInfo } from '@/api/store'
 
-const entries = [
+interface PortalEntry {
+  name: string
+  role: string
+  desc: string
+  path?: string
+  color: string
+  modules: string[]
+}
+
+const entries: PortalEntry[] = [
   {
     name: '管理员端',
     role: '园区业务管理员',
@@ -37,8 +47,7 @@ const entries = [
   {
     name: '溯源 H5',
     role: '普通消费者',
-    desc: '微信扫码直接访问，无需登录即可查看产地、农事记录与检测报告',
-    path: `/trace/h5/${traceDetail.batchNo}`,
+    desc: '微信扫描产品溯源码直接访问，无需登录即可查看产地、农事记录与检测报告',
     color: '#ff9f0a',
     modules: ['产地信息', '生长过程', '检测报告', '批次档案'],
   },
@@ -78,7 +87,13 @@ const entries = [
       </div>
 
       <div class="portals-grid">
-        <RouterLink v-for="item in entries" :key="item.path" :to="item.path" class="portal-card">
+        <component
+          :is="item.path ? RouterLink : 'div'"
+          v-for="item in entries"
+          :key="item.name"
+          :to="item.path"
+          class="portal-card"
+        >
           <div class="portal-card__top">
             <div>
               <h1>{{ item.name }}</h1>
@@ -89,7 +104,7 @@ const entries = [
           <div class="portal-card__tags">
             <span v-for="module in item.modules" :key="module">{{ module }}</span>
           </div>
-        </RouterLink>
+        </component>
       </div>
 
     </main>

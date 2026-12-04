@@ -7,7 +7,7 @@ import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
 import { createExportRecord } from '@/api/endpoints'
-import { batches, monthlyReport, park, plots, workOrders, exportRecords as recordsSeed, cloneRows } from '@/api/store'
+import { batches, park, plots, waterElectric, workOrders, exportRecords as recordsSeed, cloneRows } from '@/api/store'
 import { buildCsv, downloadText, formatNumber, monthOffset, nowDateTime } from '@/utils/format'
 import StatusTag from "@/components/ui/StatusTag.vue";
 
@@ -68,9 +68,29 @@ const monthEnd = ref(monthOffset(0))
 const plotFilter = ref('全部')
 const applied = reactive({ start: monthOffset(-5), end: monthOffset(0), plot: '全部' })
 
-const filteredMonths = computed(() =>
-  monthlyReport.filter((item) => item.month >= applied.start && item.month <= applied.end),
-)
+interface WaterMonthRow {
+  month: string
+  water: number
+  electric: number
+}
+
+const filteredMonths = computed<WaterMonthRow[]>(() => {
+  const startMonth = Number(applied.start.slice(5, 7))
+  const endMonth = Number(applied.end.slice(5, 7))
+  if (!Number.isFinite(startMonth) || !Number.isFinite(endMonth)) return []
+  const low = Math.min(startMonth, endMonth)
+  const high = Math.max(startMonth, endMonth)
+  return waterElectric.months
+    .map((month, index) => ({
+      month,
+      water: waterElectric.water[index] ?? 0,
+      electric: waterElectric.electric[index] ?? 0,
+    }))
+    .filter((row) => {
+      const value = Number(row.month.replace('月', ''))
+      return Number.isFinite(value) && value >= low && value <= high
+    })
+})
 
 const filteredOrders = computed(() =>
   workOrders.filter((order) => {
@@ -92,9 +112,6 @@ const filteredBatches = computed(() =>
 
 const waterSum = computed(() => filteredMonths.value.reduce((sum, item) => sum + item.water, 0))
 const electricSum = computed(() => filteredMonths.value.reduce((sum, item) => sum + item.electric, 0))
-const costSum = computed(() => filteredMonths.value.reduce((sum, item) => sum + item.cost, 0))
-const alarmSum = computed(() => filteredMonths.value.reduce((sum, item) => sum + item.alarms, 0))
-const orderSum = computed(() => filteredMonths.value.reduce((sum, item) => sum + item.orders, 0))
 
 const workDone = computed(() => filteredOrders.value.filter((order) => order.status === '已完成').length)
 const workDoing = computed(
@@ -155,15 +172,14 @@ const stats = computed<ReportStat[]>(() => {
       { label: '统计月份', value: filteredMonths.value.length, unit: '个月', icon: '月', note: `${applied.start} 至 ${applied.end}` },
       { label: '累计用水量', value: formatNumber(waterSum.value), unit: 'm³', icon: '水', note: '园区灌溉与生活用水' },
       { label: '累计用电量', value: formatNumber(electricSum.value), unit: 'kWh', icon: '电', note: '设备运行与照明用电' },
-      { label: '累计告警', value: alarmSum.value, unit: '条', icon: '警', note: `关联工单 ${orderSum.value} 单`, accent: true },
+      { label: '关联工单', value: filteredOrders.value.length, unit: '单', icon: '工', note: '按创建时间统计', accent: true },
     ]
   }
   if (activeType.value === 'water') {
     return [
       { label: '累计用水量', value: formatNumber(waterSum.value), unit: 'm³', icon: '水', note: '含水肥一体化滴灌' },
       { label: '累计用电量', value: formatNumber(electricSum.value), unit: 'kWh', icon: '电', note: '区间累计用电' },
-      { label: '能耗费用', value: formatNumber(costSum.value), unit: '元', icon: '费', note: '按现行水电单价估算' },
-      { label: '亩均用水', value: formatNumber(waterSum.value / park.area, 2), unit: 'm³/亩', icon: '亩', note: `园区面积 ${park.area} 亩`, accent: true },
+      { label: '亩均用水', value: formatNumber(park.area > 0 ? waterSum.value / park.area : 0, 2), unit: 'm³/亩', icon: '亩', note: `园区面积 ${park.area} 亩`, accent: true },
     ]
   }
   if (activeType.value === 'work') {
@@ -184,10 +200,10 @@ const stats = computed<ReportStat[]>(() => {
 
 const previewHeaders = computed<string[]>(() => {
   if (activeType.value === 'env') {
-    return ['月份', '用水量(m³)', '用电量(kWh)', '能耗费用(元)', '告警数', '工单数']
+    return ['月份', '用水量(m³)', '用电量(kWh)']
   }
   if (activeType.value === 'water') {
-    return ['月份', '用水量(m³)', '用电量(kWh)', '费用(元)', '用水环比']
+    return ['月份', '用水量(m³)', '用电量(kWh)', '用水环比']
   }
   if (activeType.value === 'work') {
     return ['月份', '工单数', '已完成', '进行中', '平均进度']
@@ -197,7 +213,7 @@ const previewHeaders = computed<string[]>(() => {
 
 const previewRows = computed<Array<Array<string | number>>>(() => {
   if (activeType.value === 'env') {
-    return filteredMonths.value.map((item) => [item.month, item.water, item.electric, item.cost, item.alarms, item.orders])
+    return filteredMonths.value.map((item) => [item.month, item.water, item.electric])
   }
   if (activeType.value === 'water') {
     let previous: number | null = null
@@ -207,7 +223,7 @@ const previewRows = computed<Array<Array<string | number>>>(() => {
         ratio = `${(((item.water - previous) / previous) * 100).toFixed(1)}%`
       }
       previous = item.water
-      return [item.month, item.water, item.electric, item.cost, ratio]
+      return [item.month, item.water, item.electric, ratio]
     })
   }
   if (activeType.value === 'work') {

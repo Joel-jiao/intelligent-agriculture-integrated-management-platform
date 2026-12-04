@@ -1,31 +1,22 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
-import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { opApiKeys as apiKeysSeed, opSessions as devicesSeed, cloneRows } from '@/api/store'
-import {
-  changePassword as changePasswordApi,
-  createApiKey,
-  fetchMyProfile,
-  revokeApiKey,
-  updateMyProfile,
-} from '@/api/endpoints'
+import { changePassword as changePasswordApi, fetchMyProfile, updateMyProfile } from '@/api/endpoints'
 import { ApiError } from '@/api/http'
 
 const toast = useToast()
 const { session } = useAuth()
 const opsUser = session('ops').value
 
-type TabKey = 'basic' | 'security' | 'keys' | 'notify'
+type TabKey = 'basic' | 'security' | 'notify'
 const activeTab = ref<TabKey>('basic')
 
 const tabs: { key: TabKey; label: string }[] = [
   { key: 'basic', label: '基本资料' },
   { key: 'security', label: '安全设置' },
-  { key: 'keys', label: '密钥与设备' },
   { key: 'notify', label: '通知偏好' },
 ]
 
@@ -173,126 +164,6 @@ async function saveSession() {
   }
   toast.success(`已保存，下次登录后令牌有效期按 ${minutes} 分钟生效（当前会话不受影响）`)
 }
-
-interface ApiKey {
-  id: string
-  name: string
-  key: string
-  scope: string
-  createdAt: string
-}
-
-/**
- * API 密钥。
- *
- * 之前密钥是前端随机拼接、只存在内存里。现在由服务端随机生成并落库，
- * 列表里默认只显示掩码（完整值只在创建成功那一刻可见，符合"密钥只展示一次"的惯例）。
- */
-const apiKeys = ref<ApiKey[]>([])
-watch(
-  () => (apiKeysSeed as unknown[]).length,
-  () => {
-    apiKeys.value = cloneRows<ApiKey>(apiKeysSeed)
-  },
-  { immediate: true },
-)
-
-const maskKey = (key: string) => (key.length <= 10 ? key : `${key.slice(0, 6)}****${key.slice(-4)}`)
-
-const keyOpen = ref(false)
-const keySubmitting = ref(false)
-const keyForm = reactive({ name: '', scope: '只读' })
-const scopeOptions = ['只读', '读写', '仅上报']
-
-function openKeyCreate() {
-  keyForm.name = ''
-  keyForm.scope = '只读'
-  keyOpen.value = true
-}
-
-async function createKey() {
-  if (keySubmitting.value) return
-  if (!keyForm.name.trim()) {
-    toast.error('请填写密钥名称')
-    return
-  }
-  keySubmitting.value = true
-  try {
-    const created = await createApiKey({ name: keyForm.name.trim(), scope: keyForm.scope })
-    apiKeys.value.unshift({
-      id: created.id,
-      name: created.name,
-      key: created.key,
-      scope: created.scope,
-      createdAt: created.createdAt,
-    })
-    keyOpen.value = false
-    toast.success(`密钥已生成：${created.key}（仅本次展示，请立即复制保存）`)
-  } catch (error) {
-    toast.error(`生成失败：${(error as Error).message}`)
-  } finally {
-    keySubmitting.value = false
-  }
-}
-
-function copyText(text: string, label: string) {
-  const clipboard = navigator.clipboard
-  if (clipboard) {
-    void clipboard.writeText(text).catch(() => undefined)
-  }
-  toast.success(`${label}已复制到剪贴板`)
-}
-
-/** 轮换 = 新建同规格密钥 + 吊销旧的（后端没有原地轮换接口） */
-async function regenerate(item: ApiKey) {
-  try {
-    const created = await createApiKey({ name: item.name, scope: item.scope })
-    await revokeApiKey(item.id)
-    const index = apiKeys.value.findIndex((entry) => entry.id === item.id)
-    if (index >= 0) {
-      apiKeys.value.splice(index, 1, {
-        id: created.id,
-        name: created.name,
-        key: created.key,
-        scope: created.scope,
-        createdAt: created.createdAt,
-      })
-    }
-    toast.success(`密钥「${item.name}」已轮换，旧密钥已吊销`)
-  } catch (error) {
-    toast.error(`轮换失败：${(error as Error).message}`)
-  }
-}
-
-async function removeKey(item: ApiKey) {
-  try {
-    await revokeApiKey(item.id)
-  } catch (error) {
-    toast.error(`吊销失败：${(error as Error).message}`)
-    return
-  }
-  apiKeys.value = apiKeys.value.filter((entry) => entry.id !== item.id)
-  toast.success(`密钥「${item.name}」已吊销`)
-}
-
-interface SessionDevice {
-  id: string
-  device: string
-  browser: string
-  ip: string
-  location: string
-  time: string
-  current: boolean
-}
-
-/**
- * 登录设备列表**只读**。
- *
- * `opSessions` 只是一张展示表，没有记录令牌（jti），删掉一行并不会让令牌失效。
- * 与其做一个"点了显示已下线、其实还能用"的按钮，不如如实标注：
- * 真正的强制下线需要「令牌吊销表 + 校验」，属独立改造。
- */
-const devices = ref<SessionDevice[]>(cloneRows<SessionDevice>(devicesSeed))
 
 const notify = reactive({
   alarm: true,
@@ -481,69 +352,6 @@ async function saveNotify() {
             </div>
           </template>
 
-          <template v-else-if="activeTab === 'keys'">
-            <div class="section-head">
-              <b>API 密钥</b>
-              <span class="cell-muted">用于运维自动化脚本与监控系统调用</span>
-              <button class="btn btn--sm btn--primary" type="button" style="margin-left: auto" @click="openKeyCreate">
-                生成密钥
-              </button>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>名称</th>
-                    <th>密钥</th>
-                    <th>作用域</th>
-                    <th>创建时间</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="item in apiKeys" :key="item.id">
-                    <td class="cell-strong">{{ item.name }}</td>
-                    <td class="num" :title="maskKey(item.key)">{{ maskKey(item.key) }}</td>
-                    <td class="cell-muted">{{ item.scope }}</td>
-                    <td class="num">{{ item.createdAt }}</td>
-                    <td>
-                      <div class="table-actions">
-                        <button class="link-action" type="button" @click="copyText(item.key, '密钥')">复制</button>
-                        <button class="link-action" type="button" @click="regenerate(item)">轮换</button>
-                        <button class="link-action link-action--danger" type="button" @click="removeKey(item)">吊销</button>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr v-if="apiKeys.length === 0">
-                    <td colspan="5">
-                      <div class="empty"><span class="empty__mark">空</span>当前账号暂无 API 密钥</div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div class="section-head" style="margin-top: 20px">
-              <b>登录设备</b>
-              <span class="cell-muted">共 {{ devices.length }} 台设备保持登录</span>
-            </div>
-            <div class="device-list">
-              <div v-for="item in devices" :key="item.id" class="device-row">
-                <div class="device-row__mark">{{ item.device.slice(0, 1) }}</div>
-                <div class="device-row__text">
-                  <div class="device-row__title">
-                    {{ item.device }}
-                    <span v-if="item.current" class="tag tag--brand">当前设备</span>
-                  </div>
-                  <div class="device-row__meta">{{ item.browser }} · {{ item.ip }} · {{ item.location }}</div>
-                  <div class="device-row__meta">最近活跃 {{ item.time }}</div>
-                </div>
-                <span v-if="!item.current" class="tag" title="会话记录只读：强制下线需令牌吊销表">记录</span>
-                <span v-else class="tag tag--ok">在线</span>
-              </div>
-            </div>
-          </template>
-
           <template v-else>
             <div class="setting-row">
               <div>
@@ -617,29 +425,6 @@ async function saveNotify() {
         </div>
       </section>
     </div>
-    <AppModal v-model="keyOpen" title="生成 API 密钥">
-      <div class="form-grid">
-        <label class="field">
-          <span class="field__label">密钥名称</span>
-          <input v-model="keyForm.name" class="input" placeholder="如：监控采集脚本" />
-        </label>
-        <label class="field">
-          <span class="field__label">权限范围</span>
-          <select v-model="keyForm.scope" class="select">
-            <option v-for="item in scopeOptions" :key="item" :value="item">{{ item }}</option>
-          </select>
-        </label>
-      </div>
-      <div class="notice notice--brand" style="margin-top: 14px">
-        <span>密钥由服务端随机生成，只在创建成功后展示一次，请立即复制保存。</span>
-      </div>
-      <template #footer>
-        <button class="btn" type="button" @click="keyOpen = false">取消</button>
-        <button class="btn btn--primary" type="button" :disabled="keySubmitting" @click="createKey">
-          {{ keySubmitting ? '生成中…' : '生成' }}
-        </button>
-      </template>
-    </AppModal>
   </div>
 </template>
 

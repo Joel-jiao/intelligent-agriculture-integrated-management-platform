@@ -7,8 +7,8 @@ import LineChart from '@/components/ui/LineChart.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { batches, inspections, plots, qualityOverview, recalls, reloadData, supWarnings } from '@/api/store'
-import { dateTimeOffset, formatNumber, monthOffset, nowDateTime } from '@/utils/format'
+import { batches, inspections, plots, recalls, reloadData, supWarnings } from '@/api/store'
+import { formatNumber, nowDateTime } from '@/utils/format'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'info' | 'brand' | 'mute'
 
@@ -18,18 +18,71 @@ const quickCode = ref('')
 
 const pendingWarnings = computed(() => supWarnings.filter((item) => item.status !== '已办结').length)
 
+/** 质量统计由检测报告本地聚合：合格率 = 合格数 / 抽检总数 */
+const qualityStats = computed(() => {
+  const total = inspections.length
+  const qualified = inspections.filter((item) => item.result === '合格').length
+  return {
+    total,
+    qualified,
+    unqualified: total - qualified,
+    passRate: total === 0 ? 0 : Math.round((qualified / total) * 1000) / 10,
+  }
+})
+
+/** 按检测日期归月，取最近 6 个月计算合格率趋势 */
+const monthBuckets = computed(() => {
+  const map = new Map<string, { total: number; qualified: number }>()
+  inspections.forEach((item) => {
+    const month = item.testedAt.slice(0, 7)
+    if (!month) return
+    const current = map.get(month) ?? { total: 0, qualified: 0 }
+    current.total += 1
+    if (item.result === '合格') current.qualified += 1
+    map.set(month, current)
+  })
+  return Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-6)
+})
+
+
 const monthLabels = computed(() => {
-  const count = Math.max(qualityOverview.trend.length, 1)
+  const count = Math.max(monthBuckets.value.length, 1)
   return Array.from({ length: count }, (_, index) => {
-    const [, month] = monthOffset(index - (count - 1)).split('-')
-    return `${Number(month)}月`
+    const [month] = monthBuckets.value[index] ?? ['2026-01']
+    return `${Number(month.slice(5, 7))}月`
   })
 })
-const passSeries = computed(() => [{ name: '抽检合格率', color: '#2f5fa8', data: qualityOverview.trend }])
+const passSeries = computed(() => [
+  {
+    name: '抽检合格率',
+    color: '#2f5fa8',
+    data: monthBuckets.value.map(([, value]) =>
+      value.total === 0 ? 0 : Math.round((value.qualified / value.total) * 1000) / 10,
+    ),
+  },
+])
 
 const categoryColors = ['#2f5fa8', '#4fae74', '#b8862f', '#7ba6d9', '#9aa9a0']
+/** 品类质量分布：按作物聚合检测报告 */
+const cropStats = computed(() => {
+  const map = new Map<string, { total: number; qualified: number }>()
+  inspections.forEach((item) => {
+    const key = item.crop || '未分类'
+    const current = map.get(key) ?? { total: 0, qualified: 0 }
+    current.total += 1
+    if (item.result === '合格') current.qualified += 1
+    map.set(key, current)
+  })
+  return Array.from(map.entries()).map(([name, value]) => ({
+    name,
+    batches: value.total,
+    passRate: value.total === 0 ? 0 : Math.round((value.qualified / value.total) * 1000) / 10,
+  }))
+})
 const categorySegments = computed(() =>
-  qualityOverview.categories.map((item, index) => ({
+  cropStats.value.map((item, index) => ({
     label: item.name,
     value: item.batches,
     color: categoryColors[index] ?? '#9aa9a0',
@@ -67,12 +120,6 @@ const weekActivities = computed(() => {
       state: 'done',
     })
   }
-  rows.push({
-    time: dateTimeOffset(-1, '10:12'),
-    title: '草莓采收分级台账核查完成',
-    desc: 'P-02 草莓批次分级登记已补录，相关预警已办结。',
-    state: 'done',
-  })
   return rows
 })
 
@@ -89,7 +136,7 @@ const parkRows = computed(() =>
 )
 
 async function refresh() {
-  await reloadData(['qualityOverview', 'supWarnings', 'batches', 'plots', 'inspections', 'recalls'])
+  await reloadData(['supWarnings', 'batches', 'plots', 'inspections', 'recalls'])
   toast.info(`已重新拉取辖区监管数据 · ${nowDateTime()}`)
 }
 
@@ -141,7 +188,7 @@ function plotTone(status: string): Tone {
     </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="抽检合格率" :value="qualityOverview.passRate" unit="%" />
+      <StatCard label="抽检合格率" :value="qualityStats.passRate" unit="%" />
       <StatCard label="待处理预警" :value="pendingWarnings" unit="条" accent />
     </div>
 
@@ -220,7 +267,7 @@ function plotTone(status: string): Tone {
             <DonutChart
               :segments="categorySegments"
               :size="142"
-              :center-value="`${qualityOverview.inspectedBatches}`"
+              :center-value="`${qualityStats.total}`"
               center-label="抽检批次"
             />
           </div>

@@ -4,22 +4,10 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { operationLogs, reloadData, serviceHealth, sysInfo } from '@/api/store'
-import { buildCsv, dateTimeOffset, downloadText, formatNumber } from '@/utils/format'
+import { operationLogs, reloadData, sysInfo } from '@/api/store'
+import { formatNumber } from '@/utils/format'
 
 const toast = useToast()
-
-interface ServiceItem {
-  name: string
-  desc: string
-  port: number
-  version: string
-  uptime: string
-  latency: number
-  status: '运行中' | '告警'
-}
-
-const services = computed(() => serviceHealth as ServiceItem[])
 
 const healthStats = computed(() => [
   { label: 'CPU 使用率', value: sysInfo.cpu, danger: sysInfo.cpu >= 80 },
@@ -30,14 +18,8 @@ const healthStats = computed(() => [
 const recentLogs = computed(() => operationLogs.slice(0, 5))
 
 async function refresh() {
-  await reloadData(['sysInfo', 'serviceHealth', 'operationLogs'])
-  toast.info('已重新拉取系统健康与服务数据')
-}
-
-function exportServices() {
-  const rows = services.value.map((item) => [item.name, item.desc, item.port, item.version, item.status, item.uptime, `${item.latency}ms`])
-  downloadText('运维服务巡检表_20261106.csv', buildCsv(['服务名称', '说明', '端口', '版本', '状态', '运行时长', '延迟'], rows))
-  toast.success('服务巡检表已导出为 CSV 文件')
+  await reloadData(['sysInfo', 'operationLogs'])
+  toast.info('已重新拉取系统健康数据')
 }
 </script>
 
@@ -46,8 +28,6 @@ function exportServices() {
     <PageHeader eyebrow="OPS WORKBENCH" title="运维工作台" description="系统健康、服务运行与操作审计一屏总览">
       <template #actions>
         <button class="btn" type="button" @click="refresh">刷新指标</button>
-        <RouterLink class="btn" to="/ops/backup">备份恢复</RouterLink>
-        <button class="btn btn--primary" type="button" @click="exportServices">导出巡检表</button>
       </template>
     </PageHeader>
 
@@ -75,46 +55,8 @@ function exportServices() {
             <div class="kv kv--3" style="margin-top: 4px">
               <div class="kv__item"><span>部署环境</span><b>{{ sysInfo.env }}</b></div>
               <div class="kv__item"><span>运行时长</span><b>{{ sysInfo.uptime }}</b></div>
-              <div class="kv__item"><span>核心服务</span><b>{{ services.length }} 个</b></div>
+              <div class="kv__item"><span>在线用户</span><b>{{ sysInfo.onlineUsers }} 人</b></div>
             </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">服务运行状态 <span class="card__sub">共 {{ services.length }} 个核心服务</span></div>
-            <RouterLink class="link-action" to="/ops/logs/operation">查看操作审计</RouterLink>
-          </div>
-          <div class="table-wrap" style="border: 0; border-radius: 0 0 14px 14px">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>服务</th>
-                  <th>说明</th>
-                  <th>端口</th>
-                  <th>版本</th>
-                  <th>运行时长</th>
-                  <th>延迟</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="service in services" :key="service.name">
-                  <td class="cell-strong">{{ service.name }}</td>
-                  <td class="cell-muted">{{ service.desc }}</td>
-                  <td class="num">{{ service.port }}</td>
-                  <td>{{ service.version }}</td>
-                  <td>{{ service.uptime }}</td>
-                  <td class="num">{{ service.latency }} ms</td>
-                  <td>
-                    <StatusTag :text="service.status" :tone="service.status === '运行中' ? 'ok' : 'warn'" dot />
-                  </td>
-                </tr>
-                <tr v-if="services.length === 0">
-                  <td colspan="7"><div class="empty">暂无服务运行数据</div></td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </section>
 
@@ -158,7 +100,6 @@ function exportServices() {
               { to: '/ops/users', name: '用户管理', desc: '账号启停与权限归属' },
               { to: '/ops/roles', name: '角色权限', desc: 'RBAC 权限矩阵配置' },
               { to: '/ops/devices', name: '设备接入', desc: '网关与协议参数' },
-              { to: '/ops/backup', name: '备份恢复', desc: '数据库全量备份' },
               { to: '/ops/openapi', name: '接口配置', desc: '第三方接口与密钥' },
               { to: '/ops/files', name: '文件存储', desc: '附件与配额管理' },
             ]" :key="entry.to" class="entry" :to="entry.to">

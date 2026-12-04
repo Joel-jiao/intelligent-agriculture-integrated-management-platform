@@ -7,7 +7,7 @@ import {useToast} from '@/composables/useToast'
 import {useAuth} from '@/composables/useAuth'
 import {useResourceWrite} from '@/composables/useResourceWrite'
 import {devices, plotName, plots, controlLogs as logsSeed, cloneRows, reloadData} from '@/api/store'
-import {createControlLog, createDeviceOpRecord} from '@/api/endpoints'
+import {createControlLog} from '@/api/endpoints'
 import type {Device} from '@/data/types'
 import {nowDateTime} from '@/utils/format'
 
@@ -198,12 +198,6 @@ async function confirmControl() {
 
   if (succeeded > 0) {
     toast.success(`已成功下发 ${succeeded} 条${task.action}指令，设备状态已更新`)
-    // 设备操作流水（移动端与 PC 共用一张表，便于按时间复盘）
-    try {
-      await createDeviceOpRecord({ text: `${task.action} ${succeeded} 台设备（${task.devices.map((item) => item.name).join('、')}）` })
-    } catch {
-      // 流水写入失败不影响控制结果，已由控制日志兜底
-    }
   }
   if (failed > 0) {
     toast.error(`${failed} 台设备离线或故障，指令下发失败并已记录日志`)

@@ -2,22 +2,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { myLoginLogs, myOperationLogs, myProfile, reloadData } from '@/api/store'
+import { myProfile, reloadData } from '@/api/store'
 import { changePassword as changePasswordApi, updateMyProfile } from '@/api/endpoints'
 import { ApiError } from '@/api/http'
 import { nowDateTime } from '@/utils/format'
-
-interface SecurityRecord {
-  id: string
-  time: string
-  action: string
-  module: string
-  ip: string
-  result: '成功' | '失败'
-}
 
 const toast = useToast()
 const router = useRouter()
@@ -79,34 +69,13 @@ const pwd = reactive({
   confirm: '',
 })
 
-/** 账号状态：没有档案时如实显示「未知」，不再无条件写「正常」 */
+/**
+ * 账号状态：没有档案时如实显示「未知」，不再无条件写「正常」
+ */
 const statusBadge = computed(() => {
   if (myProfile.status === '启用') return { text: '账号状态：正常', cls: 'tag--ok' }
   if (myProfile.status === '停用') return { text: '账号状态：已停用', cls: 'tag--danger' }
   return { text: '账号状态：未知', cls: 'tag--outline' }
-})
-
-/**
- * 安全记录 = 本人登录日志 + 本人操作日志。
- *
- * 之前这里混着两条硬编码记录（「修改登录密码」「绑定监管短信通道」，IP 固定 10.20.5.118），
- * 而真实日志就在同一个数组里被压在下面 —— 安全记录不允许造假。
- */
-const securityRecords = computed<SecurityRecord[]>(() => {
-  const account = profile.account || (supUser?.account ?? '')
-  if (!account) return []
-  return [...myLoginLogs, ...myOperationLogs]
-    .filter((item) => item.account === account)
-    .map((item) => ({
-      id: item.id,
-      time: item.time,
-      action: item.action,
-      module: item.module,
-      ip: item.ip,
-      result: item.result,
-    }))
-    .sort((a, b) => b.time.localeCompare(a.time))
-    .slice(0, 8)
 })
 
 async function saveProfile() {
@@ -250,35 +219,6 @@ async function changePassword() {
               <button class="btn" type="button" @click="resetProfile">还原</button>
               <button class="btn btn--primary" type="button" @click="saveProfile">保存资料</button>
             </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card__head">
-            <div class="card__title">账号安全记录 <span class="card__sub">最近 8 条</span></div>
-            <span class="tag tag--outline">登录与敏感操作</span>
-          </div>
-          <div class="table-wrap" style="border: 0; border-radius: 0 0 14px 14px">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>时间</th>
-                  <th>操作</th>
-                  <th>模块</th>
-                  <th>IP 地址</th>
-                  <th>结果</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in securityRecords" :key="item.id">
-                  <td class="num cell-muted">{{ item.time }}</td>
-                  <td class="cell-strong">{{ item.action }}</td>
-                  <td>{{ item.module }}</td>
-                  <td class="num">{{ item.ip }}</td>
-                  <td><StatusTag :text="item.result" :tone="item.result === '成功' ? 'ok' : 'danger'" dot /></td>
-                </tr>
-              </tbody>
-            </table>
           </div>
         </section>
       </div>

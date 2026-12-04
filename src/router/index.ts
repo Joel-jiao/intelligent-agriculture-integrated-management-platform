@@ -16,7 +16,7 @@ import { ensureLoaded, type DataKey } from '@/api/store'
  */
 const LAYOUT_BASE: DataKey[] = ['park', 'sysInfo']
 const ADMIN_LAYOUT_DATA: DataKey[] = [...LAYOUT_BASE, 'devices', 'alarms']
-const OPS_LAYOUT_DATA: DataKey[] = [...LAYOUT_BASE, 'devices', 'serviceHealth']
+const OPS_LAYOUT_DATA: DataKey[] = [...LAYOUT_BASE, 'devices']
 const SUP_LAYOUT_DATA: DataKey[] = [...LAYOUT_BASE, 'supWarnings']
 
 const routes: RouteRecordRaw[] = [
@@ -81,29 +81,28 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, portal: 'admin', data: ADMIN_LAYOUT_DATA },
     children: [
       { path: '', redirect: '/login' },
-      { path: 'dashboard', name: 'dashboard', component: () => import('@/pages/home/DashboardPage.vue'), meta: { title: '综合数据看板', data: ['alarms', 'batches', 'devices', 'envSeries', 'harvests', 'monthlyReport', 'park', 'plots', 'qualityOverview', 'workOrders'] } },
+      { path: 'dashboard', name: 'dashboard', component: () => import('@/pages/home/DashboardPage.vue'), meta: { title: '综合数据看板', data: ['alarms', 'batches', 'devices', 'envSeries', 'park', 'plots', 'workOrders'] } },
       { path: 'iot/env', name: 'iot-env', component: () => import('@/pages/iot/EnvMonitorPage.vue'), meta: { title: '环境数据监测', data: ['devices', 'envSeries', 'plots'] } },
       { path: 'iot/devices', name: 'iot-devices', component: () => import('@/pages/iot/DeviceStatusPage.vue'), meta: { title: '设备管理', data: ['devices', 'plots'] } },
-      { path: 'iot/video', name: 'iot-video', component: () => import('@/pages/iot/VideoMonitorPage.vue'), meta: { title: '视频监控', data: ['cameras', 'videoReplays', 'plots'] } },
-      { path: 'iot/water-elec', name: 'iot-water-elec', component: () => import('@/pages/iot/WaterElecStatPage.vue'), meta: { title: '水电计量统计', data: ['monthlyReport', 'park', 'plots', 'waterElectric'] } },
+      { path: 'iot/video', name: 'iot-video', component: () => import('@/pages/iot/VideoMonitorPage.vue'), meta: { title: '视频监控', data: ['devices', 'videoReplays', 'plots'] } },
+      { path: 'iot/water-elec', name: 'iot-water-elec', component: () => import('@/pages/iot/WaterElecStatPage.vue'), meta: { title: '水电计量统计', data: ['park', 'plots', 'waterElectric'] } },
       { path: 'control/device', name: 'control-device', component: () => import('@/pages/control/DeviceControlPage.vue'), meta: { title: '设备远程控制', data: ['devices', 'plots', 'controlLogs'] } },
-      { path: 'control/irrigation', name: 'control-irrigation', component: () => import('@/pages/control/IrrigationPage.vue'), meta: { title: '智能灌溉控制', data: ['plots', 'irrigationPlots', 'irrigationSummary'] } },
+      { path: 'control/irrigation', name: 'control-irrigation', component: () => import('@/pages/control/IrrigationPage.vue'), meta: { title: '智能灌溉控制', data: ['plots', 'irrigationPlots'] } },
       { path: 'control/linkage', name: 'control-linkage', component: () => import('@/pages/control/LinkageStrategyPage.vue'), meta: { title: '自动联动策略', data: ['plots', 'linkageStrategies', 'linkageLogs'] } },
       { path: 'farm/plots', name: 'farm-plots', component: () => import('@/pages/farm/PlotProfilePage.vue'), meta: { title: 'GIS 地块管理', data: ['devices', 'plots'] } },
       { path: 'farm/plot-audit', name: 'farm-plot-audit', component: () => import('@/pages/farm/PlotAuditPage.vue'), meta: { title: '地块档案审核', data: ['plotAudits', 'users'] } },
       { path: 'farm/work-orders', name: 'farm-work-orders', component: () => import('@/pages/farm/WorkOrderListPage.vue'), meta: { title: '农事工单列表', data: ['plots', 'users', 'workOrders'] } },
-      { path: 'farm/work-orders/:id', name: 'farm-work-order-detail', component: () => import('@/pages/farm/WorkOrderDetailPage.vue'), meta: { title: '农事工单详情', data: ['materials', 'plots', 'workOrders', 'workOrderCheckins'] } },
+      { path: 'farm/work-orders/:id', name: 'farm-work-order-detail', component: () => import('@/pages/farm/WorkOrderDetailPage.vue'), meta: { title: '农事工单详情', data: ['materials', 'plots', 'workOrders'] } },
       { path: 'farm/materials', name: 'farm-materials', component: () => import('@/pages/farm/MaterialStockPage.vue'), meta: { title: '农资库存管理', data: ['materials'] } },
-      { path: 'farm/harvest', name: 'farm-harvest', component: () => import('@/pages/farm/HarvestRegisterPage.vue'), meta: { title: '采收登记', data: ['harvests', 'plots', 'users'] } },
       { path: 'trace/batches', name: 'trace-batches', component: () => import('@/pages/trace/BatchListPage.vue'), meta: { title: '溯源批次档案', data: ['batches', 'plots', 'traceTimeline'] } },
       { path: 'trace/qrcode', name: 'trace-qrcode', component: () => import('@/pages/trace/QrcodeGeneratePage.vue'), meta: { title: '溯源码生成', data: ['batches'] } },
       { path: 'trace/inspections', name: 'trace-inspections', component: () => import('@/pages/trace/InspectReportPage.vue'), meta: { title: '检测报告管理', data: ['batches', 'inspections'] } },
       { path: 'trace/recalls', name: 'trace-recalls', component: () => import('@/pages/trace/RecallRegisterPage.vue'), meta: { title: '产品召回登记', data: ['batches', 'recalls'] } },
       { path: 'gis', name: 'gis', component: () => import('@/pages/gis/GisMapOverviewPage.vue'), meta: { title: 'GIS 综合地图', flush: true, data: ['devices', 'envSeries', 'park', 'plots'] } },
       { path: 'alarms', name: 'alarms', component: () => import('@/pages/alarm/AlarmHandlePage.vue'), meta: { title: '告警信息处理', data: ['alarms', 'plots'] } },
-      { path: 'reports', name: 'reports', component: () => import('@/pages/report/ReportExportPage.vue'), meta: { title: '综合报表导出', data: ['batches', 'monthlyReport', 'park', 'plots', 'workOrders', 'exportRecords'] } },
+      { path: 'reports', name: 'reports', component: () => import('@/pages/report/ReportExportPage.vue'), meta: { title: '综合报表导出', data: ['batches', 'park', 'plots', 'waterElectric', 'workOrders', 'exportRecords'] } },
       { path: 'screen/config', name: 'screen-config', component: () => import('@/pages/screen/ScreenConfigPage.vue'), meta: { title: '大屏展示配置', data: ['plots', 'screenConfig'] } },
-      { path: 'profile', name: 'profile', component: () => import('@/pages/admin/ProfilePage.vue'), meta: { title: '个人信息修改', data: ['myLoginLogs', 'plots', 'users', 'loginDevices'] } },
+      { path: 'profile', name: 'profile', component: () => import('@/pages/admin/ProfilePage.vue'), meta: { title: '个人信息修改', data: ['plots', 'users'] } },
     ],
   },
   {
@@ -113,8 +112,7 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, portal: 'ops', data: OPS_LAYOUT_DATA },
     children: [
       { path: '', redirect: '/ops/workbench' },
-      { path: 'workbench', name: 'ops-workbench', component: () => import('@/pages/ops/OpsWorkbenchPage.vue'), meta: { title: '运维工作台', data: ['operationLogs', 'sysInfo', 'serviceHealth'] } },
-      { path: 'tenants', name: 'ops-tenants', component: () => import('@/pages/ops/TenantManagePage.vue'), meta: { title: '租户信息管理', data: ['tenants'] } },
+      { path: 'workbench', name: 'ops-workbench', component: () => import('@/pages/ops/OpsWorkbenchPage.vue'), meta: { title: '运维工作台', data: ['operationLogs', 'sysInfo'] } },
       { path: 'users', name: 'ops-users', component: () => import('@/pages/ops/UserManagePage.vue'), meta: { title: '系统用户管理', data: ['plots', 'roles', 'users'] } },
       { path: 'roles', name: 'ops-roles', component: () => import('@/pages/ops/RolePermissionPage.vue'), meta: { title: 'RBAC 角色权限配置', data: ['roles'] } },
       { path: 'devices', name: 'ops-devices', component: () => import('@/pages/ops/DeviceAccessPage.vue'), meta: { title: '设备接入管理', data: ['devices', 'plots'] } },
@@ -123,8 +121,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'files', name: 'ops-files', component: () => import('@/pages/ops/FileStoragePage.vue'), meta: { title: '文件存储管理', data: ['files'] } },
       { path: 'logs/login', name: 'ops-login-logs', component: () => import('@/pages/ops/LoginLogPage.vue'), meta: { title: '登录日志', data: ['loginLogs'] } },
       { path: 'logs/operation', name: 'ops-operation-logs', component: () => import('@/pages/ops/OperationLogPage.vue'), meta: { title: '操作审计日志', data: ['operationLogs'] } },
-      { path: 'backup', name: 'ops-backup', component: () => import('@/pages/ops/DbBackupPage.vue'), meta: { title: '数据库备份恢复', data: ['backups', 'systemSettings', 'sysInfo'] } },
-      { path: 'profile', name: 'ops-profile', component: () => import('@/pages/ops/OpsProfilePage.vue'), meta: { title: '运维个人设置', data: ['opApiKeys', 'opSessions'] } },
+      { path: 'profile', name: 'ops-profile', component: () => import('@/pages/ops/OpsProfilePage.vue'), meta: { title: '运维个人设置' } },
     ],
   },
   {
@@ -134,13 +131,13 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, portal: 'sup', data: SUP_LAYOUT_DATA },
     children: [
       { path: '', redirect: '/sup/overview' },
-      { path: 'overview', name: 'sup-overview', component: () => import('@/pages/supervise/SupOverviewPage.vue'), meta: { title: '监管数据总览', data: ['batches', 'inspections', 'plots', 'qualityOverview', 'recalls', 'supWarnings'] } },
-      { path: 'quality', name: 'sup-quality', component: () => import('@/pages/supervise/QualityOverviewPage.vue'), meta: { title: '辖区质量安全总览', data: ['inspections', 'qualityOverview'] } },
+      { path: 'overview', name: 'sup-overview', component: () => import('@/pages/supervise/SupOverviewPage.vue'), meta: { title: '监管数据总览', data: ['batches', 'inspections', 'plots', 'recalls', 'supWarnings'] } },
+      { path: 'quality', name: 'sup-quality', component: () => import('@/pages/supervise/QualityOverviewPage.vue'), meta: { title: '辖区质量安全总览', data: ['inspections'] } },
       { path: 'trace', name: 'sup-trace', component: () => import('@/pages/supervise/TraceQueryPage.vue'), meta: { title: '农产品溯源查询', data: ['batches', 'inspections', 'traceTimeline', 'plots'] } },
       { path: 'pesticide', name: 'sup-pesticide', component: () => import('@/pages/supervise/PesticideLedgerPage.vue'), meta: { title: '农药农资使用记录', data: ['pesticideLedger', 'plots'] } },
       { path: 'warnings', name: 'sup-warnings', component: () => import('@/pages/supervise/WarningListPage.vue'), meta: { title: '监管预警管理', data: ['supWarnings'] } },
-      { path: 'reports', name: 'sup-reports', component: () => import('@/pages/supervise/SupReportPage.vue'), meta: { title: '监管报表导出', data: ['batches', 'exportRecords', 'pesticideLedger', 'qualityOverview', 'supWarnings', 'tenants', 'plots'] } },
-      { path: 'profile', name: 'sup-profile', component: () => import('@/pages/supervise/SupProfilePage.vue'), meta: { title: '监管账号设置', data: ['myLoginLogs', 'myOperationLogs', 'myProfile'] } },
+      { path: 'reports', name: 'sup-reports', component: () => import('@/pages/supervise/SupReportPage.vue'), meta: { title: '监管报表导出', data: ['batches', 'exportRecords', 'inspections', 'pesticideLedger', 'supWarnings', 'plots'] } },
+      { path: 'profile', name: 'sup-profile', component: () => import('@/pages/supervise/SupProfilePage.vue'), meta: { title: '监管账号设置', data: ['myProfile'] } },
     ],
   },
   {
@@ -149,12 +146,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, portal: 'app' },
     children: [
       { path: '', redirect: '/app/home' },
-      { path: 'home', name: 'app-home', component: () => import('@/pages/home/HomePage.vue'), meta: { title: '农户工作台', data: ['alarms', 'envSeries', 'park', 'plots', 'weather', 'workOrders'] } },
+      { path: 'home', name: 'app-home', component: () => import('@/pages/home/HomePage.vue'), meta: { title: '农户工作台', data: ['alarms', 'envSeries', 'park', 'plots', 'workOrders'] } },
       { path: 'tasks', name: 'app-tasks', component: () => import('@/pages/task/TaskListPage.vue'), meta: { title: '农事任务列表', data: ['workOrders', 'plots'] } },
-      { path: 'tasks/:id', name: 'app-task-detail', component: () => import('@/pages/task/TaskDetailPage.vue'), meta: { title: '农事任务详情', data: ['materials', 'users', 'workOrders', 'workOrderCheckins', 'workOrderUsages'] } },
+      { path: 'tasks/:id', name: 'app-task-detail', component: () => import('@/pages/task/TaskDetailPage.vue'), meta: { title: '农事任务详情', data: ['materials', 'users', 'workOrders'] } },
       { path: 'messages', name: 'app-messages', component: () => import('@/pages/message/AlarmMessagePage.vue'), meta: { title: '告警消息', data: ['messages'] } },
       { path: 'env', name: 'app-env', component: () => import('@/pages/env/EnvDataPage.vue'), meta: { title: '环境数据查看', data: ['devices', 'envSeries', 'plots'] } },
-      { path: 'devices', name: 'app-devices', component: () => import('@/pages/device/DeviceControlPage.vue'), meta: { title: '移动端设备控制', data: ['devices', 'plots', 'deviceOpRecords'] } },
+      { path: 'devices', name: 'app-devices', component: () => import('@/pages/device/DeviceControlPage.vue'), meta: { title: '移动端设备控制', data: ['devices', 'plots', 'controlLogs'] } },
       { path: 'trace-scan', name: 'app-trace-scan', component: () => import('@/pages/trace/TraceScanPage.vue'), meta: { title: '扫码溯源录入', data: ['plots'] } },
       { path: 'plots', name: 'app-plots', component: () => import('@/pages/mine/MyPlotsPage.vue'), meta: { title: '我的地块', data: ['devices', 'farmerPlots'] } },
       { path: 'plots/submit', name: 'app-plot-submit', component: () => import('@/pages/mine/PlotSubmitPage.vue'), meta: { title: '地块录入', data: ['farmerPlots'] } },

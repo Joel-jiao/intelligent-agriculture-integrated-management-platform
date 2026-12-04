@@ -4,8 +4,8 @@ import AppModal from '@/components/ui/AppModal.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { devices as seedDevices, plots, deviceOpRecords as recordsSeed, cloneRows } from '@/api/store'
-import { ENDPOINTS, createControlLog, createDeviceOpRecord } from '@/api/endpoints'
+import { devices as seedDevices, plots, controlLogs as recordsSeed, cloneRows } from '@/api/store'
+import { ENDPOINTS, createControlLog } from '@/api/endpoints'
 import type { Device } from '@/data/types'
 import { nowDateTime } from '@/utils/format'
 
@@ -30,15 +30,29 @@ interface OpRecord {
   text: string
 }
 
-const records = ref<OpRecord[]>(cloneRows<OpRecord>(recordsSeed))
-let recordSeq = 2
+interface ControlLogRow {
+  id?: string | number
+  device?: string
+  action?: string
+  result?: string
+  time?: string
+  createdAt?: string
+}
 
-/** 操作流水：先更新内存保证即时反馈，再异步落库（移动端每次动作一条） */
+/** 操作流水直接来自后端控制日志 */
+const records = ref<OpRecord[]>(
+  cloneRows<ControlLogRow>(recordsSeed).map((row, index) => ({
+    id: index + 1,
+    time: String(row.time ?? row.createdAt ?? ''),
+    text: [row.device, row.action, row.result].filter((part) => part !== undefined && part !== '').join(' · '),
+  })),
+)
+let recordSeq = records.value.length
+
+/** 操作流水：先更新内存保证即时反馈，真实日志由控制动作写入 controlLogs */
 function appendRecord(text: string) {
   recordSeq += 1
-  const row: OpRecord = { id: recordSeq, time: nowDateTime(), text }
-  records.value.unshift(row)
-  void createDeviceOpRecord({ text, time: row.time }).catch(() => undefined)
+  records.value.unshift({ id: recordSeq, time: nowDateTime(), text })
 }
 
 function onLockChange() {

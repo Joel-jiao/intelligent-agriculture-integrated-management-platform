@@ -6,8 +6,8 @@ import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
 import { createExportRecord } from '@/api/endpoints'
 import { exportRecords as exportRecordSeed } from '@/api/store'
-import { batches, pesticideLedger, qualityOverview, plotName, supWarnings, tenants } from '@/api/store'
-import { buildCsv, downloadText, lastMonthRange, monthOffset, nowDateTime, today } from '@/utils/format'
+import { batches, inspections, pesticideLedger, plotName, supWarnings } from '@/api/store'
+import { buildCsv, downloadText, monthOffset, nowDateTime, today } from '@/utils/format'
 
 type ReportKey = 'quality' | 'trace' | 'pesticide' | 'warning'
 type StatItem = { label: string; value: string | number; unit: string; icon: string; note: string }
@@ -36,12 +36,41 @@ const endDate = ref(today())
 const district = ref('全部辖区')
 
 // 辖区范围来自后端租户列表（/api/v1/system/tenants）
-const districtOptions = computed(() => ['全部辖区', ...tenants.map((tenant) => tenant.name)])
+// 辖区范围暂只支持全部辖区：新后端已无租户表
+const districtOptions = ['全部辖区']
+
+/** 质量统计由检测报告本地聚合 */
+const qualityStats = computed(() => {
+  const total = inspections.length
+  const qualified = inspections.filter((item) => item.result === '合格').length
+  return {
+    total,
+    qualified,
+    unqualified: total - qualified,
+    passRate: total === 0 ? 0 : Math.round((qualified / total) * 1000) / 10,
+  }
+})
+
+const cropStats = computed(() => {
+  const map = new Map<string, { total: number; qualified: number }>()
+  inspections.forEach((item) => {
+    const key = item.crop || '未分类'
+    const current = map.get(key) ?? { total: 0, qualified: 0 }
+    current.total += 1
+    if (item.result === '合格') current.qualified += 1
+    map.set(key, current)
+  })
+  return Array.from(map.entries()).map(([name, value]) => ({
+    name,
+    batches: value.total,
+    passRate: value.total === 0 ? 0 : Math.round((value.qualified / value.total) * 1000) / 10,
+  }))
+})
 const monthLabels = computed(() => {
-  const count = Math.max(qualityOverview.trend.length, 1)
+  const count = Math.max(chartBuckets.value.length, 1)
   return Array.from({ length: count }, (_, index) => {
-    const [, month] = monthOffset(index - (count - 1)).split('-')
-    return `${Number(month)}月`
+    const [month] = chartBuckets.value[index] ?? ['2026-01']
+    return `${Number(month.slice(5, 7))}月`
   })
 })
 
@@ -50,10 +79,10 @@ const activeInfo = computed(() => reports.find((item) => item.key === active.val
 const statCards = computed<StatItem[]>(() => {
   if (active.value === 'quality') {
     return [
-      { label: '抽检批次', value: qualityOverview.inspectedBatches, unit: '批', icon: '检', note: '近 6 个月累计' },
-      { label: '抽检合格率', value: qualityOverview.passRate, unit: '%', icon: '合', note: '农残与重金属均达标' },
-      { label: '不合格批次', value: qualityOverview.unqualified, unit: '批', icon: '异', note: '均已启动处置' },
-      { label: '产品召回', value: qualityOverview.recalls, unit: '起', icon: '召', note: '已启动召回流程' },
+      { label: '抽检批次', value: qualityStats.value.total, unit: '批', icon: '检', note: '平台检测报告累计' },
+      { label: '抽检合格率', value: qualityStats.value.passRate, unit: '%', icon: '合', note: '农残与重金属均达标' },
+      { label: '不合格批次', value: qualityStats.value.unqualified, unit: '批', icon: '异', note: '均已启动处置' },
+      { label: '产品召回', value: batches.filter((item) => item.status === '已召回').length, unit: '起', icon: '召', note: '已启动召回流程' },
     ]
   }
   if (active.value === 'trace') {
@@ -89,7 +118,7 @@ const previewHeaders = computed<string[]>(() => {
 
 const previewRows = computed<Array<Array<string | number>>>(() => {
   if (active.value === 'quality') {
-    return qualityOverview.categories.map((item) => [
+    return cropStats.value.map((item) => [
       item.name,
       item.batches,
       `${item.passRate}%`,
@@ -119,12 +148,28 @@ const previewRows = computed<Array<Array<string | number>>>(() => {
   return supWarnings.map((item) => [item.title, item.type, item.entity, item.level, item.status, item.createdAt])
 })
 
-const chartValues = computed<number[]>(() => {
-  if (active.value === 'quality') return [68, 70, 74, 76, 71, 72]
-  if (active.value === 'trace') return [12, 15, 18, 16, 14, 6]
-  if (active.value === 'pesticide') return [8, 10, 9, 7, 6, 6]
-  return [5, 6, 4, 3, 2, 6]
+/** 近 6 个月数据：按当前报表类型取对应业务时间列统计 */
+const chartBuckets = computed<Array<[string, number]>>(() => {
+  const times =
+    active.value === 'quality'
+      ? inspections.map((item) => item.testedAt)
+      : active.value === 'trace'
+        ? batches.map((item) => item.harvestedAt)
+        : active.value === 'pesticide'
+          ? pesticideLedger.map((item) => item.date)
+          : supWarnings.map((item) => item.createdAt)
+  const map = new Map<string, number>()
+  times.forEach((time) => {
+    const month = time.slice(0, 7)
+    if (!month) return
+    map.set(month, (map.get(month) ?? 0) + 1)
+  })
+  return Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-6)
 })
+
+const chartValues = computed<number[]>(() => chartBuckets.value.map(([, value]) => value))
 
 const chartUnit = computed(() => {
   if (active.value === 'quality' || active.value === 'trace') return ' 批'
@@ -132,31 +177,17 @@ const chartUnit = computed(() => {
 })
 
 /**
- * 导出记录：优先展示后端 exportRecords（管理端导出也在其中），
- * 集合为空时退回页面自带的两条历史示例，避免首屏空白。
+ * 导出记录：展示后端 exportRecords（管理端导出也在其中），无记录时如实空态。
  */
-const previousMonth = lastMonthRange()
-
 const exportRecords = reactive<ExportRecord[]>(
-  exportRecordSeed.length > 0
-    ? (exportRecordSeed as Array<Record<string, unknown>>).map((row) => ({
-        id: String(row.id ?? ''),
-        name: String(row.name ?? ''),
-        type: String(row.format ?? '报表'),
-        range: String(row.time ?? ''),
-        createdAt: String(row.time ?? ''),
-        status: String(row.status ?? '已生成'),
-      }))
-    : [
-        {
-          id: `ER-${previousMonth.start.replace(/-/g, '')}`,
-          name: `${previousMonth.label}质量安全汇总`,
-          type: '质量安全汇总',
-          range: `${previousMonth.start} ~ ${previousMonth.end}`,
-          createdAt: `${previousMonth.end} 09:12`,
-          status: '已生成',
-        },
-      ],
+  (exportRecordSeed as Array<Record<string, unknown>>).map((row) => ({
+    id: String(row.id ?? ''),
+    name: String(row.name ?? ''),
+    type: String(row.format ?? '报表'),
+    range: String(row.time ?? ''),
+    createdAt: String(row.time ?? ''),
+    status: String(row.status ?? '已生成'),
+  })),
 )
 
 function applyRange() {
@@ -348,6 +379,9 @@ function addRecord(label: string, status: string) {
               <td>
                 <span class="tag" :class="item.status === '已生成' ? 'tag--ok' : 'tag--warn'">{{ item.status }}</span>
               </td>
+            </tr>
+            <tr v-if="exportRecords.length === 0">
+              <td colspan="6"><div class="empty">暂无导出记录</div></td>
             </tr>
           </tbody>
         </table>

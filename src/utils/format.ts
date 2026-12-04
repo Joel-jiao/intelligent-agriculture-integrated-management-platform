@@ -103,7 +103,9 @@ export function nowDateTime(): string {
 }
 
 export function formatNumber(value: number, digits = 0): string {
-  return value.toLocaleString('zh-CN', {
+  // 后端字段可能缺失（如园区单例为空），非有限数字统一按 0 展示，避免 toLocaleString 崩溃
+  const safe = Number.isFinite(value) ? value : 0
+  return safe.toLocaleString('zh-CN', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })

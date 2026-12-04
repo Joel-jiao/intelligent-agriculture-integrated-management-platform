@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useAuth } from '@/composables/useAuth'
-import { alarms, envSeries, park, plotName, plots, weather, workOrders } from '@/api/store'
+import { alarms, envSeries, park, plotName, plots, workOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { today } from '@/utils/format'
 
@@ -72,11 +72,6 @@ function levelTone(level: string): 'danger' | 'warn' | 'info' {
           <h2>早上好，{{ farmerName }}</h2>
           <p>{{ today() }} · {{ park.name }}</p>
           <p>{{ farmerPlot?.name ?? '园区地块' }} · {{ farmerPlot?.crop ?? '作物' }}种植管理</p>
-        </div>
-        <div class="mobile-hero__weather">
-          <b class="font-num">{{ weather.temperature }}℃</b>
-          <span>{{ weather.condition }}</span>
-          <span>{{ weather.wind }}</span>
         </div>
       </div>
     </section>

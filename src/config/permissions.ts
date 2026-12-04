@@ -28,7 +28,6 @@ const RULES: ModuleRule[] = [
 
   // 运维端
   { prefix: '/ops/workbench', module: 'workbench' },
-  { prefix: '/ops/tenants', module: 'tenants' },
   { prefix: '/ops/users', module: 'users' },
   { prefix: '/ops/roles', module: 'roles' },
   { prefix: '/ops/devices', module: 'device-access' },
@@ -36,7 +35,6 @@ const RULES: ModuleRule[] = [
   { prefix: '/ops/openapi', module: 'openapi' },
   { prefix: '/ops/files', module: 'files' },
   { prefix: '/ops/logs', module: 'logs' },
-  { prefix: '/ops/backup', module: 'backup' },
 
   // 监管端
   { prefix: '/sup/overview', module: 'sup-overview' },

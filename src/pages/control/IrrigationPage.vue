@@ -3,8 +3,8 @@ import { computed, reactive, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
-import { cloneRows, irrigationPlots as irrigationPlotsSeed, irrigationSummary, plots, reloadData } from '@/api/store'
-import { updateIrrigationPlot, updateIrrigationSummary } from '@/api/endpoints'
+import { cloneRows, irrigationPlots as irrigationPlotsSeed, plots, reloadData } from '@/api/store'
+import { updateIrrigationPlot } from '@/api/endpoints'
 import type { Plot } from '@/data/types'
 import { formatNumber, nowDateTime } from '@/utils/format'
 
@@ -51,9 +51,8 @@ const cards = reactive<IrrigationPlot[]>(
     .filter((item): item is IrrigationPlot => item !== null),
 )
 
-const todayWater = computed(() => irrigationSummary.todayWater)
-const todayArea = computed(() => irrigationSummary.todayArea)
-const savingRate = computed(() => irrigationSummary.savingRate)
+const todayWater = computed(() => cards.reduce((sum, item) => sum + item.planned, 0))
+const todayArea = computed(() => Number(cards.reduce((sum, item) => sum + item.plot.area, 0).toFixed(2)))
 const runningCount = computed(() => cards.filter((item) => item.status === '运行中').length)
 
 function moistureTone(moisture: number): 'ok' | 'warn' | 'danger' {
@@ -98,10 +97,6 @@ async function start(item: IrrigationPlot) {
   const stamp = nowDateTime()
   try {
     await updateIrrigationPlot(item.id, { status: '运行中', lastRun: stamp })
-    await updateIrrigationSummary({
-      todayWater: (irrigationSummary.todayWater ?? 0) + item.planned,
-      todayArea: Number(((irrigationSummary.todayArea ?? 0) + item.plot.area).toFixed(2)),
-    })
   } catch (error) {
     toast.error(`灌溉指令下发失败：${(error as Error).message}`)
     return
@@ -109,7 +104,6 @@ async function start(item: IrrigationPlot) {
   item.status = '运行中'
   // 写的是刚落到库里的真实时间戳；此前这里填 '刚刚'，页面显示的就不是库里的值。
   item.lastRun = stamp
-  void reloadData(['irrigationSummary'])
   toast.success(`${item.plot.name} 已下发灌溉指令，计划灌溉 ${item.planned} m³`)
 }
 
@@ -210,17 +204,12 @@ const queue = computed(() => [
       <section class="kpi">
         <div class="kpi__label">今日用水量</div>
         <div class="kpi__value">{{ formatNumber(todayWater) }}<small>m³</small></div>
-        <div class="kpi__meta">较昨日减少 12 m³</div>
+        <div class="kpi__meta">按各地块计划灌溉量汇总</div>
       </section>
       <section class="kpi">
         <div class="kpi__label">灌溉面积</div>
         <div class="kpi__value">{{ todayArea }}<small>亩</small></div>
         <div class="kpi__meta">覆盖 {{ cards.length }} 个地块</div>
-      </section>
-      <section class="kpi">
-        <div class="kpi__label">节水率</div>
-        <div class="kpi__value">{{ savingRate }}<small>%</small></div>
-        <div class="kpi__meta">滴灌 + 墒情联动</div>
       </section>
       <section class="kpi">
         <div class="kpi__label">运行中任务</div>

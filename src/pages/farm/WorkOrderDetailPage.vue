@@ -5,14 +5,13 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { DETAIL_ENDPOINTS, ENDPOINTS } from '@/api/endpoints'
-import { workOrderCheckins as checkinsSeed, cloneRows, findPlot, materials, plotName, workOrders as seedWorkOrders } from '@/api/store'
+import { ENDPOINTS } from '@/api/endpoints'
+import { findPlot, plotName, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
-import { formatNumber, nowDateTime } from '@/utils/format'
 
 const toast = useToast()
 const route = useRoute()
-const { createRow, patchRow } = useResourceWrite()
+const { patchRow } = useResourceWrite()
 
 const orderList = ref<WorkOrder[]>(seedWorkOrders.map((item) => ({ ...item })))
 const routeId = computed(() => String(route.params.id ?? ''))
@@ -47,7 +46,7 @@ const steps = [
   { title: '农户接单', desc: '负责人确认任务与作业要求' },
   { title: '现场打卡', desc: '到达地块后完成 GPS 定位打卡' },
   { title: '上传照片', desc: '上传作业过程与结果现场照片' },
-  { title: '提交验收', desc: '填写工时与农资用量后提交' },
+  { title: '提交验收', desc: '上传现场照片后提交验收' },
   { title: '验收完成', desc: '管理员验收通过并归档' },
 ]
 
@@ -66,7 +65,8 @@ interface CheckinItem {
   distance: string
 }
 
-const checkins = ref<CheckinItem[]>(cloneRows<CheckinItem>(checkinsSeed))
+/** 打卡记录待 P1.4 接入工单执行记录，先保持空态 */
+const checkins = ref<CheckinItem[]>([])
 
 interface PhotoItem {
   id: number
@@ -75,23 +75,6 @@ interface PhotoItem {
 
 const photos = ref<PhotoItem[]>([])
 let photoSeq = 0
-
-interface UsageItem {
-  id: number
-  time: string
-  hours: number
-  material: string
-  amount: string
-}
-
-const usages = ref<UsageItem[]>([])
-let usageSeq = 0
-
-const usageForm = ref({
-  hours: '',
-  materialId: materials[0]?.id ?? '',
-  amount: '',
-})
 
 async function acceptOrder() {
   const target = order.value
@@ -141,34 +124,6 @@ async function approve() {
   )
 }
 
-function locate(): Promise<GeolocationPosition | null> {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve(null)
-      return
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve(position),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000 },
-    )
-  })
-}
-
-async function addCheckin() {
-  const position = await locate()
-  const lat = position ? position.coords.latitude.toFixed(5) : ''
-  const lng = position ? position.coords.longitude.toFixed(5) : ''
-  const distance = position ? '—' : '定位不可用'
-  const created: CheckinItem = { id: 0, time: nowDateTime(), lat, lng, distance }
-  const saved = await createRow(DETAIL_ENDPOINTS.workOrderCheckins, created, [checkins.value, checkinsSeed], {
-    success: position ? '现场打卡成功，已记录当前位置' : '定位不可用，已记录打卡时间',
-    local: created,
-    position: 'prepend',
-  })
-  if (!saved) return
-}
-
 function onPhotoChange(event: Event) {
   const input = event.target as HTMLInputElement
   const files = input.files
@@ -186,28 +141,6 @@ function onPhotoChange(event: Event) {
 function removePhoto(id: number) {
   photos.value = photos.value.filter((item) => item.id !== id)
 }
-
-function addUsage() {
-  const hours = Number(usageForm.value.hours)
-  if (Number.isNaN(hours) || hours <= 0) {
-    toast.warn('请填写有效的工时（小时）')
-    return
-  }
-  const material = materials.find((item) => item.id === usageForm.value.materialId)
-  usageSeq += 1
-  usages.value.unshift({
-    id: usageSeq,
-    time: nowDateTime(),
-    hours,
-    material: material ? `${material.name}（${material.unit}）` : '未使用农资',
-    amount: usageForm.value.amount.trim() || '0',
-  })
-  usageForm.value.hours = ''
-  usageForm.value.amount = ''
-  toast.success('工时与农资用量记录已添加')
-}
-
-const totalHours = computed(() => usages.value.reduce((sum, item) => sum + item.hours, 0))
 </script>
 
 <template>
@@ -261,7 +194,7 @@ const totalHours = computed(() => usages.value.reduce((sum, item) => sum + item.
             <div class="card__body">
               <div class="notice notice--brand">{{ order.requirement }}</div>
               <div class="notice notice--warn" style="margin-top: 10px">
-                作业完成后需上传现场照片，并登记本次工时与农资用量，方可在移动端提交验收。
+                作业完成后需上传现场照片方可提交验收；工时与农资记录待 P1.4 接入。
               </div>
             </div>
           </section>
@@ -293,53 +226,11 @@ const totalHours = computed(() => usages.value.reduce((sum, item) => sum + item.
 
           <section class="card">
             <div class="card__head">
-              <div class="card__title">工时与农资用量 <span class="card__sub">累计工时 {{ formatNumber(totalHours, 1) }} 小时</span></div>
-              <span class="tag tag--outline">{{ usages.length }} 条记录</span>
+              <div class="card__title">工时与农资用量</div>
+              <span class="tag tag--outline">待接入</span>
             </div>
             <div class="card__body">
-              <div class="usage-form">
-                <label class="field">
-                  <span class="field__label">工时（小时）</span>
-                  <input v-model="usageForm.hours" class="input" type="number" min="0" step="0.5" placeholder="如 3.5" />
-                </label>
-                <label class="field">
-                  <span class="field__label">农资</span>
-                  <select v-model="usageForm.materialId" class="select">
-                    <option v-for="item in materials" :key="item.id" :value="item.id">{{ item.name }}</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field__label">用量</span>
-                  <input v-model="usageForm.amount" class="input" type="text" placeholder="如 2 kg / 3 瓶" />
-                </label>
-                <button class="btn btn--primary" type="button" @click="addUsage">添加记录</button>
-              </div>
-
-              <div class="table-wrap" style="margin-top: 12px">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>记录时间</th>
-                      <th>工时</th>
-                      <th>农资</th>
-                      <th>用量</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-if="usages.length === 0">
-                      <td colspan="4">
-                        <div class="empty" style="padding: 20px">暂无工时与农资记录，请在上方添加</div>
-                      </td>
-                    </tr>
-                    <tr v-for="item in usages" :key="item.id">
-                      <td class="num">{{ item.time }}</td>
-                      <td class="num">{{ formatNumber(item.hours, 1) }} h</td>
-                      <td>{{ item.material }}</td>
-                      <td class="num">{{ item.amount }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <div class="empty" style="padding: 20px">工时与农资记录将接入工单执行记录（P1.4），当前版本暂未开放</div>
             </div>
           </section>
         </div>
@@ -362,8 +253,6 @@ const totalHours = computed(() => usages.value.reduce((sum, item) => sum + item.
               <div class="kv">
                 <div class="kv__item"><span>责任地块</span><b>{{ order.plot }}</b></div>
                 <div class="kv__item"><span>作物品种</span><b>{{ findPlot(order.plot)?.variety ?? '—' }}</b></div>
-                <div class="kv__item"><span>累计工时</span><b>{{ formatNumber(totalHours, 1) }} 小时</b></div>
-                <div class="kv__item"><span>现场打卡</span><b>{{ checkins.length }} 次</b></div>
               </div>
 
               <div class="order-actions">
@@ -379,10 +268,12 @@ const totalHours = computed(() => usages.value.reduce((sum, item) => sum + item.
           <section class="card">
             <div class="card__head">
               <div class="card__title">现场打卡记录</div>
-              <button class="btn btn--sm" type="button" @click="addCheckin">现场打卡</button>
             </div>
             <div class="card__body">
-              <div class="checkin-list">
+              <div v-if="checkins.length === 0" class="empty" style="padding: 20px">
+                打卡记录将接入工单执行记录（P1.4），当前版本暂未开放
+              </div>
+              <div v-else class="checkin-list">
                 <div v-for="item in checkins" :key="item.id" class="checkin-item">
                   <span class="checkin-item__dot" />
                   <div style="flex: 1; min-width: 0">

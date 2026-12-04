@@ -5,7 +5,7 @@ import type { MenuGroup } from '@/config/menus'
 import { can, moduleOf } from '@/config/permissions'
 import { useAuth, portalNames, type Portal } from '@/composables/useAuth'
 import { useTheme } from '@/composables/useTheme'
-import { alarms, devices, park, serviceHealth, supWarnings, sysInfo } from '@/api/store'
+import { alarms, devices, park, supWarnings, sysInfo } from '@/api/store'
 
 const props = defineProps<{
   portal: Extract<Portal, 'admin' | 'ops' | 'sup'>
@@ -38,14 +38,14 @@ const chips = computed<Record<string, string>>(() => {
   const gatewayOnline = gateways.filter((item) => item.status === '在线').length
   return {
     admin: `网关在线 ${gatewayOnline} / ${gateways.length}`,
-    ops: `MQTT 吞吐 ${sysInfo.mqttMessages.toLocaleString()} 条`,
+    // 新后端 /system/info 不再提供 mqttMessages，缺省按 0 展示
+    ops: `MQTT 吞吐 ${Number(sysInfo.mqttMessages ?? 0).toLocaleString()} 条`,
     // 取园区概览的实时地块计数：监管端没有 farm 权限，单独拉 /farm/plots 只会 403
     sup: `辖区覆盖 ${park.plots ?? 0} 个地块`,
   }
 })
 const alertCount = computed<Record<string, number>>(() => ({
   admin: alarms.filter((item) => item.status !== '已归档').length,
-  ops: (serviceHealth as Array<{ status: string }>).filter((item) => item.status === '告警').length,
   sup: supWarnings.filter((item) => item.status !== '已办结').length,
 }))
 

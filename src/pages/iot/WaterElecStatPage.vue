@@ -3,9 +3,8 @@ import { computed, ref } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import BarChart from '@/components/ui/BarChart.vue'
-import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
-import { monthlyReport, park, plots, waterElectric } from '@/api/store'
+import { park, plots, waterElectric } from '@/api/store'
 import { buildCsv, downloadText, formatNumber } from '@/utils/format'
 
 const toast = useToast()
@@ -16,10 +15,6 @@ const selectedPlot = ref('all')
 
 const monthLabels = waterElectric.months
 
-function monthIndexOf(rowMonth: string): number {
-  return monthLabels.indexOf(`${Number(rowMonth.slice(5, 7))}月`)
-}
-
 const startIndex = computed(() => Math.max(0, monthLabels.indexOf(rangeStart.value)))
 const endIndex = computed(() => Math.max(0, monthLabels.indexOf(rangeEnd.value)))
 const lowIndex = computed(() => Math.min(startIndex.value, endIndex.value))
@@ -28,18 +23,23 @@ const highIndex = computed(() => Math.max(startIndex.value, endIndex.value))
 const plotFactor = computed(() => {
   if (selectedPlot.value === 'all') return 1
   const plot = plots.find((item) => item.id === selectedPlot.value)
-  return plot ? plot.area / park.area : 1
+  return plot && park.area > 0 ? plot.area / park.area : 1
 })
 
 const plotScope = computed(() =>
   selectedPlot.value === 'all' ? '全园区' : plots.find((item) => item.id === selectedPlot.value)?.name ?? '全园区',
 )
 
+const allRows = computed(() =>
+  monthLabels.map((month, index) => ({
+    month,
+    water: waterElectric.water[index] ?? 0,
+    electric: waterElectric.electric[index] ?? 0,
+  })),
+)
+
 const reportRows = computed(() =>
-  monthlyReport.filter((row) => {
-    const index = monthIndexOf(row.month)
-    return index >= lowIndex.value && index <= highIndex.value
-  }),
+  allRows.value.filter((_, index) => index >= lowIndex.value && index <= highIndex.value),
 )
 
 const displayRows = computed(() =>
@@ -47,7 +47,6 @@ const displayRows = computed(() =>
     ...row,
     water: Math.round(row.water * plotFactor.value),
     electric: Math.round(row.electric * plotFactor.value),
-    cost: Math.round(row.cost * plotFactor.value),
   })),
 )
 
@@ -77,7 +76,7 @@ const electricChange = computed(() => {
   return Math.round(((last.electric - prev.electric) / prev.electric) * 1000) / 10
 })
 
-const chartLabels = computed(() => displayRows.value.map((row) => `${Number(row.month.slice(5, 7))}月`))
+const chartLabels = computed(() => displayRows.value.map((row) => row.month))
 const waterValues = computed(() => displayRows.value.map((row) => row.water))
 const electricValues = computed(() => displayRows.value.map((row) => row.electric))
 
@@ -89,10 +88,10 @@ function applyFilters() {
 }
 
 function exportCsv() {
-  const rows = displayRows.value.map((row) => [row.month, row.water, row.electric, row.cost, row.alarms, row.orders])
+  const rows = displayRows.value.map((row) => [row.month, row.water, row.electric])
   downloadText(
     `水电计量统计_${plotScope.value}_${rangeStart.value}-${rangeEnd.value}.csv`,
-    buildCsv(['月份', '用水量(m³)', '用电量(kWh)', '费用(元)', '告警数', '工单数'], rows),
+    buildCsv(['月份', '用水量(m³)', '用电量(kWh)'], rows),
   )
   toast.info(`已导出 ${rows.length} 条月度水电记录`)
 }
@@ -155,19 +154,13 @@ function exportCsv() {
         :trend-up="electricChange <= 0"
       />
       <StatCard
-        label="本月水电费用"
-        :value="formatNumber(latest?.cost ?? 0)"
-        unit="元"
-        note="含基本电费与水资源费"
-        accent
-      />
-      <StatCard
         label="水电同比"
         :value="Math.abs(yoy)"
         unit="%"
         :trend="`${yoy > 0 ? '+' : ''}${yoy}% 环比`"
         :trend-up="yoy <= 0"
         note="用水与用电合计"
+        accent
       />
     </div>
 
@@ -212,10 +205,6 @@ function exportCsv() {
                 <th>月份</th>
                 <th>用水量 (m³)</th>
                 <th>用电量 (kWh)</th>
-                <th>费用 (元)</th>
-                <th>告警数</th>
-                <th>工单数</th>
-                <th>状态</th>
               </tr>
             </thead>
             <tbody>
@@ -223,16 +212,9 @@ function exportCsv() {
                 <td class="num cell-strong">{{ row.month }}</td>
                 <td class="num">{{ formatNumber(row.water) }}</td>
                 <td class="num">{{ formatNumber(row.electric) }}</td>
-                <td class="num">{{ formatNumber(row.cost) }}</td>
-                <td class="num">{{ row.alarms }}</td>
-                <td class="num">{{ row.orders }}</td>
-                <td>
-                  <StatusTag v-if="row.alarms > 20" text="偏高" tone="warn" />
-                  <StatusTag v-else text="正常" tone="ok" />
-                </td>
               </tr>
               <tr v-if="displayRows.length === 0">
-                <td colspan="7"><div class="empty">所选时间范围内暂无计量数据</div></td>
+                <td colspan="3"><div class="empty">所选时间范围内暂无计量数据</div></td>
               </tr>
             </tbody>
           </table>

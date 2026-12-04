@@ -4,14 +4,14 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import VideoStage from '@/components/ui/VideoStage.vue'
 import { useToast } from '@/composables/useToast'
-import { cameras, plotName, videoReplays as replayRecordsSeed, cloneRows, reloadData } from '@/api/store'
-import type { Camera } from '@/data/types'
+import { devices, plotName, videoReplays as replayRecordsSeed, cloneRows, reloadData } from '@/api/store'
+import type { Device } from '@/data/types'
 import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
 
-const cameraList = computed(() => cameras)
-const selectedId = ref(cameras[0]?.id ?? '')
+const cameraList = computed(() => devices.filter((item) => item.type === '摄像头'))
+const selectedId = ref(cameraList.value[0]?.id ?? '')
 const viewMode = ref<'single' | 'grid'>('single')
 const period = ref<'today' | '3d' | '7d'>('today')
 
@@ -20,7 +20,7 @@ const hues = [145, 165, 182, 120, 205, 132]
 const selectedCamera = computed(() => cameraList.value.find((item) => item.id === selectedId.value) ?? cameraList.value[0])
 
 const onlineCount = computed(() => cameraList.value.filter((item) => item.status === '在线').length)
-const offlineCount = computed(() => cameraList.value.filter((item) => item.status === '离线').length)
+const offlineCount = computed(() => cameraList.value.filter((item) => item.status !== '在线').length)
 const onlineRate = computed(() =>
   cameraList.value.length === 0 ? 0 : Math.round((onlineCount.value / cameraList.value.length) * 100),
 )
@@ -30,9 +30,9 @@ function hueOf(id: string): number {
   return hues[index] ?? 145
 }
 
-function selectCamera(camera: Camera) {
+function selectCamera(camera: Device) {
   selectedId.value = camera.id
-  if (camera.status === '离线') {
+  if (camera.status !== '在线') {
     toast.warn(`${camera.name} 当前离线，画面可能无法加载`)
   } else {
     toast.info(`已切换至 ${camera.name}`)
@@ -40,7 +40,7 @@ function selectCamera(camera: Camera) {
 }
 
 async function refreshCameras() {
-  await reloadData(['cameras'])
+  await reloadData(['devices'])
   toast.info('已重新拉取摄像头状态')
 }
 
@@ -68,14 +68,14 @@ function exportList() {
   const rows = cameraList.value.map((camera) => [
     camera.id,
     camera.name,
-    plotName(camera.plot),
+    plotName(camera.plotId),
     camera.status,
-    camera.resolution,
-    camera.stream,
+    camera.protocol,
+    camera.topic ?? '—',
   ])
   downloadText(
     '视频监控摄像头清单_20261106.csv',
-    buildCsv(['摄像头编号', '名称', '所属地块', '状态', '分辨率', '码流地址'], rows),
+    buildCsv(['摄像头编号', '名称', '所属地块', '状态', '通信协议', '数据主题'], rows),
   )
   toast.success(`已导出 ${rows.length} 路摄像头清单`)
 }
@@ -114,10 +114,11 @@ function exportList() {
             </span>
             <span class="camera-item__text">
               <b>{{ camera.name }}</b>
-              <small>{{ camera.id }} · {{ plotName(camera.plot) }}</small>
+              <small>{{ camera.id }} · {{ plotName(camera.plotId) }}</small>
             </span>
             <StatusTag :text="camera.status" :tone="camera.status === '在线' ? 'ok' : 'danger'" />
           </button>
+          <div v-if="cameraList.length === 0" class="empty">暂无摄像头设备</div>
         </div>
         <div class="card__body" style="border-top: 1px solid var(--line)">
           <div class="kv kv--3">
@@ -133,7 +134,7 @@ function exportList() {
           <div class="card__head">
             <div class="card__title">
               实时画面
-              <span class="card__sub">{{ selectedCamera?.id }} · {{ selectedCamera?.resolution }}</span>
+              <span class="card__sub">{{ selectedCamera?.id }} · {{ selectedCamera?.protocol }}</span>
             </div>
             <div class="segmented">
               <button type="button" :class="{ 'is-active': viewMode === 'single' }" @click="viewMode = 'single'">单画面</button>
@@ -144,12 +145,12 @@ function exportList() {
             <template v-if="viewMode === 'single'">
               <VideoStage
                 :title="selectedCamera?.name ?? '未选择摄像头'"
-                :plot="selectedCamera ? plotName(selectedCamera.plot) : '—'"
+                :plot="selectedCamera ? plotName(selectedCamera.plotId) : '—'"
                 :live="selectedCamera?.status === '在线'"
               />
               <div class="row wrap" style="margin-top: 12px">
                 <div class="toolbar__spacer" />
-                <span class="tag tag--info">码流 {{ selectedCamera?.stream ?? '—' }}</span>
+                <span class="tag tag--info">数据主题 {{ selectedCamera?.topic ?? '—' }}</span>
                 <span class="tag" :class="selectedCamera?.status === '在线' ? 'tag--ok' : 'tag--danger'">
                   {{ selectedCamera?.status === '在线' ? '实时在线' : '设备离线' }}
                 </span>
@@ -165,7 +166,7 @@ function exportList() {
               >
                 <VideoStage
                   :title="camera.name"
-                  :plot="plotName(camera.plot)"
+                  :plot="plotName(camera.plotId)"
                   :live="camera.status === '在线'"
                 />
               </button>

@@ -12,81 +12,66 @@
  */
 import { computed, reactive } from 'vue'
 import {
-  DETAIL_ENDPOINTS,
   fetchAlarms,
-  fetchBackups,
   fetchBatches,
-  fetchCameras,
-  fetchDetailRows,
+  fetchControlLogs,
   fetchDictTypes,
   fetchDevices,
   fetchEnvSeries,
+  fetchExportRecords,
   fetchFarmerPlots,
   fetchFiles,
-  fetchHarvests,
   fetchInspections,
-  fetchIrrigationSummary,
+  fetchIrrigationPlots,
+  fetchLinkageLogs,
+  fetchLinkageStrategies,
   fetchLoginLogs,
-  fetchMyLoginLogs,
-  fetchMyOperationLogs,
-  fetchMyProfile,
   fetchMaterials,
   fetchMessages,
-  fetchMonthlyReport,
+  fetchMyProfile,
   fetchOpenApis,
   fetchOperationLogs,
   fetchPark,
   fetchPesticideLedger,
   fetchPlotAudits,
   fetchPlots,
-  fetchQualityOverview,
   fetchRecalls,
   fetchRoles,
   fetchScreenConfig,
-  fetchSystemSettings,
   fetchSupWarnings,
   fetchSysInfo,
-  fetchTenants,
-  fetchTraceDetail,
+  fetchSystemSettings,
   fetchTraceTimeline,
   fetchUsers,
+  fetchVideoReplays,
   fetchWaterElectric,
-  fetchWeather,
   fetchWorkOrders,
 } from './endpoints'
 import type {
   Alarm,
-  BackupRecord,
-  Camera,
   Device,
   DictType,
   EnvSeries,
   FarmerPlot,
   FileRecord,
-  HarvestRecord,
   InspectReport,
   LogRecord,
   Material,
   MessageItem,
-  MonthlyReportRow,
   OpenApi,
   ParkInfo,
   PesticideLedgerRow,
   Plot,
   PlotAudit,
-  QualityOverview,
   RecallRecord,
   Role,
   ScreenConfig,
   SupWarning,
   SysInfo,
   SysUser,
-  Tenant,
   TraceBatch,
-  TraceDetail,
   TraceTimelineItem,
   WaterElectric,
-  WeatherInfo,
   WorkOrder,
 } from '@/data/types'
 
@@ -117,15 +102,6 @@ export const park = reactive<ParkInfo>({
   manager: '',
 })
 
-export const weather = reactive<WeatherInfo>({
-  temperature: 0,
-  humidity: 0,
-  condition: '',
-  wind: '',
-  rainfall: 0,
-  forecast: [],
-})
-
 export const sysInfo = reactive<SysInfo>({
   version: '',
   env: '',
@@ -140,39 +116,7 @@ export const sysInfo = reactive<SysInfo>({
   apiCalls: 0,
 })
 
-export const qualityOverview = reactive<QualityOverview>({
-  passRate: 0,
-  inspectedBatches: 0,
-  qualified: 0,
-  unqualified: 0,
-  recalls: 0,
-  pesticideChecks: 0,
-  trend: [],
-  categories: [],
-})
-
-export const traceDetail = reactive<TraceDetail>({
-  batchNo: '',
-  crop: '',
-  variety: '',
-  origin: '',
-  grade: '',
-  weight: '',
-  harvestedAt: '',
-  farmer: '',
-  plot: '',
-  scans: 0,
-  inspect: {
-    reportNo: '',
-    agency: '',
-    testedAt: '',
-    pesticide: '',
-    heavyMetal: '',
-    conclusion: '',
-  },
-})
-
-/** 系统设置（备份策略等）；空表时后端返回默认值 */
+/** 系统设置；空表时后端返回默认值 */
 export const systemSettings = reactive<{ backupEnabled: boolean; backupFrequency: string; backupKeep: number }>({
   backupEnabled: true,
   backupFrequency: '每日',
@@ -209,22 +153,16 @@ export const waterElectric = reactive<WaterElectric>({
 export const envLabels: string[] = reactive<string[]>([])
 
 export const plots: Plot[] = reactive<Plot[]>([])
-export const cameras: Camera[] = reactive<Camera[]>([])
 export const devices: Device[] = reactive<Device[]>([])
 export const alarms: Alarm[] = reactive<Alarm[]>([])
 export const workOrders: WorkOrder[] = reactive<WorkOrder[]>([])
 export const materials: Material[] = reactive<Material[]>([])
-export const harvests: HarvestRecord[] = reactive<HarvestRecord[]>([])
 export const batches: TraceBatch[] = reactive<TraceBatch[]>([])
 export const inspections: InspectReport[] = reactive<InspectReport[]>([])
 export const recalls: RecallRecord[] = reactive<RecallRecord[]>([])
 export const users: SysUser[] = reactive<SysUser[]>([])
 export const roles: Role[] = reactive<Role[]>([])
 export const loginLogs: LogRecord[] = reactive<LogRecord[]>([])
-/** 本人登录日志（个人中心展示，按令牌账号过滤） */
-export const myLoginLogs: LogRecord[] = reactive<LogRecord[]>([])
-/** 本人操作日志（监管端个人中心展示，按令牌账号过滤；不需要 logs 权限） */
-export const myOperationLogs: LogRecord[] = reactive<LogRecord[]>([])
 /**
  * 本人用户档案（`GET /system/me`）。
  *
@@ -233,40 +171,24 @@ export const myOperationLogs: LogRecord[] = reactive<LogRecord[]>([])
  */
 export const myProfile = reactive<Partial<SysUser>>({})
 export const operationLogs: LogRecord[] = reactive<LogRecord[]>([])
-export const backups: BackupRecord[] = reactive<BackupRecord[]>([])
 export const openApis: OpenApi[] = reactive<OpenApi[]>([])
 export const files: FileRecord[] = reactive<FileRecord[]>([])
 export const supWarnings: SupWarning[] = reactive<SupWarning[]>([])
 export const messages: MessageItem[] = reactive<MessageItem[]>([])
-export const monthlyReport: MonthlyReportRow[] = reactive<MonthlyReportRow[]>([])
 export const traceTimeline: TraceTimelineItem[] = reactive<TraceTimelineItem[]>([])
 export const pesticideLedger: PesticideLedgerRow[] = reactive<PesticideLedgerRow[]>([])
-export const tenants: Tenant[] = reactive<Tenant[]>([])
 export const plotAudits: PlotAudit[] = reactive<PlotAudit[]>([])
 export const farmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
 export const dictTypes: DictType[] = reactive<DictType[]>([])
 
 /* ---------- 页面级明细记录：结构由使用页面声明，数据同样只来自后端 ---------- */
 
-export const loginDevices = reactive<unknown[]>([])
 export const controlLogs = reactive<unknown[]>([])
 export const linkageStrategies = reactive<unknown[]>([])
 export const linkageLogs = reactive<unknown[]>([])
-export const deviceOpRecords = reactive<unknown[]>([])
-export const workOrderCheckins = reactive<unknown[]>([])
-export const workOrderUsages = reactive<unknown[]>([])
-export const opApiKeys = reactive<unknown[]>([])
-export const opSessions = reactive<unknown[]>([])
-export const serviceHealth = reactive<unknown[]>([])
 export const exportRecords = reactive<unknown[]>([])
 export const videoReplays = reactive<unknown[]>([])
 export const irrigationPlots = reactive<unknown[]>([])
-
-export const irrigationSummary = reactive<{
-  todayWater: number
-  todayArea: number
-  savingRate: number
-}>({ todayWater: 0, todayArea: 0, savingRate: 0 })
 
 /** 把后端返回的明细行复制成页面可自由编辑的副本（页面自行声明行类型） */
 export function cloneRows<T>(rows: unknown): T[] {
@@ -299,54 +221,36 @@ function fillObjectIfPresent<T extends object>(target: T, source: Partial<T> | n
 /** 清空所有容器（后端不可用时不留任何残留数据） */
 function clearAll() {
   fillArray(plots, [])
-  fillArray(cameras, [])
   fillArray(devices, [])
   fillArray(alarms, [])
   fillArray(workOrders, [])
   fillArray(materials, [])
-  fillArray(harvests, [])
   fillArray(batches, [])
   fillArray(inspections, [])
   fillArray(recalls, [])
   fillArray(users, [])
   fillArray(roles, [])
   fillArray(loginLogs, [])
-  fillArray(myLoginLogs, [])
-  fillArray(myOperationLogs, [])
   fillObject(myProfile, null)
   fillArray(operationLogs, [])
-  fillArray(backups, [])
   fillArray(openApis, [])
   fillArray(files, [])
   fillArray(supWarnings, [])
   fillArray(messages, [])
-  fillArray(monthlyReport, [])
   fillArray(traceTimeline, [])
   fillArray(pesticideLedger, [])
-  fillArray(tenants, [])
   fillArray(plotAudits, [])
   fillArray(farmerPlots, [])
   fillArray(dictTypes, [])
   fillArray(envLabels, [])
-  fillArray(loginDevices, [])
   fillArray(controlLogs, [])
   fillArray(linkageStrategies, [])
   fillArray(linkageLogs, [])
-  fillArray(deviceOpRecords, [])
-  fillArray(workOrderCheckins, [])
-  fillArray(workOrderUsages, [])
-  fillArray(opApiKeys, [])
-  fillArray(opSessions, [])
-  fillArray(serviceHealth, [])
   fillArray(exportRecords, [])
   fillArray(videoReplays, [])
   fillArray(irrigationPlots, [])
-  fillObject(irrigationSummary, null)
   fillObject(park, null)
-  fillObject(weather, null)
   fillObject(sysInfo, null)
-  fillObject(qualityOverview, null)
-  fillObject(traceDetail, null)
   fillObject(screenConfig, null)
   fillObject(systemSettings, null)
   fillObject(envSeries, null)
@@ -362,68 +266,44 @@ type Loader = { load: () => Promise<unknown>; fill: (data: unknown) => void }
 /** 集合键名（与路由 meta.data 中的字符串一一对应） */
 export type DataKey =
   | 'park'
-  | 'weather'
   | 'sysInfo'
-  | 'qualityOverview'
-  | 'traceDetail'
   | 'screenConfig'
   | 'systemSettings'
   | 'envSeries'
   | 'waterElectric'
   | 'plots'
-  | 'cameras'
   | 'devices'
   | 'alarms'
   | 'workOrders'
   | 'materials'
-  | 'harvests'
   | 'batches'
   | 'inspections'
   | 'recalls'
   | 'users'
   | 'roles'
   | 'loginLogs'
-  | 'myLoginLogs'
-  | 'myOperationLogs'
   | 'myProfile'
   | 'operationLogs'
-  | 'backups'
   | 'openApis'
   | 'files'
   | 'supWarnings'
   | 'messages'
-  | 'monthlyReport'
   | 'traceTimeline'
   | 'pesticideLedger'
-  | 'tenants'
   | 'plotAudits'
   | 'farmerPlots'
   | 'dictTypes'
-  | 'loginDevices'
   | 'controlLogs'
   | 'linkageStrategies'
   | 'linkageLogs'
-  | 'deviceOpRecords'
-  | 'workOrderCheckins'
-  | 'workOrderUsages'
-  | 'opApiKeys'
-  | 'opSessions'
-  | 'serviceHealth'
   | 'exportRecords'
   | 'videoReplays'
   | 'irrigationPlots'
-  | 'irrigationSummary'
 
 const loaders: Record<DataKey, Loader> = {
   /* 单对象 / 聚合型 */
   park: { load: fetchPark, fill: (d) => fillObjectIfPresent(park, d as ParkInfo) },
-  weather: { load: fetchWeather, fill: (d) => fillObjectIfPresent(weather, d as WeatherInfo) },
   sysInfo: { load: fetchSysInfo, fill: (d) => fillObjectIfPresent(sysInfo, d as SysInfo) },
-  qualityOverview: {
-    load: fetchQualityOverview,
-    fill: (d) => fillObjectIfPresent(qualityOverview, d as QualityOverview),
-  },
-  traceDetail: { load: () => fetchTraceDetail(), fill: (d) => fillObjectIfPresent(traceDetail, d as TraceDetail) },
   screenConfig: {
     load: fetchScreenConfig,
     fill: (d) => fillObjectIfPresent(screenConfig, d as ScreenConfig),
@@ -446,59 +326,39 @@ const loaders: Record<DataKey, Loader> = {
 
   /* 集合型 */
   plots: { load: fetchPlots, fill: (d) => fillArray(plots, d as Plot[]) },
-  cameras: { load: fetchCameras, fill: (d) => fillArray(cameras, d as Camera[]) },
   devices: { load: fetchDevices, fill: (d) => fillArray(devices, d as Device[]) },
   alarms: { load: fetchAlarms, fill: (d) => fillArray(alarms, d as Alarm[]) },
   workOrders: { load: fetchWorkOrders, fill: (d) => fillArray(workOrders, d as WorkOrder[]) },
   materials: { load: fetchMaterials, fill: (d) => fillArray(materials, d as Material[]) },
-  harvests: { load: fetchHarvests, fill: (d) => fillArray(harvests, d as HarvestRecord[]) },
   batches: { load: fetchBatches, fill: (d) => fillArray(batches, d as TraceBatch[]) },
   inspections: { load: fetchInspections, fill: (d) => fillArray(inspections, d as InspectReport[]) },
   recalls: { load: fetchRecalls, fill: (d) => fillArray(recalls, d as RecallRecord[]) },
   users: { load: fetchUsers, fill: (d) => fillArray(users, d as SysUser[]) },
   roles: { load: fetchRoles, fill: (d) => fillArray(roles, d as Role[]) },
   loginLogs: { load: fetchLoginLogs, fill: (d) => fillArray(loginLogs, d as LogRecord[]) },
-  myLoginLogs: { load: fetchMyLoginLogs, fill: (d) => fillArray(myLoginLogs, d as LogRecord[]) },
-  myOperationLogs: {
-    load: fetchMyOperationLogs,
-    fill: (d) => fillArray(myOperationLogs, d as LogRecord[]),
-  },
   myProfile: { load: fetchMyProfile, fill: (d) => fillObjectIfPresent(myProfile, d as SysUser) },
   operationLogs: { load: fetchOperationLogs, fill: (d) => fillArray(operationLogs, d as LogRecord[]) },
-  backups: { load: fetchBackups, fill: (d) => fillArray(backups, d as BackupRecord[]) },
   openApis: { load: fetchOpenApis, fill: (d) => fillArray(openApis, d as OpenApi[]) },
   files: { load: fetchFiles, fill: (d) => fillArray(files, d as FileRecord[]) },
   supWarnings: { load: fetchSupWarnings, fill: (d) => fillArray(supWarnings, d as SupWarning[]) },
   messages: { load: fetchMessages, fill: (d) => fillArray(messages, d as MessageItem[]) },
-  monthlyReport: { load: fetchMonthlyReport, fill: (d) => fillArray(monthlyReport, d as MonthlyReportRow[]) },
   traceTimeline: { load: () => fetchTraceTimeline(), fill: (d) => fillArray(traceTimeline, d as TraceTimelineItem[]) },
   pesticideLedger: {
     load: fetchPesticideLedger,
     fill: (d) => fillArray(pesticideLedger, d as PesticideLedgerRow[]),
   },
-  tenants: { load: fetchTenants, fill: (d) => fillArray(tenants, d as Tenant[]) },
+  /* 合并：审核走 /farm/farmer-plots */
   plotAudits: { load: fetchPlotAudits, fill: (d) => fillArray(plotAudits, d as PlotAudit[]) },
   farmerPlots: { load: fetchFarmerPlots, fill: (d) => fillArray(farmerPlots, d as FarmerPlot[]) },
   dictTypes: { load: fetchDictTypes, fill: (d) => fillArray(dictTypes, d as DictType[]) },
 
   /* 页面级明细记录（结构由页面声明，这里只做搬运） */
-  loginDevices: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.loginDevices), fill: (d) => fillArray(loginDevices, d as unknown[]) },
-  controlLogs: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.controlLogs), fill: (d) => fillArray(controlLogs, d as unknown[]) },
-  linkageStrategies: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.linkageStrategies), fill: (d) => fillArray(linkageStrategies, d as unknown[]) },
-  linkageLogs: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.linkageLogs), fill: (d) => fillArray(linkageLogs, d as unknown[]) },
-  deviceOpRecords: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.deviceOpRecords), fill: (d) => fillArray(deviceOpRecords, d as unknown[]) },
-  workOrderCheckins: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.workOrderCheckins), fill: (d) => fillArray(workOrderCheckins, d as unknown[]) },
-  workOrderUsages: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.workOrderUsages), fill: (d) => fillArray(workOrderUsages, d as unknown[]) },
-  opApiKeys: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.opApiKeys), fill: (d) => fillArray(opApiKeys, d as unknown[]) },
-  opSessions: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.opSessions), fill: (d) => fillArray(opSessions, d as unknown[]) },
-  serviceHealth: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.serviceHealth), fill: (d) => fillArray(serviceHealth, d as unknown[]) },
-  exportRecords: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.exportRecords), fill: (d) => fillArray(exportRecords, d as unknown[]) },
-  videoReplays: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.videoReplays), fill: (d) => fillArray(videoReplays, d as unknown[]) },
-  irrigationPlots: { load: () => fetchDetailRows(DETAIL_ENDPOINTS.irrigationPlots), fill: (d) => fillArray(irrigationPlots, d as unknown[]) },
-  irrigationSummary: {
-    load: fetchIrrigationSummary,
-    fill: (d) => fillObject(irrigationSummary, d as { todayWater: number; todayArea: number; savingRate: number }),
-  },
+  controlLogs: { load: fetchControlLogs, fill: (d) => fillArray(controlLogs, d as unknown[]) },
+  linkageStrategies: { load: fetchLinkageStrategies, fill: (d) => fillArray(linkageStrategies, d as unknown[]) },
+  linkageLogs: { load: fetchLinkageLogs, fill: (d) => fillArray(linkageLogs, d as unknown[]) },
+  exportRecords: { load: fetchExportRecords, fill: (d) => fillArray(exportRecords, d as unknown[]) },
+  videoReplays: { load: fetchVideoReplays, fill: (d) => fillArray(videoReplays, d as unknown[]) },
+  irrigationPlots: { load: fetchIrrigationPlots, fill: (d) => fillArray(irrigationPlots, d as unknown[]) },
 }
 
 /* ------------------------------------------------------------------ *

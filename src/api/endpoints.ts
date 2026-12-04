@@ -4,56 +4,84 @@
  * 统一以真实后端风格地址声明，接入后端时按实际接口调整本文件即可，页面无需改动。
  */
 import { apiDelete, apiGet, apiPatch, apiPost } from './http'
+import { callApi } from './client'
+import { normalizeRow, normalizeRows } from './adapters'
+import {
+  alarmAlarmsList,
+  controlDeviceControlLogsList,
+  controlEnergyReadingsList,
+  controlIrrigationPlotsList,
+  controlLinkageLogsList,
+  controlLinkageStrategiesList,
+  farmFarmerPlotsList,
+  farmMaterialsList,
+  farmPlotsList,
+  farmWorkOrderExecutionsList,
+  farmWorkOrdersList,
+  iotDevicesList,
+  iotEnvReadingsList,
+  iotVideoReplaysList,
+  messageMessagesList,
+  parkOverviewList,
+  qualityPesticideLedgerList,
+  superviseWarningsList,
+  systemAuditLogsList,
+  systemDictTypesList,
+  systemExportRecordsList,
+  systemFilesList,
+  systemInfoList,
+  systemLoginSessionsList,
+  systemOpenApisList,
+  systemRolesList,
+  systemScreenConfigList,
+  systemSettingsList,
+  systemUsersList,
+  traceBatchesList,
+  traceInspectionsList,
+  traceRecallsList,
+  traceTimelineList,
+} from './generated'
 import type {
   Alarm,
-  BackupRecord,
-  Camera,
   Device,
   DictType,
   EnvSeries,
   FarmerPlot,
   FileRecord,
-  HarvestRecord,
   InspectReport,
   LogRecord,
   Material,
   MessageItem,
-  MonthlyReportRow,
   OpenApi,
   ParkInfo,
   PesticideLedgerRow,
   PermissionModuleItem,
   Plot,
   PlotAudit,
-  QualityOverview,
   RecallRecord,
   Role,
   ScreenConfig,
   SupWarning,
   SysInfo,
   SysUser,
-  Tenant,
   TraceBatch,
   TraceCode,
   TraceCodeResult,
-  TraceDetail,
   TraceTimelineItem,
   WaterElectric,
-  WeatherInfo,
   WorkOrder,
 } from '@/data/types'
 
 /** 集合型资源：列表接口地址 */
 export const ENDPOINTS = {
   plots: '/farm/plots',
-  harvests: '/farm/harvests',
   materials: '/farm/materials',
   workOrders: '/farm/work-orders',
+  /** @deprecated 已合并到 /farm/farmer-plots（审核走 PATCH /farm/farmer-plots/{id}） */
   plotAudits: '/farm/plot-audits',
-  farmerPlots: '/farmer/my-plots',
+  farmerPlots: '/farm/farmer-plots',
   devices: '/iot/devices',
-  cameras: '/iot/cameras',
-  alarms: '/alarm/records',
+  alarms: '/alarm/alarms',
   messages: '/message/messages',
   batches: '/trace/batches',
   inspections: '/trace/inspections',
@@ -61,122 +89,311 @@ export const ENDPOINTS = {
   supWarnings: '/supervise/warnings',
   users: '/system/users',
   roles: '/system/roles',
-  loginLogs: '/system/login-logs',
-  /** 本人登录日志（按令牌账号过滤），个人中心使用 */
-  myLoginLogs: '/system/me/login-logs',
-  /** 本人操作日志（按令牌账号过滤），监管端个人中心使用；不需要 logs 模块 */
-  myOperationLogs: '/system/me/operation-logs',
-  operationLogs: '/system/operation-logs',
-  backups: '/system/backups',
+  loginLogs: '/system/login-sessions',
+  operationLogs: '/system/audit-logs',
   openApis: '/system/open-apis',
   files: '/system/files',
-  tenants: '/system/tenants',
-  dictTypes: '/system/dicts',
+  dictTypes: '/system/dict-types',
   pesticideLedger: '/quality/pesticide-ledger',
-  monthlyReport: '/report/monthly',
 } as const
 
 /** 单对象 / 聚合型资源：只读接口地址 */
 export const AGGREGATE_ENDPOINTS = {
   park: '/park/overview',
-  weather: '/weather/current',
-  envSeries: '/iot/env-series',
-  waterElectric: '/energy/water-electric',
+  /** @deprecated 改为 /iot/env-readings 记录列表（聚合待 P1.4） */
+  envSeries: '/iot/env-readings',
+  /** @deprecated 改为 /control/energy-readings 记录列表 */
+  waterElectric: '/control/energy-readings',
   traceTimeline: '/trace/timeline',
-  traceDetail: '/trace/detail',
-  qualityOverview: '/quality/overview',
   sysInfo: '/system/info',
-  screenConfig: '/screen/config',
+  screenConfig: '/system/screen-config',
   systemSettings: '/system/settings',
 } as const
 
-/* ---------------- 集合型资源：读取 ---------------- */
+/* ---------------- 分页读取 ---------------- */
 
-export const fetchPlots = () => apiGet<Plot[]>(ENDPOINTS.plots)
-export const fetchHarvests = () => apiGet<HarvestRecord[]>(ENDPOINTS.harvests)
-export const fetchMaterials = () => apiGet<Material[]>(ENDPOINTS.materials)
-export const fetchWorkOrders = () => apiGet<WorkOrder[]>(ENDPOINTS.workOrders)
-export const fetchPlotAudits = () => apiGet<PlotAudit[]>(ENDPOINTS.plotAudits)
-export const fetchFarmerPlots = () => apiGet<FarmerPlot[]>(ENDPOINTS.farmerPlots)
-export const fetchDevices = () => apiGet<Device[]>(ENDPOINTS.devices)
-export const fetchCameras = () => apiGet<Camera[]>(ENDPOINTS.cameras)
-export const fetchAlarms = () => apiGet<Alarm[]>(ENDPOINTS.alarms)
-export const fetchMessages = () => apiGet<MessageItem[]>(ENDPOINTS.messages)
-export const fetchBatches = () => apiGet<TraceBatch[]>(ENDPOINTS.batches)
-export const fetchInspections = () => apiGet<InspectReport[]>(ENDPOINTS.inspections)
-export const fetchRecalls = () => apiGet<RecallRecord[]>(ENDPOINTS.recalls)
-export const fetchSupWarnings = () => apiGet<SupWarning[]>(ENDPOINTS.supWarnings)
-export const fetchUsers = () => apiGet<SysUser[]>(ENDPOINTS.users)
-export const fetchRoles = () => apiGet<Role[]>(ENDPOINTS.roles)
-export const fetchLoginLogs = () => apiGet<LogRecord[]>(ENDPOINTS.loginLogs)
-export const fetchMyLoginLogs = () => apiGet<LogRecord[]>(ENDPOINTS.myLoginLogs)
-export const fetchMyOperationLogs = () => apiGet<LogRecord[]>(ENDPOINTS.myOperationLogs)
-export const fetchOperationLogs = () => apiGet<LogRecord[]>(ENDPOINTS.operationLogs)
-export const fetchBackups = () => apiGet<BackupRecord[]>(ENDPOINTS.backups)
-export const fetchOpenApis = () => apiGet<OpenApi[]>(ENDPOINTS.openApis)
-export const fetchFiles = () => apiGet<FileRecord[]>(ENDPOINTS.files)
-export const fetchTenants = () => apiGet<Tenant[]>(ENDPOINTS.tenants)
-export const fetchDictTypes = () => apiGet<DictType[]>(ENDPOINTS.dictTypes)
-export const fetchPesticideLedger = () => apiGet<PesticideLedgerRow[]>(ENDPOINTS.pesticideLedger)
-export const fetchMonthlyReport = () => apiGet<MonthlyReportRow[]>(ENDPOINTS.monthlyReport)
+interface PageLike<T> {
+  records: T[]
+  total?: number
+}
+
+interface PageQuery {
+  page: number
+  size: number
+}
+
+const PAGE_SIZE = 200
+/** 防御异常 total 导致死循环 */
+const MAX_PAGES = 50
+
+async function fetchAllPages<T>(
+  load: (query: PageQuery) => Promise<PageLike<T>>,
+): Promise<T[]> {
+  const rows: T[] = []
+  let page = 1
+  let total = 0
+  do {
+    const result = await load({ page, size: PAGE_SIZE })
+    const records = result?.records ?? []
+    rows.push(...records)
+    total = typeof result?.total === 'number' ? result.total : rows.length
+    if (records.length === 0) break
+    page += 1
+  } while (rows.length < total && page <= MAX_PAGES)
+  // 边界适配：BIGINT 主键/外键 → 字符串，polygon JSON → 数组
+  return normalizeRows<T>(rows)
+}
+
+/* ---------------- 集合型资源：读取（生成客户端） ---------------- */
+
+export const fetchPlots = () =>
+  fetchAllPages<Plot>((query) => callApi<PageLike<Plot>>(farmPlotsList({ query }), '/farm/plots'))
+
+export const fetchMaterials = () =>
+  fetchAllPages<Material>((query) =>
+    callApi<PageLike<Material>>(farmMaterialsList({ query }), '/farm/materials'),
+  )
+
+export const fetchWorkOrders = () =>
+  fetchAllPages<WorkOrder>((query) =>
+    callApi<PageLike<WorkOrder>>(farmWorkOrdersList({ query }), '/farm/work-orders'),
+  )
+
+/** 审核已合并到农户地块：列表即待审/已审的地块申报 */
+export const fetchPlotAudits = () =>
+  fetchAllPages<PlotAudit>((query) =>
+    callApi<PageLike<PlotAudit>>(farmFarmerPlotsList({ query }), '/farm/farmer-plots'),
+  )
+
+export const fetchFarmerPlots = () =>
+  fetchAllPages<FarmerPlot>((query) =>
+    callApi<PageLike<FarmerPlot>>(farmFarmerPlotsList({ query }), '/farm/farmer-plots'),
+  )
+
+export const fetchDevices = () =>
+  fetchAllPages<Device>((query) =>
+    callApi<PageLike<Device>>(iotDevicesList({ query }), '/iot/devices'),
+  )
+
+export const fetchAlarms = () =>
+  fetchAllPages<Alarm>((query) =>
+    callApi<PageLike<Alarm>>(alarmAlarmsList({ query }), '/alarm/alarms'),
+  )
+
+export const fetchMessages = () =>
+  fetchAllPages<MessageItem>((query) =>
+    callApi<PageLike<MessageItem>>(messageMessagesList({ query }), '/message/messages'),
+  )
+
+export const fetchBatches = () =>
+  fetchAllPages<TraceBatch>((query) =>
+    callApi<PageLike<TraceBatch>>(traceBatchesList({ query }), '/trace/batches'),
+  )
+
+export const fetchInspections = () =>
+  fetchAllPages<InspectReport>((query) =>
+    callApi<PageLike<InspectReport>>(traceInspectionsList({ query }), '/trace/inspections'),
+  )
+
+export const fetchRecalls = () =>
+  fetchAllPages<RecallRecord>((query) =>
+    callApi<PageLike<RecallRecord>>(traceRecallsList({ query }), '/trace/recalls'),
+  )
+
+export const fetchSupWarnings = () =>
+  fetchAllPages<SupWarning>((query) =>
+    callApi<PageLike<SupWarning>>(superviseWarningsList({ query }), '/supervise/warnings'),
+  )
+
+export const fetchUsers = () =>
+  fetchAllPages<SysUser>((query) =>
+    callApi<PageLike<SysUser>>(systemUsersList({ query }), '/system/users'),
+  )
+
+export const fetchRoles = () =>
+  fetchAllPages<Role>((query) =>
+    callApi<PageLike<Role>>(systemRolesList({ query }), '/system/roles'),
+  )
+
+export const fetchLoginLogs = () =>
+  fetchAllPages<LogRecord>((query) =>
+    callApi<PageLike<LogRecord>>(systemLoginSessionsList({ query }), '/system/login-sessions'),
+  )
+
+export const fetchOperationLogs = () =>
+  fetchAllPages<LogRecord>((query) =>
+    callApi<PageLike<LogRecord>>(systemAuditLogsList({ query }), '/system/audit-logs'),
+  )
+
+export const fetchOpenApis = () =>
+  fetchAllPages<OpenApi>((query) =>
+    callApi<PageLike<OpenApi>>(systemOpenApisList({ query }), '/system/open-apis'),
+  )
+
+export const fetchFiles = () =>
+  fetchAllPages<FileRecord>((query) =>
+    callApi<PageLike<FileRecord>>(systemFilesList({ query }), '/system/files'),
+  )
+
+export const fetchDictTypes = () =>
+  fetchAllPages<DictType>((query) =>
+    callApi<PageLike<DictType>>(systemDictTypesList({ query }), '/system/dict-types'),
+  )
+
+export const fetchPesticideLedger = () =>
+  fetchAllPages<PesticideLedgerRow>((query) =>
+    callApi<PageLike<PesticideLedgerRow>>(
+      qualityPesticideLedgerList({ query }),
+      '/quality/pesticide-ledger',
+    ),
+  )
 
 /* ---------------- 单对象 / 聚合型资源 ---------------- */
 
-export const fetchPark = () => apiGet<ParkInfo>(AGGREGATE_ENDPOINTS.park)
-export const fetchWeather = () => apiGet<WeatherInfo>(AGGREGATE_ENDPOINTS.weather)
-export const fetchEnvSeries = () => apiGet<EnvSeries>(AGGREGATE_ENDPOINTS.envSeries)
-export const fetchWaterElectric = () => apiGet<WaterElectric>(AGGREGATE_ENDPOINTS.waterElectric)
-export const fetchQualityOverview = () => apiGet<QualityOverview>(AGGREGATE_ENDPOINTS.qualityOverview)
-export const fetchSysInfo = () => apiGet<SysInfo>(AGGREGATE_ENDPOINTS.sysInfo)
-export const fetchScreenConfig = () => apiGet<ScreenConfig>(AGGREGATE_ENDPOINTS.screenConfig)
+/**
+ * 园区概览接口返回 `{ stat, park }`：stat 是视图聚合，park 是园区单例（可能为 null）。
+ * UI 的 ParkInfo 是扁平结构，这里做一次性映射，避免每个页面自己猜字段。
+ */
+export const fetchPark = async (): Promise<ParkInfo> => {
+  const raw = await callApi<{
+    stat?: Record<string, unknown>
+    park?: Record<string, unknown> | null
+  }>(parkOverviewList(), '/park/overview')
+  const stat = raw?.stat ?? {}
+  const entity = raw?.park ?? {}
+  const text = (value: unknown) => (typeof value === 'string' ? value : '')
+  const number = (value: unknown) => (typeof value === 'number' ? value : 0)
+  return {
+    name: text(entity.name),
+    shortName: text(entity.shortName),
+    location: text(entity.location),
+    area: number(entity.area ?? entity.areaMu),
+    plots: number(stat.plotCount),
+    farmers: number(stat.farmerCount),
+    manager: text(entity.manager),
+  }
+}
 
-/** 指定批次的溯源时间线（无参数时取默认批次） */
-export const fetchTraceTimeline = (batchNo?: string) =>
-  apiGet<TraceTimelineItem[]>(
-    batchNo ? `/trace/${encodeURIComponent(batchNo)}/timeline` : AGGREGATE_ENDPOINTS.traceTimeline,
+/**
+ * 环境读数改为时序记录列表；labels/series 聚合留给 P1.4。
+ */
+export const fetchEnvSeries = async (): Promise<EnvSeries> => {
+  interface EnvReadingRow {
+    collectedAt?: string
+    temperature?: number
+    humidity?: number
+    soilTemperature?: number
+    soilMoisture?: number
+    co2?: number
+    light?: number
+    ph?: number
+    waterTemperature?: number
+  }
+  const rows = await fetchAllPages<EnvReadingRow>((query) =>
+    callApi<PageLike<EnvReadingRow>>(iotEnvReadingsList({ query }), '/iot/env-readings'),
   )
+  const pick = (key: keyof EnvReadingRow) => rows.map((row) => Number(row[key] ?? 0))
+  return {
+    labels: rows.map((row) => (row.collectedAt ?? '').slice(11, 16)),
+    temperature: pick('temperature'),
+    humidity: pick('humidity'),
+    soilTemperature: pick('soilTemperature'),
+    soilMoisture: pick('soilMoisture'),
+    co2: pick('co2'),
+    light: pick('light'),
+    ph: pick('ph'),
+    waterTemperature: pick('waterTemperature'),
+  }
+}
 
-/** 指定批次的溯源详情（无参数时取默认批次） */
-export const fetchTraceDetail = (batchNo?: string) =>
-  apiGet<TraceDetail>(
-    batchNo ? `/trace/${encodeURIComponent(batchNo)}/detail` : AGGREGATE_ENDPOINTS.traceDetail,
+/**
+ * 水电读数改为时序记录列表；聚合留给 P1.4。
+ */
+export const fetchWaterElectric = async (): Promise<WaterElectric> => {
+  interface EnergyRow {
+    period?: string
+    water?: number
+    electric?: number
+  }
+  const rows = await fetchAllPages<EnergyRow>((query) =>
+    callApi<PageLike<EnergyRow>>(controlEnergyReadingsList({ query }), '/control/energy-readings'),
   )
+  return {
+    months: rows.map((row) => row.period ?? ''),
+    water: rows.map((row) => Number(row.water ?? 0)),
+    electric: rows.map((row) => Number(row.electric ?? 0)),
+  }
+}
+
+export const fetchSysInfo = async (): Promise<SysInfo> =>
+  (await callApi<SysInfo>(systemInfoList(), '/system/info')) as unknown as SysInfo
+
+export const fetchScreenConfig = async (): Promise<ScreenConfig> =>
+  (await callApi<ScreenConfig>(systemScreenConfigList(), '/system/screen-config')) as unknown as ScreenConfig
+
+/** 溯源时间线（当前后端列表不支持按批次过滤，batchNo 待 P1.4 用二维码接口替代） */
+export const fetchTraceTimeline = async (_batchNo?: string): Promise<TraceTimelineItem[]> =>
+  (await fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(traceTimelineList({ query }), '/trace/timeline'),
+  )) as unknown as TraceTimelineItem[]
 
 /* ---------------- 页面级明细记录 ---------------- */
 
 /**
- * 各业务面板的明细数据（联动策略、控制日志、打卡、导出记录等）。
- * 结构由对应页面声明，这里只负责按地址取回。
+ * 各业务面板的明细数据（联动策略、控制日志、导出记录等）。
  */
 export const DETAIL_ENDPOINTS = {
-  loginDevices: '/system/me/login-devices',
-  controlLogs: '/control/logs',
+  controlLogs: '/control/device-control-logs',
   irrigationPlots: '/control/irrigation-plots',
-  irrigationSummary: '/control/irrigation-summary',
   linkageStrategies: '/control/linkage-strategies',
   linkageLogs: '/control/linkage-logs',
-  deviceOpRecords: '/iot/op-records',
-  workOrderCheckins: '/farm/work-order-checkins',
-  workOrderUsages: '/farm/work-order-usages',
-  opApiKeys: '/system/api-keys',
-  opSessions: '/system/sessions',
-  serviceHealth: '/system/services',
-  exportRecords: '/report/exports',
+  exportRecords: '/system/export-records',
   videoReplays: '/iot/video-replays',
 } as const
 
+/** @deprecated 仅用于旧页面兜底；新代码请用下方具名 fetch。 */
 export const fetchDetailRows = (path: string) => apiGet<unknown[]>(path)
 
-/** 灌溉今日统计 */
-export const fetchIrrigationSummary = () =>
-  apiGet<{ todayWater: number; todayArea: number; savingRate: number }>(
-    DETAIL_ENDPOINTS.irrigationSummary,
+export const fetchControlLogs = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(
+      controlDeviceControlLogsList({ query }),
+      '/control/device-control-logs',
+    ),
+  )
+
+export const fetchLinkageStrategies = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(
+      controlLinkageStrategiesList({ query }),
+      '/control/linkage-strategies',
+    ),
+  )
+
+export const fetchLinkageLogs = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(controlLinkageLogsList({ query }), '/control/linkage-logs'),
+  )
+
+export const fetchIrrigationPlots = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(controlIrrigationPlotsList({ query }), '/control/irrigation-plots'),
+  )
+
+export const fetchExportRecords = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(systemExportRecordsList({ query }), '/system/export-records'),
+  )
+
+export const fetchVideoReplays = () =>
+  fetchAllPages<unknown>((query) =>
+    callApi<PageLike<unknown>>(iotVideoReplaysList({ query }), '/iot/video-replays'),
   )
 
 /* ---------------- 写操作（按需扩展） ---------------- */
 
 export function createResource<T>(path: string, payload: unknown) {
-  return apiPost<T>(path, payload)
+  return apiPost<T>(path, payload).then((row) => normalizeRow<T>(row))
 }
 
 /** 修改当前登录账号的密码（需携带登录令牌，校验原密码后更新后端） */
@@ -184,7 +401,7 @@ export const changePassword = (oldPassword: string, newPassword: string) =>
   apiPost<{ ok: boolean }>('/auth/change-password', { oldPassword, newPassword })
 
 export function updateResource<T>(path: string, id: string, payload: unknown) {
-  return apiPatch<T>(`${path}/${encodeURIComponent(id)}`, payload)
+  return apiPatch<T>(`${path}/${encodeURIComponent(id)}`, payload).then((row) => normalizeRow<T>(row))
 }
 
 export function deleteResource(path: string, id: string) {
@@ -219,13 +436,6 @@ export const createControlLog = (payload: {
 export const updateIrrigationPlot = (id: string, payload: Record<string, unknown>) =>
   updateResource<Record<string, unknown>>('/control/irrigation-plots', id, payload)
 
-/** 更新灌溉今日统计（单例） */
-export const updateIrrigationSummary = (payload: {
-  todayWater?: number
-  todayArea?: number
-  savingRate?: number
-}) => apiPatch<unknown>('/control/irrigation-summary', payload)
-
 /** 联动策略 CRUD */
 export const createLinkageStrategy = (payload: Record<string, unknown>) =>
   apiPost<Record<string, unknown>>('/control/linkage-strategies', payload)
@@ -242,10 +452,6 @@ export const createLinkageLog = (payload: {
   detail: string
   result: '成功' | '失败'
 }) => apiPost<unknown>('/control/linkage-logs', payload)
-
-/** 设备操作记录（移动端 / PC 远程控制每次动作一条） */
-export const createDeviceOpRecord = (payload: { text: string; time?: string }) =>
-  apiPost<unknown>('/iot/op-records', payload)
 
 /* ---------------- 农户自助 ---------------- */
 
@@ -280,7 +486,7 @@ export const submitTraceScan = (payload: {
   weight: number
   grade: string
   batchNo?: string
-}) => apiPost<{ harvest: HarvestRecord; batch: TraceBatch }>('/farmer/trace-submissions', payload)
+}) => apiPost<{ batch: TraceBatch }>('/farmer/trace-submissions', payload)
 
 /* ---------------- 库存 ---------------- */
 
@@ -298,7 +504,7 @@ export const adjustMaterialStock = (id: string, delta: number, reason?: string) 
 /* ---------------- 本人资料 ---------------- */
 
 /** 读取本人用户档案（登录即可，不要求用户管理权限） */
-export const fetchMyProfile = () => apiGet<SysUser>('/system/me')
+export const fetchMyProfile = () => apiGet<SysUser>('/system/me').then((row) => normalizeRow<SysUser>(row))
 
 /**
  * 修改本人资料。
@@ -327,19 +533,9 @@ export const updateMyProfile = (payload: {
   remark?: string
 }) => apiPatch<SysUser>('/system/me', payload)
 
-/* ---------------- API 密钥 / 系统设置 ---------------- */
+/* ---------------- 系统设置 ---------------- */
 
-/** 生成密钥（密钥由服务端随机生成，仅创建时返回明文） */
-export const createApiKey = (payload: { name: string; scope?: string }) =>
-  apiPost<{ id: string; name: string; key: string; scope: string; createdAt: string }>(
-    '/system/api-keys',
-    payload,
-  )
-
-/** 吊销密钥 */
-export const revokeApiKey = (id: string) => deleteResource('/system/api-keys', id)
-
-/** 系统设置（备份策略等单例配置） */
+/** 系统设置（单例配置） */
 export interface SystemSettings {
   backupEnabled: boolean
   backupFrequency: string
@@ -357,7 +553,7 @@ export const fetchPermissionModules = () =>
 
 /** 更新大屏配置（单例） */
 export const updateScreenConfig = (payload: Record<string, unknown>) =>
-  apiPatch<ScreenConfig>('/screen/config', payload)
+  apiPatch<ScreenConfig>('/system/screen-config', payload)
 
 /** 登记一次导出（操作人、时间由服务端补齐） */
 export const createExportRecord = (payload: {
@@ -367,25 +563,7 @@ export const createExportRecord = (payload: {
   time?: string
   operator?: string
   status?: string
-}) => apiPost<unknown>('/report/exports', payload)
-
-/** 登记一次备份 */
-export const createBackupRecord = (payload: {
-  name: string
-  size: string
-  type: string
-  status: string
-  createdAt?: string
-}) => apiPost<unknown>('/system/backups', payload)
-
-/**
- * 登记一次「待执行」备份任务。
- *
- * 不用 createBackupRecord：那个接口允许调用方自报 status/size，
- * 前端曾在假进度条后写「成功 + 429MB」，实际没备份。这里服务端强制 待执行。
- */
-export const requestBackup = (type = '手动') =>
-  apiPost<BackupRecord>('/system/backups/request', { type })
+}) => apiPost<unknown>('/system/export-records', payload)
 
 /** 登记文件元数据（二进制由对象存储处理） */
 export const createFileRecord = (payload: {

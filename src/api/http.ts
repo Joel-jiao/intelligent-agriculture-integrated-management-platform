@@ -48,6 +48,38 @@ export class ApiError extends Error {
 
 type QueryValue = string | number | boolean | null | undefined
 
+/** 后端统一响应信封：{ code, message, data } */
+export interface ApiEnvelope<T = unknown> {
+  code: number
+  message?: string
+  data?: T
+}
+
+/**
+ * 是否统一响应信封。
+ *
+ * 不能只看 code：登录接口返回裸 LoginResponse（没有 code），误拆会把整个登录结果丢掉。
+ */
+export function isApiEnvelope(value: unknown): value is ApiEnvelope {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { code?: unknown }).code === 'number' &&
+    'data' in value
+  )
+}
+
+/** 从错误响应体中提取可展示文案（兼容 message / error 两种字段） */
+export function apiErrorMessage(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && value !== null) {
+    const body = value as { message?: unknown; error?: unknown }
+    if (typeof body.message === 'string' && body.message) return body.message
+    if (typeof body.error === 'string' && body.error) return body.error
+  }
+  return ''
+}
+
 function buildUrl(path: string, query?: Record<string, QueryValue>): string {
   const base = `${API_BASE_URL.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`
   if (!query) return base
@@ -105,12 +137,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (response.status === 401 && !path.startsWith('/auth/login')) {
       window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
     }
-    // 尽量把后端返回的 error / message 透传给调用方（如「原密码错误」「账号或密码错误」）
+    // 尽量把后端返回的 message / error 透传给调用方（如「原密码错误」「账号或密码错误」）
     let detail = ''
     try {
       const errText = await response.text()
-      const errBody = errText ? (JSON.parse(errText) as { error?: string; message?: string }) : null
-      detail = errBody?.error || errBody?.message || ''
+      detail = errText ? apiErrorMessage(JSON.parse(errText)) : ''
     } catch {
       // 响应体不是 JSON 时忽略，回退到通用文案
     }
@@ -125,11 +156,24 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const text = await response.text()
   if (!text) return undefined as T
 
+  let parsed: unknown
   try {
-    return JSON.parse(text) as T
+    parsed = JSON.parse(text)
   } catch {
     throw new ApiError(`接口 ${path} 返回内容不是合法 JSON`, { status: response.status, url })
   }
+
+  // 统一响应：{ code, message, data } → 调用方只拿 data；业务错误（HTTP 200 + code>=400）也在这里抛出
+  if (isApiEnvelope(parsed)) {
+    if (parsed.code >= 400) {
+      throw new ApiError(parsed.message || `接口 ${path} 响应异常（code ${parsed.code}）`, {
+        status: parsed.code,
+        url,
+      })
+    }
+    return parsed.data as T
+  }
+  return parsed as T
 }
 
 export const apiGet = <T>(path: string, query?: Record<string, QueryValue>) =>

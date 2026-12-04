@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { DETAIL_ENDPOINTS, ENDPOINTS, createResource } from '@/api/endpoints'
+import { ENDPOINTS } from '@/api/endpoints'
 import {
-  materials,
   plotName,
   users,
   workOrders as seedOrders,
-  workOrderUsages as usagesSeed,
 } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
 import { nowDateTime, today } from '@/utils/format'
@@ -82,47 +80,10 @@ interface CheckinRecord {
 const checkin = ref<CheckinRecord | null>(null)
 
 /**
- * GPS 打卡。
- *
- * 优先使用浏览器 geolocation；不可用或用户拒绝授权时**不写随机坐标**，
- * 仅记录打卡时间，并把 lat/lng 置空、distance 标记为「定位不可用」
- * （三列均为 NOT NULL，空字符串是合法值）。
+ * GPS 打卡接口尚未接入新后端：先提示占位，P1.4 以工单执行记录重做。
  */
-function locate(): Promise<GeolocationPosition | null> {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve(null)
-      return
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve(position),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000 },
-    )
-  })
-}
-
 async function handleCheckin() {
-  const current = order.value
-  const time = nowDateTime()
-  const position = await locate()
-  const lat = position ? position.coords.latitude.toFixed(5) : ''
-  const lng = position ? position.coords.longitude.toFixed(5) : ''
-  const distance = position ? '—' : '定位不可用'
-  try {
-    await createResource(DETAIL_ENDPOINTS.workOrderCheckins, { time, lat, lng, distance })
-  } catch (error) {
-    toast.error(`打卡失败：${(error as Error).message}`)
-    return
-  }
-  checkin.value = { time, lat, lng, distance }
-  if (position) {
-    appendRecord('GPS 打卡', `定位 ${lat}, ${lng}（工单 ${current?.id ?? '—'}）`)
-    toast.success('打卡成功，已记录当前位置')
-  } else {
-    appendRecord('打卡', `定位不可用，已记录打卡时间（工单 ${current?.id ?? '—'}）`)
-    toast.info('定位不可用，已记录打卡时间')
-  }
+  toast.warn('现场打卡将接入工单执行记录（P1.4），当前版本暂未开放')
 }
 
 interface PhotoItem {
@@ -152,79 +113,11 @@ function onPhotoChange(event: Event) {
   input.value = ''
 }
 
-const usageForm = ref({
-  hours: '',
-  materialId: materials[0]?.id ?? '',
-  amount: '',
-})
-
-interface UsageItem {
-  id: number
-  time: string
-  hours: number
-  material: string
-  amount: string
-}
-
-const usages = ref<UsageItem[]>([])
-let usageSeq = 0
-
-/** 进入页面时回显本工单已填报的用工用料（此前刷新后这些记录会全部消失） */
-onMounted(() => {
-  const saved = (usagesSeed as Array<Record<string, unknown>>).filter(
-    (row) => String(row.workOrderId ?? '') === routeId.value,
-  )
-  usages.value = saved.map((row, index) => ({
-    id: index + 1,
-    time: String(row.createdAt ?? ''),
-    hours: Number(row.hours ?? 0),
-    material: String(row.materialName ?? '未使用农资'),
-    amount: String(row.amount ?? '0'),
-  }))
-  usageSeq = usages.value.length
-})
-
-async function addUsage() {
-  const current = order.value
-  if (!current) return
-  const raw = usageForm.value.hours.trim()
-  const hours = Number(raw)
-  if (raw === '' || !Number.isFinite(hours) || hours <= 0) {
-    toast.warn('请填写有效的工时（小时）')
-    return
-  }
-  const material = materials.find((item) => item.id === usageForm.value.materialId)
-  const materialText = material ? `${material.name}（${material.unit}）` : '未使用农资'
-  const amount = usageForm.value.amount.trim() || '0'
-  try {
-    await createResource(DETAIL_ENDPOINTS.workOrderUsages, {
-      workOrderId: current.id,
-      hours,
-      materialId: material?.id ?? '',
-      materialName: materialText,
-      amount,
-    })
-  } catch (error) {
-    toast.error(`用工用料保存失败：${(error as Error).message}`)
-    return
-  }
-  usageSeq += 1
-  usages.value.unshift({ id: usageSeq, time: nowDateTime(), hours, material: materialText, amount })
-  appendRecord('填写工时/农资', `${hours} 小时 · ${materialText} ${amount}`)
-  usageForm.value.hours = ''
-  usageForm.value.amount = ''
-  toast.success('工时与农资用量已保存')
-}
-
 async function submitAcceptance() {
   const current = order.value
   if (!current) return
   if (photos.value.length === 0) {
     toast.warn('请先上传现场照片')
-    return
-  }
-  if (usages.value.length === 0) {
-    toast.warn('请先填写工时与农资用量')
     return
   }
   const ok = await patchRow(
@@ -247,7 +140,7 @@ const steps: StepItem[] = [
   { title: '接单确认', desc: '确认作业要求并领取任务' },
   { title: 'GPS 打卡', desc: '到达地块完成定位打卡' },
   { title: '上传照片', desc: '上传现场作业过程照片' },
-  { title: '提交结果', desc: '填写工时与农资用量后提交' },
+  { title: '提交结果', desc: '上传现场照片后提交验收' },
   { title: '验收完成', desc: '园区管理员验收归档' },
 ]
 
@@ -307,7 +200,7 @@ function stepState(index: number): 'done' | 'active' | '' {
         </div>
         <div class="mobile-card">
           <p class="requirement">{{ order.requirement }}</p>
-          <p class="requirement-note">完成后需上传现场照片并登记工时与农资用量，方可提交验收。</p>
+          <p class="requirement-note">完成后需上传现场照片方可提交验收；工时与农资记录待 P1.4 接入。</p>
         </div>
       </section>
 
@@ -374,35 +267,10 @@ function stepState(index: number): 'done' | 'active' | '' {
       <section class="mobile-section">
         <div class="mobile-section__head">
           <h3>工时与农资用量</h3>
-          <span class="tag tag--outline">已记录 {{ usages.length }} 条</span>
+          <span class="tag tag--outline">待接入</span>
         </div>
         <div class="mobile-card">
-          <label class="mobile-field">
-            <span>工时（小时）</span>
-            <input v-model="usageForm.hours" type="number" min="0" step="0.5" placeholder="如 3.5" />
-          </label>
-          <label class="mobile-field">
-            <span>农资</span>
-            <select v-model="usageForm.materialId">
-              <option v-for="item in materials" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </select>
-          </label>
-          <label class="mobile-field">
-            <span>用量</span>
-            <input v-model="usageForm.amount" type="text" placeholder="如 2 kg / 3 瓶" />
-          </label>
-          <button class="mobile-btn mobile-btn--ghost mobile-btn--full" type="button" @click="addUsage">
-            保存工时与农资用量
-          </button>
-          <div v-if="usages.length > 0" class="usage-list">
-            <div v-for="item in usages" :key="item.id" class="usage-row">
-              <div>
-                <div class="usage-material">{{ item.material }}</div>
-                <div class="usage-time font-num">{{ item.time }}</div>
-              </div>
-              <div class="usage-value font-num">{{ item.hours }} h · {{ item.amount }}</div>
-            </div>
-          </div>
+          <p class="upload-hint">工时与农资记录将接入工单执行记录（P1.4），当前版本暂未开放。</p>
         </div>
       </section>
 

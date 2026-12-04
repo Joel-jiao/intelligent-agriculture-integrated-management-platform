@@ -4,7 +4,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import { useToast } from '@/composables/useToast'
-import { alarms, batches, devices, envLabels, envSeries, harvests, monthlyReport, park, plots, qualityOverview, reloadData, workOrders } from '@/api/store'
+import { alarms, batches, devices, envLabels, envSeries, park, plots, reloadData, workOrders } from '@/api/store'
 import { buildCsv, downloadText, formatNumber, monthOffset, nowDateTime, today } from '@/utils/format'
 
 const toast = useToast()
@@ -54,7 +54,7 @@ const chartUnit = computed(() => {
 
 const onlineDevices = computed(() => devices.filter((item) => item.status === '在线').length)
 const onlineRate = computed(() => Math.round((onlineDevices.value / devices.length) * 100))
-const todayAlarms = computed(() => alarms.filter((item) => item.createdAt.startsWith(todayLabel)))
+const todayAlarms = computed(() => alarms.filter((item) => (item.createdAt ?? '').startsWith(todayLabel)))
 const abnormalAlarms = computed(() => todayAlarms.value.filter((item) => item.level === '紧急').length)
 const warningAlarms = computed(() => todayAlarms.value.filter((item) => item.level === '重要').length)
 const healthyPlots = computed(() => plots.filter((item) => item.status === '正常').length)
@@ -74,21 +74,17 @@ const deviceSegments = computed(() => [
 ])
 
 const latestAlarms = computed(() => alarms.slice(0, 4))
-const todayTasks = computed(() => workOrders.filter((item) => item.deadline.startsWith(todayLabel)).slice(0, 4))
+const todayTasks = computed(() =>
+  workOrders.filter((item) => (item.deadline ?? '').startsWith(todayLabel)).slice(0, 4),
+)
 
 const coreMetrics = computed(() => {
   const month = todayLabel.slice(0, 7)
-  const report = monthlyReport.find((item) => item.month === month)
-  const monthBatches = batches.filter((item) => item.harvestedAt.startsWith(month))
+  const monthBatches = batches.filter((item) => (item.harvestedAt ?? '').startsWith(month))
   return {
-    water: report?.water ?? 0,
-    electric: report?.electric ?? 0,
-    harvestWeight: harvests
-      .filter((item) => item.harvestedAt.startsWith(month))
-      .reduce((sum, item) => sum + item.weight, 0),
+    batchCount: monthBatches.length,
     qrCount: monthBatches.reduce((sum, item) => sum + item.qrCount, 0),
     scans: monthBatches.reduce((sum, item) => sum + item.scans, 0),
-    passRate: qualityOverview.passRate,
   }
 })
 
@@ -119,9 +115,6 @@ async function refresh() {
     'plots',
     'workOrders',
     'batches',
-    'harvests',
-    'monthlyReport',
-    'qualityOverview',
   ])
   toast.info('已重新拉取后端监测数据')
 }
@@ -285,12 +278,9 @@ function exportReport() {
       </div>
       <div class="card__body">
         <div class="kv kv--3">
-          <div class="kv__item"><span>本月用水量</span><b>{{ formatNumber(coreMetrics.water) }} m³</b></div>
-          <div class="kv__item"><span>本月用电量</span><b>{{ formatNumber(coreMetrics.electric) }} kWh</b></div>
-          <div class="kv__item"><span>本月采收重量</span><b>{{ formatNumber(coreMetrics.harvestWeight) }} kg</b></div>
+          <div class="kv__item"><span>本月采收批次</span><b>{{ coreMetrics.batchCount }} 批</b></div>
           <div class="kv__item"><span>溯源码生成</span><b>{{ formatNumber(coreMetrics.qrCount) }} 枚</b></div>
           <div class="kv__item"><span>溯源扫码访问</span><b>{{ formatNumber(coreMetrics.scans) }} 次</b></div>
-          <div class="kv__item"><span>平均检测合格率</span><b>{{ coreMetrics.passRate }}%</b></div>
         </div>
       </div>
     </section>

@@ -13,6 +13,8 @@ export interface MapPoint {
 
 export interface Plot {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   code: string
   name: string
   crop: string
@@ -33,6 +35,8 @@ export type DeviceType = '水泵' | '风机' | '卷帘' | '补光灯' | '电磁�
 
 export interface Device {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   type: DeviceType
   plotId: string
@@ -53,6 +57,8 @@ export type AlarmStatus = '待确认' | '处置中' | '已归档'
 
 export interface Alarm {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   level: AlarmLevel
   title: string
   source: string
@@ -69,6 +75,8 @@ export type WorkStatus = '待接单' | '进行中' | '待验收' | '已完成'
 
 export interface WorkOrder {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   title: string
   plot: string
   crop: string
@@ -85,6 +93,8 @@ export interface WorkOrder {
 
 export interface Material {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   category: '种子' | '化肥' | '农药' | '农膜' | '工具'
   unit: string
@@ -95,20 +105,10 @@ export interface Material {
   updatedAt: string
 }
 
-export interface HarvestRecord {
-  id: string
-  batchNo: string
-  plot: string
-  crop: string
-  weight: number
-  grade: '特级' | '一级' | '二级'
-  harvestedAt: string
-  operator: string
-  status: '待入库' | '已入库'
-}
-
 export interface TraceBatch {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   batchNo: string
   plot: string
   crop: string
@@ -124,6 +124,8 @@ export interface TraceBatch {
 
 export interface InspectReport {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   batchNo: string
   crop: string
   reportNo: string
@@ -137,6 +139,8 @@ export interface InspectReport {
 
 export interface RecallRecord {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   batchNo: string
   crop: string
   reason: string
@@ -149,6 +153,8 @@ export interface RecallRecord {
 
 export interface SysUser {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   account: string
   name: string
   role: string
@@ -178,6 +184,8 @@ export interface SysUser {
 
 export interface Role {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   code: string
   members: number
@@ -187,6 +195,8 @@ export interface Role {
 
 export interface LogRecord {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   account: string
   name: string
   action: string
@@ -197,17 +207,10 @@ export interface LogRecord {
   detail?: string
 }
 
-export interface BackupRecord {
-  id: string
-  name: string
-  size: string
-  type: '自动' | '手动'
-  createdAt: string
-  status: '成功' | '进行中' | '失败'
-}
-
 export interface OpenApi {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   path: string
   method: 'GET' | 'POST' | 'PUT'
@@ -220,6 +223,8 @@ export interface OpenApi {
 
 export interface FileRecord {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   type: '图片' | '文档' | '视频'
   size: string
@@ -230,6 +235,8 @@ export interface FileRecord {
 
 export interface SupWarning {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   title: string
   type: '质量异常' | '农事违规' | '设备告警' | '台账缺失'
   entity: string
@@ -238,17 +245,10 @@ export interface SupWarning {
   status: '待处理' | '处理中' | '已办结'
 }
 
-export interface Camera {
-  id: string
-  name: string
-  plot: string
-  status: '在线' | '离线'
-  resolution: string
-  stream: string
-}
-
 export interface MessageItem {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   title: string
   body: string
   time: string
@@ -257,23 +257,12 @@ export interface MessageItem {
   from: string
 }
 
-export interface Tenant {
-  id: string
-  name: string
-  code: string
-  contact: string
-  phone: string
-  resourceQuota: string
-  userCount: number
-  deviceCount: number
-  status: '启用' | '停用'
-  createdAt: string
-}
-
 export type AuditStatus = '待审核' | '已通过' | '已驳回'
 
 export interface PlotAudit {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   plotCode: string
   plotName: string
   crop: string
@@ -301,22 +290,6 @@ export interface ParkInfo {
   manager: string
 }
 
-export interface WeatherForecast {
-  day: string
-  high: number
-  low: number
-  icon: string
-}
-
-export interface WeatherInfo {
-  temperature: number
-  humidity: number
-  condition: string
-  wind: string
-  rainfall: number
-  forecast: WeatherForecast[]
-}
-
 export interface SysInfo {
   version: string
   env: string
@@ -333,23 +306,6 @@ export interface SysInfo {
   dbSize?: number
 }
 
-export interface QualityCategory {
-  name: string
-  batches: number
-  passRate: number
-}
-
-export interface QualityOverview {
-  passRate: number
-  inspectedBatches: number
-  qualified: number
-  unqualified: number
-  recalls: number
-  pesticideChecks: number
-  trend: number[]
-  categories: QualityCategory[]
-}
-
 export interface TraceInspect {
   reportNo: string
   agency: string
@@ -359,7 +315,22 @@ export interface TraceInspect {
   conclusion: string
 }
 
-export interface TraceDetail {
+/** 单品溯源码：一物一码，扫码次数按码累计 */
+export interface TraceCode {
+  id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
+  code: string
+  batchNo: string
+  seq: number
+  status: '已赋码' | '已打印' | '已作废'
+  scans: number
+  printedAt: string
+  createdAt: string
+}
+
+/** 扫码溯源结果：详情 + 批次时间线（单次公开请求返回） */
+export interface TraceCodeResult {
   batchNo: string
   crop: string
   variety: string
@@ -371,28 +342,12 @@ export interface TraceDetail {
   plot: string
   scans: number
   inspect: TraceInspect
-  /** 以下字段由后端按批次补齐（2026-12-01 起，不再是单例表原样返回） */
+  /** 以下字段由后端按批次补齐 */
   plantedAt?: string
   plotName?: string
   qrCount?: number
   weightKg?: number
   status?: string
-}
-
-/** 单品溯源码：一物一码，扫码次数按码累计 */
-export interface TraceCode {
-  id: string
-  code: string
-  batchNo: string
-  seq: number
-  status: '已赋码' | '已打印' | '已作废'
-  scans: number
-  printedAt: string
-  createdAt: string
-}
-
-/** 扫码溯源结果：详情 + 批次时间线（单次公开请求返回） */
-export interface TraceCodeResult extends TraceDetail {
   code: string
   codeScans: number
   seq: number
@@ -414,6 +369,8 @@ export interface TraceTimelineItem {
 
 export interface ScreenSection {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   name: string
   icon: string
   enabled: boolean
@@ -445,17 +402,10 @@ export interface WaterElectric {
   electric: number[]
 }
 
-export interface MonthlyReportRow {
-  month: string
-  water: number
-  electric: number
-  cost: number
-  alarms: number
-  orders: number
-}
-
 export interface PesticideLedgerRow {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   date: string
   plot: string
   crop: string
@@ -470,6 +420,8 @@ export interface PesticideLedgerRow {
 
 export interface DictItem {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   code: string
   name: string
   sort: number
@@ -479,6 +431,8 @@ export interface DictItem {
 
 export interface DictType {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   code: string
   name: string
   desc: string
@@ -487,6 +441,8 @@ export interface DictType {
 
 export interface FarmerPlot {
   id: string
+  /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */
+  version?: number
   /** 提交人登录账号：新提交的地块还没有正式地块号，靠它判断归属 */
   ownerAccount?: string
   /** 审核通过后回填的正式地块号（plots.id）；历史数据等于 id */
