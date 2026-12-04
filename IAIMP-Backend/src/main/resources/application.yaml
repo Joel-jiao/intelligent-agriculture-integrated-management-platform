@@ -5,27 +5,38 @@ spring:
   application:
     name: IAIMP-Backend
   datasource:
-    # MySQL 数据库：表结构由 sql/agri_platform.sql 手动创建，业务数据由后端首次启动自动导入
+    # MySQL 数据库：表结构由 sql/agri_platform.sql 手动创建（或 docker initdb 首次初始化）
     url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/agri_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
     driver-class-name: com.mysql.cj.jdbc.Driver
-    username: root
-    password: password
-  jpa:
-    hibernate:
-      # 表结构由 sql/agri_platform.sql 管理，Hibernate 不建表、不改表
-      ddl-auto: none
-    open-in-view: false
-    properties:
-      hibernate:
-        format_sql: true
+    # 不再硬编码 root/password：本机开发用默认值，生产用环境变量覆盖
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:password}
+  # 表结构由 sql/ 脚本管理（ddl 不自动建表）
+
+# MyBatis-Plus 配置
+mybatis-plus:
+  configuration:
+    # 关闭驼峰→下划线：本库列名本身是驼峰（plotScope/plotId/woNo/batchNo…），
+    # 开启会把 plotScope 生成成 plot_scope 导致 Unknown column；
+    # 下划线列（role_id/from_account）已在实体用 @TableField 显式指定
+    map-underscore-to-camel-case: false
+    # 开发期可打开 SQL 日志；生产关闭
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
 
 # 业务自定义配置
 app:
   auth:
-    # JWT 签名密钥（仅示例占位，生产环境务必通过环境变量覆盖）
-    secret: ${AUTH_SECRET:agri-platform-demo-secret-2026}
-    # 令牌有效期（毫秒），与前端 json-server 一致为 12 小时
+    # JWT 签名密钥。默认留空：未配置时后端会在启动时生成一次性随机密钥（重启后令牌失效），
+    # 生产必须通过环境变量 AUTH_SECRET 提供 >= 32 字符的随机串，并开启 enforce-secret。
+    secret: ${AUTH_SECRET:}
+    # 令牌有效期（毫秒），12 小时
     ttl-ms: ${AUTH_TTL_MS:43200000}
+    # true = 使用默认/过短密钥时直接拒绝启动（生产建议开启）
+    enforce-secret: ${AUTH_ENFORCE_SECRET:false}
   cors:
     # 前端开发地址（Vite 默认 5173），生产请显式收紧
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

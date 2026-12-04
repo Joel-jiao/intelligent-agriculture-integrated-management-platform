@@ -1,25 +1,30 @@
--- =====================================================================
--- 智慧农业综合管理平台 · MySQL 数据库建表脚本（根据 db.json 结构化设计）
--- 数据库版本：MySQL 8.0+
+    -- =====================================================================
+-- 智慧农业综合管理平台 · 数据库建表脚本
+-- 目标版本：MySQL 8.0.30+（utf8mb4 / InnoDB / ROW_FORMAT DYNAMIC）
 --
--- 说明：
---   1. 本脚本根据前端 json-server 的 db.json 全部 48 个集合，逐集合设计成
---      一张关系表；表名 = 集合名（camelCase 原样），字段名 = db.json 字段名。
---   2. 类型映射规则：
---        - 字符串          -> VARCHAR(合理长度)，长文本 -> TEXT
---        - 整数            -> INT / BIGINT
---        - 小数            -> DECIMAL(10,2)
---        - 布尔            -> TINYINT(1)
---        - 日期/时间       -> DATE / DATETIME（"YYYY-MM-DD"、"YYYY-MM-DD HH:MM[:SS]"）
---        - 数组/嵌套对象   -> JSON（多边形 polygon、权限 permissions、字典 items、
---                             环境曲线、天气 forecast 等）
---   3. 展示型字符串（如 "428 MB"、"32 分钟"、"1,260 kg"、"4.2 m"）保持 VARCHAR。
---   4. 数组集合的 `id` 为业务主键（VARCHAR）；单例对象集合（park/weather 等）
---      以自增 id 作为主键。
+-- 本版依据《数据库逐列处置清单（36 表 / 346 列）》逐条落地，共处置 118 列：
+--   · 统一代理主键   28 列：业务表 id 全部改为 BIGINT UNSIGNED AUTO_INCREMENT；
+--                       业务自然键（account/code/batchNo/reportNo）降级为 UNIQUE。
+--   · 删除冗余列     17 列：展示串双份存储 + 可实时聚合的快照 + singletonFlag 伪列。
+--   · 改视图/删表     7 列：monthlyReport 整表改只读视图 vw_monthlyReport。
+--   · 改类型          6 列：坐标/用量/周期/阈值由 VARCHAR/INT 改 DECIMAL/DATE。
+--   · 改名            1 列：messages.from（保留字）→ from_account。
+--   · 拆子表          3 列：roles.permissions→role_permissions；
+--                       dictTypes.items→dict_items；
+--                       batches.inspectInfo→删列，关系复用 inspections。
+--   · 补外键         28 列：跨表关联全部落 FOREIGN KEY（指向目标表代理主键 id）。
+--   · 加 CHECK       28 列：稳定枚举加取值域约束。
 --
--- 执行方式：
---   mysql -u root -p < sql/agri_platform.sql
---   或直接在 Navicat / DataGrip 中打开并执行。
+-- 设计口径（统一规则）：
+--   1) 所有业务表主键统一 id BIGINT UNSIGNED AUTO_INCREMENT，无业务含义；
+--   2) 表间外键一律引用「目标表的代理主键 id」（列名以 _id 结尾），类型对齐 BIGINT UNSIGNED，
+--      避免以业务码字符串作外键（改名/大小写/编码风险）；
+--   3) 业务自然键保留为 UNIQUE，仅供业务展示与检索；
+--   4) 统计快照（singletonFlag/role/calls/环境值/设备数等）一律不建列，改 JOIN 或视图聚合；
+--   5) 展示串与数值双份存储的，删除字符串列，仅保留数值列 + 单位列。
+--
+--
+-- 执行： mysql --default-character-set=utf8mb4 -u root -p < agri_platform.sql
 -- =====================================================================
 
 CREATE DATABASE IF NOT EXISTS `agri_platform`
@@ -28,624 +33,800 @@ CREATE DATABASE IF NOT EXISTS `agri_platform`
 
 USE `agri_platform`;
 
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
 -- =====================================================================
--- 一、认证与账号（accounts）
+-- 一、认证与人员
 -- =====================================================================
-CREATE TABLE IF NOT EXISTS `accounts` (
-    `id`       VARCHAR(64)  NOT NULL COMMENT '账号ID（A-001）',
-    `portal`   VARCHAR(16)  NOT NULL COMMENT '门户：admin/ops/sup/app',
-    `account`  VARCHAR(64)  NOT NULL COMMENT '登录账号',
-    `password` VARCHAR(100) NOT NULL COMMENT 'BCrypt 密码哈希',
-    `name`     VARCHAR(64)  NOT NULL COMMENT '姓名',
-    `role`     VARCHAR(64)  NOT NULL COMMENT '角色',
-    `status`   VARCHAR(16)  NOT NULL DEFAULT '启用' COMMENT '启用/停用',
+
+CREATE TABLE IF NOT EXISTS `roles` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `name` VARCHAR(64) NOT NULL COMMENT '角色名',
+    `code` VARCHAR(32) NOT NULL COMMENT '角色编码（业务自然键）',
+    `description` VARCHAR(255) NOT NULL COMMENT '描述',
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_portal_account` (`portal`, `account`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '登录账号（accounts）';
+    UNIQUE KEY `uk_role_code` (`code`)
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '角色（permissions 拆出 role_permissions）';
+
+CREATE TABLE IF NOT EXISTS `role_permissions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `role_id` BIGINT UNSIGNED NOT NULL COMMENT '所属角色（roles.id）',
+    `permission` VARCHAR(64) NOT NULL COMMENT '权限编码',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_role_perm` (`role_id`, `permission`),
+    KEY `idx_rp_role` (`role_id`),
+    CONSTRAINT `fk_rp_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '角色-权限明细（替代 roles.permissions JSON）';
+
+CREATE TABLE IF NOT EXISTS `users` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `account` VARCHAR(64) NOT NULL COMMENT '登录账号（业务自然键）',
+    `password` VARCHAR(100) NOT NULL COMMENT 'BCrypt 密码哈希',
+    `portal` VARCHAR(16) NOT NULL COMMENT '门户：admin/ops/sup/app',
+    `name` VARCHAR(64) NOT NULL COMMENT '姓名',
+    `role_id` BIGINT UNSIGNED NOT NULL COMMENT '角色ID（roles.id）',
+    `phone` VARCHAR(32) NOT NULL COMMENT '手机号',
+    `plotScope` VARCHAR(64) NOT NULL COMMENT '地块范围（快照/范围描述文本，非规范化关联）',
+    `status` VARCHAR(16) NOT NULL DEFAULT '启用' COMMENT '状态：启用/停用',
+    `email` VARCHAR(128) NULL COMMENT '邮箱',
+    `department` VARCHAR(64) NULL COMMENT '所属部门',
+    `position` VARCHAR(64) NULL COMMENT '岗位/职位',
+    `office` VARCHAR(128) NULL COMMENT '办公地点',
+    `dutyPhone` VARCHAR(32) NULL COMMENT '值班电话',
+    `bio` VARCHAR(500) NULL COMMENT '个人简介',
+    `sessionTimeout` INT NOT NULL DEFAULT 720 COMMENT '会话超时（分钟）',
+    `notifySms` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '短信通知开关',
+    `notifyWeekly` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '周报通知开关',
+    `notifyAlarm` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '告警通知开关',
+    `unit` VARCHAR(128) NULL COMMENT '所属单位（监管端）',
+    `jurisdiction` VARCHAR(128) NULL COMMENT '管辖范围（监管端）',
+    `address` VARCHAR(255) NULL COMMENT '办公地址',
+    `remark` VARCHAR(500) NULL COMMENT '备注/职责说明',
+    `lastLogin` DATETIME NULL COMMENT '最近登录',
+    `createdAt` DATE NULL DEFAULT (CURRENT_DATE) COMMENT '创建日期',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_account` (`account`),
+    KEY `idx_user_role` (`role_id`),
+    KEY `idx_user_status` (`status`),
+    KEY `idx_user_lastlogin` (`lastLogin`),
+    CONSTRAINT `ck_user_portal` CHECK (`portal` IN ('admin','ops','sup','app')),
+    CONSTRAINT `ck_user_status` CHECK (`status` IN ('启用','停用')),
+    CONSTRAINT `fk_user_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '系统用户与登录账号（删 role 快照；role_code 改 role_id 外键）';
 
 -- =====================================================================
--- 二、园区概览与系统信息
+-- 二、园区与展示配置（singletonFlag 全部删除，约定单行表 id=1）
 -- =====================================================================
+
 CREATE TABLE IF NOT EXISTS `park` (
-    `id`        BIGINT       NOT NULL AUTO_INCREMENT,
-    `name`      VARCHAR(64)  NOT NULL COMMENT '园区名称',
-    `shortName` VARCHAR(32)  NOT NULL COMMENT '简称',
-    `location`  VARCHAR(128) NOT NULL COMMENT '地址',
-    `area`      INT          NOT NULL DEFAULT 0 COMMENT '园区面积（亩）',
-    `plots`     INT          NOT NULL DEFAULT 0 COMMENT '地块数',
-    `farmers`   INT          NOT NULL DEFAULT 0 COMMENT '农户数',
-    `manager`   VARCHAR(32)  NOT NULL COMMENT '负责人',
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(64) NOT NULL COMMENT '园区名称',
+    `shortName` VARCHAR(32) NOT NULL COMMENT '简称',
+    `location` VARCHAR(128) NOT NULL COMMENT '地址',
+    `area` INT NOT NULL DEFAULT 0 COMMENT '园区面积（亩）',
+    `manager` VARCHAR(32) NOT NULL COMMENT '负责人（姓名快照，非规范化关联）',
     PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '园区概览（park，单例）';
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '园区基础信息（单行表，约定 id=1；删 singletonFlag）';
 
-CREATE TABLE IF NOT EXISTS `sysInfo` (
-    `id`           BIGINT       NOT NULL AUTO_INCREMENT,
-    `version`      VARCHAR(32)  NOT NULL COMMENT '系统版本',
-    `env`          VARCHAR(32)  NOT NULL COMMENT '环境',
-    `db`           VARCHAR(64)  NOT NULL COMMENT '数据库',
-    `api`          VARCHAR(64)  NOT NULL COMMENT 'API 框架',
-    `uptime`       VARCHAR(32)  NOT NULL COMMENT '运行时长（展示串）',
-    `cpu`          INT          NOT NULL DEFAULT 0 COMMENT 'CPU 使用率',
-    `memory`       INT          NOT NULL DEFAULT 0 COMMENT '内存使用率',
-    `disk`         INT          NOT NULL DEFAULT 0 COMMENT '磁盘使用率',
-    `onlineUsers`  INT          NOT NULL DEFAULT 0 COMMENT '在线用户数',
-    `mqttMessages` BIGINT       NOT NULL DEFAULT 0 COMMENT 'MQTT 消息数',
-    `apiCalls`     INT          NOT NULL DEFAULT 0 COMMENT 'API 调用数',
+CREATE TABLE IF NOT EXISTS `systemSettings` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `backupEnabled` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用定时自动备份',
+    `backupFrequency` VARCHAR(32) NOT NULL DEFAULT '每日' COMMENT '备份频率',
+    `backupKeep` INT NOT NULL DEFAULT 30 COMMENT '保留份数',
     PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '系统信息（sysInfo，单例）';
-
-CREATE TABLE IF NOT EXISTS `weather` (
-    `id`          BIGINT        NOT NULL AUTO_INCREMENT,
-    `temperature` INT           NOT NULL DEFAULT 0 COMMENT '温度',
-    `humidity`    INT           NOT NULL DEFAULT 0 COMMENT '湿度',
-    `condition`   VARCHAR(32)   NOT NULL COMMENT '天气状况',
-    `wind`        VARCHAR(32)   NOT NULL COMMENT '风力风向',
-    `rainfall`    DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '降雨量',
-    `forecast`    JSON          NOT NULL COMMENT '预报数组',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '实时天气（weather，单例）';
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '系统设置（单行表，约定 id=1；删 singletonFlag）';
 
 CREATE TABLE IF NOT EXISTS `screenConfig` (
-    `id`           BIGINT      NOT NULL AUTO_INCREMENT,
-    `sections`     JSON        NOT NULL COMMENT '大屏分区配置',
-    `interval`     INT         NOT NULL DEFAULT 15 COMMENT '刷新间隔（秒）',
-    `theme`        VARCHAR(32) NOT NULL COMMENT '主题',
-    `resolution`   VARCHAR(32) NOT NULL COMMENT '分辨率',
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `sections` JSON NOT NULL COMMENT '大屏分区配置（整取整存的展示布局，保留 JSON）',
+    `interval` INT NOT NULL DEFAULT 15 COMMENT '刷新间隔（秒）',
+    `theme` VARCHAR(32) NOT NULL COMMENT '主题',
+    `resolution` VARCHAR(32) NOT NULL COMMENT '分辨率',
     `defaultScope` VARCHAR(32) NOT NULL COMMENT '默认范围',
     PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '大屏展示配置（screenConfig，单例）';
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '大屏展示配置（单行表，约定 id=1；删 singletonFlag）';
 
 -- =====================================================================
 -- 三、农场与地块
 -- =====================================================================
-CREATE TABLE IF NOT EXISTS `plots` (
-    `id`              VARCHAR(64)   NOT NULL COMMENT '地块ID（P-01）',
-    `code`            VARCHAR(32)   NOT NULL COMMENT '地块编码',
-    `name`            VARCHAR(64)   NOT NULL COMMENT '地块名称',
-    `crop`            VARCHAR(32)   NOT NULL COMMENT '作物',
-    `variety`         VARCHAR(64)   NOT NULL COMMENT '品种',
-    `area`            DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '面积',
-    `greenhouse`      VARCHAR(64)   NOT NULL COMMENT '温室类型',
-    `stage`           VARCHAR(32)   NOT NULL COMMENT '生长阶段',
-    `soil`            VARCHAR(32)   NOT NULL COMMENT '土壤',
-    `manager`         VARCHAR(32)   NOT NULL COMMENT '负责人',
-    `plantedAt`       DATE          NULL COMMENT '定植日期',
-    `expectedHarvest` DATE          NULL COMMENT '预计采收',
-    `status`          VARCHAR(16)   NOT NULL COMMENT '状态：正常/预警/休耕',
-    `color`           VARCHAR(16)   NOT NULL COMMENT '地图颜色',
-    `polygon`         JSON          NULL COMMENT '边界多边形坐标',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '地块档案（plots）';
 
-CREATE TABLE IF NOT EXISTS `plotAudits` (
-    `id`             VARCHAR(64)   NOT NULL COMMENT '审核ID（PA-01）',
-    `plotCode`       VARCHAR(32)   NOT NULL COMMENT '地块编码',
-    `plotName`       VARCHAR(64)   NOT NULL COMMENT '地块名称',
-    `crop`           VARCHAR(32)   NOT NULL COMMENT '作物',
-    `variety`        VARCHAR(64)   NOT NULL COMMENT '品种',
-    `area`           DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '面积',
-    `greenhouse`     VARCHAR(64)   NOT NULL COMMENT '温室类型',
-    `submitBy`       VARCHAR(32)   NOT NULL COMMENT '提交人',
-    `farmerId`       VARCHAR(64)   NOT NULL COMMENT '农户ID',
-    `submittedAt`    DATETIME      NULL COMMENT '提交时间',
-    `status`         VARCHAR(16)   NOT NULL COMMENT '状态：待审核/已通过/已驳回',
-    `boundaryClosed` TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '边界是否闭合',
-    `polygon`        JSON          NULL COMMENT '边界多边形',
-    `rejectReason`   VARCHAR(255)  NULL COMMENT '驳回原因',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '地块档案审核（plotAudits）';
+CREATE TABLE IF NOT EXISTS `plots` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `code` VARCHAR(32) NOT NULL COMMENT '地块编码（业务自然键，原 P-01）',
+    `name` VARCHAR(64) NOT NULL COMMENT '地块名称',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `variety` VARCHAR(64) NOT NULL COMMENT '品种',
+    `area` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '面积',
+    `greenhouse` VARCHAR(64) NOT NULL COMMENT '温室类型',
+    `stage` VARCHAR(32) NOT NULL COMMENT '生长阶段',
+    `soil` VARCHAR(32) NOT NULL COMMENT '土壤',
+    `manager` VARCHAR(32) NOT NULL COMMENT '负责人（姓名快照，非规范化关联）',
+    `plantedAt` DATE NULL COMMENT '定植日期',
+    `expectedHarvest` DATE NULL COMMENT '预计采收',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：正常/预警/休耕',
+    `color` VARCHAR(16) NOT NULL COMMENT '地图颜色',
+    `polygon` JSON NULL COMMENT '边界多边形坐标（几何整体存取，保留 JSON）',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_plot_code` (`code`),
+    KEY `idx_plot_crop` (`crop`),
+    KEY `idx_plot_status` (`status`),
+    KEY `idx_plot_planted` (`plantedAt`),
+    CONSTRAINT `ck_plot_status` CHECK (`status` IN ('正常','预警','休耕'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '地块档案';
 
 CREATE TABLE IF NOT EXISTS `farmerPlots` (
-    `id`              VARCHAR(64)   NOT NULL COMMENT '地块ID',
-    `name`            VARCHAR(64)   NOT NULL COMMENT '地块名称',
-    `crop`            VARCHAR(32)   NOT NULL COMMENT '作物',
-    `variety`         VARCHAR(64)   NOT NULL COMMENT '品种',
-    `area`            DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '面积',
-    `greenhouse`      VARCHAR(64)   NOT NULL COMMENT '温室类型',
-    `plantedAt`       DATE          NULL COMMENT '定植日期',
-    `expectedHarvest` DATE          NULL COMMENT '预计采收',
-    `auditStatus`     VARCHAR(16)   NOT NULL COMMENT '审核状态',
-    `rejectReason`    VARCHAR(255)  NULL COMMENT '驳回原因',
-    `deviceCount`     INT           NOT NULL DEFAULT 0 COMMENT '设备数',
-    `envTemp`         DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '环境温度',
-    `envHumidity`     INT           NOT NULL DEFAULT 0 COMMENT '环境湿度',
-    `polygon`         JSON          NULL COMMENT '边界多边形',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农户地块（farmerPlots）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `ownerId` BIGINT UNSIGNED NULL COMMENT '提交人（users.id）',
+    `plotId` BIGINT UNSIGNED NULL COMMENT '审核通过后回填的正式地块（plots.id）',
+    `name` VARCHAR(64) NOT NULL COMMENT '地块名称',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `variety` VARCHAR(64) NOT NULL COMMENT '品种',
+    `area` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '面积',
+    `greenhouse` VARCHAR(64) NOT NULL COMMENT '温室类型',
+    `plantedAt` DATE NULL COMMENT '定植日期',
+    `expectedHarvest` DATE NULL COMMENT '预计采收',
+    `auditStatus` VARCHAR(16) NOT NULL COMMENT '审核状态',
+    `boundaryClosed` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '边界是否闭合',
+    `rejectReason` VARCHAR(255) NULL COMMENT '驳回原因',
+    `submittedAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '提交时间',
+    `polygon` JSON NULL COMMENT '边界多边形',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    KEY `idx_fp_owner` (`ownerId`),
+    KEY `idx_fp_plot` (`plotId`),
+    KEY `idx_fp_audit` (`auditStatus`),
+    KEY `idx_fp_crop` (`crop`),
+    CONSTRAINT `ck_fp_audit` CHECK (`auditStatus` IN ('待审核','已通过','已驳回')),
+    CONSTRAINT `fk_fp_owner` FOREIGN KEY (`ownerId`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT `fk_fp_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农户地块与审核（删 deviceCount/envTemp/envHumidity 快照列）';
 
-CREATE TABLE IF NOT EXISTS `harvests` (
-    `id`          VARCHAR(64) NOT NULL COMMENT '采收ID（HR-01）',
-    `batchNo`     VARCHAR(64) NOT NULL COMMENT '批次号',
-    `plot`        VARCHAR(64) NOT NULL COMMENT '地块',
-    `crop`        VARCHAR(32) NOT NULL COMMENT '作物',
-    `weight`      INT         NOT NULL DEFAULT 0 COMMENT '重量（kg）',
-    `grade`       VARCHAR(16) NOT NULL COMMENT '等级：特级/一级/二级',
-    `harvestedAt` DATETIME    NULL COMMENT '采收时间',
-    `operator`    VARCHAR(32) NOT NULL COMMENT '操作人',
-    `status`      VARCHAR(16) NOT NULL COMMENT '状态：待入库/已入库',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '采收登记（harvests）';
+-- =====================================================================
+-- 四、农资、工单与农事执行
+-- =====================================================================
 
 CREATE TABLE IF NOT EXISTS `materials` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '农资ID（MAT-01）',
-    `name`      VARCHAR(128) NOT NULL COMMENT '名称',
-    `category`  VARCHAR(16)  NOT NULL COMMENT '分类：种子/化肥/农药/农膜/工具',
-    `unit`      VARCHAR(16)  NOT NULL COMMENT '单位',
-    `stock`     INT          NOT NULL DEFAULT 0 COMMENT '库存',
-    `safeStock` INT          NOT NULL DEFAULT 0 COMMENT '安全库存',
-    `supplier`  VARCHAR(64)  NOT NULL COMMENT '供应商',
-    `batchNo`   VARCHAR(64)  NOT NULL COMMENT '批次号',
-    `updatedAt` DATETIME     NULL COMMENT '更新时间',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农资库存（materials）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `code` VARCHAR(64) NOT NULL COMMENT '农资编码（业务自然键，原 MAT-01）',
+    `name` VARCHAR(128) NOT NULL COMMENT '名称',
+    `category` VARCHAR(16) NOT NULL COMMENT '分类：种子/化肥/农药/农膜/工具',
+    `unit` VARCHAR(16) NOT NULL COMMENT '单位',
+    `stock` INT NOT NULL DEFAULT 0 COMMENT '库存',
+    `safeStock` INT NOT NULL DEFAULT 0 COMMENT '安全库存',
+    `supplier` VARCHAR(64) NOT NULL COMMENT '供应商',
+    `updatedAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_mat_code` (`code`),
+    KEY `idx_mat_cat` (`category`),
+    CONSTRAINT `ck_mat_cat` CHECK (`category` IN ('种子','化肥','农药','农膜','工具'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农资库存';
 
 CREATE TABLE IF NOT EXISTS `workOrders` (
-    `id`          VARCHAR(64)  NOT NULL COMMENT '工单ID（WO-...）',
-    `title`       VARCHAR(128) NOT NULL COMMENT '标题',
-    `plot`        VARCHAR(64)  NOT NULL COMMENT '地块',
-    `crop`        VARCHAR(32)  NOT NULL COMMENT '作物',
-    `type`        VARCHAR(32)  NOT NULL COMMENT '类型',
-    `assignee`    VARCHAR(32)  NOT NULL COMMENT '执行人',
-    `phone`       VARCHAR(32)  NOT NULL COMMENT '联系电话',
-    `createdAt`   DATETIME     NULL COMMENT '创建时间',
-    `deadline`    DATETIME     NULL COMMENT '截止时间',
-    `status`      VARCHAR(16)  NOT NULL COMMENT '状态：待接单/进行中/待验收/已完成',
-    `priority`    VARCHAR(16)  NOT NULL COMMENT '优先级：高/中/低',
-    `progress`    INT          NOT NULL DEFAULT 0 COMMENT '进度（%）',
-    `requirement` TEXT         NULL COMMENT '作业要求',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农事工单（workOrders）';
-
-CREATE TABLE IF NOT EXISTS `workOrderCheckins` (
-    `id`       INT         NOT NULL COMMENT '打卡ID',
-    `time`     DATETIME    NULL COMMENT '打卡时间',
-    `lat`      VARCHAR(32) NOT NULL COMMENT '纬度',
-    `lng`      VARCHAR(32) NOT NULL COMMENT '经度',
-    `distance` VARCHAR(32) NOT NULL COMMENT '与地块距离（展示串）',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '工单打卡记录（workOrderCheckins）';
-
--- =====================================================================
--- 四、物联网
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `devices` (
-    `id`       VARCHAR(64)   NOT NULL COMMENT '设备ID（DEV-101）',
-    `name`     VARCHAR(64)   NOT NULL COMMENT '设备名称',
-    `type`     VARCHAR(32)   NOT NULL COMMENT '类型',
-    `plotId`   VARCHAR(64)   NOT NULL COMMENT '所属地块',
-    `status`   VARCHAR(16)   NOT NULL COMMENT '状态：在线/离线/故障',
-    `running`  TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '是否运行中',
-    `lastSeen` DATETIME      NULL COMMENT '最后在线时间',
-    `protocol` VARCHAR(32)   NOT NULL COMMENT '协议',
-    `power`    DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '功率/能耗',
-    `battery`  INT           NULL COMMENT '电量（%）',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备（devices）';
-
-CREATE TABLE IF NOT EXISTS `cameras` (
-    `id`         VARCHAR(64)  NOT NULL COMMENT '摄像头ID（CAM-01）',
-    `name`       VARCHAR(64)  NOT NULL COMMENT '名称',
-    `plot`       VARCHAR(64)  NOT NULL COMMENT '所属地块',
-    `status`     VARCHAR(16)  NOT NULL COMMENT '状态：在线/离线',
-    `resolution` VARCHAR(32)  NOT NULL COMMENT '分辨率',
-    `stream`     VARCHAR(128) NOT NULL COMMENT '视频流地址',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '摄像头（cameras）';
-
-CREATE TABLE IF NOT EXISTS `envSeries` (
-    `id`               BIGINT NOT NULL AUTO_INCREMENT,
-    `labels`           JSON   NOT NULL COMMENT '时间轴标签',
-    `temperature`      JSON   NOT NULL COMMENT '温度曲线',
-    `humidity`         JSON   NOT NULL COMMENT '湿度曲线',
-    `soilTemperature`  JSON   NOT NULL COMMENT '土壤温度曲线',
-    `soilMoisture`     JSON   NOT NULL COMMENT '土壤湿度曲线',
-    `co2`              JSON   NOT NULL COMMENT 'CO2 曲线',
-    `light`            JSON   NOT NULL COMMENT '光照曲线',
-    `ph`               JSON   NOT NULL COMMENT 'pH 曲线',
-    `waterTemperature` JSON   NOT NULL COMMENT '水温曲线',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '环境监测曲线（envSeries，单例）';
-
-CREATE TABLE IF NOT EXISTS `deviceOpRecords` (
-    `id`   INT          NOT NULL COMMENT '记录ID',
-    `time` DATETIME     NULL COMMENT '操作时间',
-    `text` VARCHAR(255) NOT NULL COMMENT '操作内容',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备操作记录（deviceOpRecords）';
-
-CREATE TABLE IF NOT EXISTS `videoReplays` (
-    `id`         VARCHAR(64) NOT NULL COMMENT '录像ID（R-01）',
-    `cameraId`   VARCHAR(64) NOT NULL COMMENT '摄像头ID',
-    `cameraName` VARCHAR(64) NOT NULL COMMENT '摄像头名称',
-    `start`      DATETIME    NULL COMMENT '开始时间',
-    `duration`   VARCHAR(32) NOT NULL COMMENT '时长（展示串）',
-    `size`       VARCHAR(32) NOT NULL COMMENT '大小（展示串）',
-    `daysAgo`    INT         NOT NULL DEFAULT 0 COMMENT '几天前',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '视频录像回放（videoReplays）';
-
--- =====================================================================
--- 五、能源
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `waterElectric` (
-    `id`       BIGINT NOT NULL AUTO_INCREMENT,
-    `months`   JSON   NOT NULL COMMENT '月份轴',
-    `water`    JSON   NOT NULL COMMENT '用水量',
-    `electric` JSON   NOT NULL COMMENT '用电量',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '水电计量统计（waterElectric，单例）';
-
--- =====================================================================
--- 六、告警与消息
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `alarms` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '告警ID（ALM-...）',
-    `level`     VARCHAR(16)  NOT NULL COMMENT '级别：紧急/重要/一般',
-    `title`     VARCHAR(128) NOT NULL COMMENT '标题',
-    `source`    VARCHAR(32)  NOT NULL COMMENT '来源',
-    `device`    VARCHAR(64)  NOT NULL COMMENT '设备',
-    `plot`      VARCHAR(64)  NOT NULL COMMENT '地块',
-    `createdAt` DATETIME     NULL COMMENT '发生时间',
-    `status`    VARCHAR(16)  NOT NULL COMMENT '状态：待确认/处置中/已归档',
-    `value`     VARCHAR(64)  NOT NULL COMMENT '当前值',
-    `threshold` VARCHAR(64)  NOT NULL COMMENT '阈值',
-    `handler`   VARCHAR(32)  NOT NULL COMMENT '处理人',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警记录（alarms）';
-
-CREATE TABLE IF NOT EXISTS `messages` (
-    `id`    VARCHAR(64)  NOT NULL COMMENT '消息ID（MSG-01）',
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `woNo` VARCHAR(64) NOT NULL COMMENT '工单号（业务自然键，原 WO-...）',
     `title` VARCHAR(128) NOT NULL COMMENT '标题',
-    `body`  TEXT         NULL COMMENT '内容',
-    `time`  DATETIME     NULL COMMENT '时间',
-    `level` VARCHAR(16)  NOT NULL COMMENT '级别：紧急/重要/一般',
-    `read`  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已读',
-    `from`  VARCHAR(64)  NOT NULL COMMENT '来源',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内消息（messages）';
-
--- =====================================================================
--- 七、设备控制
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `controlLogs` (
-    `id`     VARCHAR(64) NOT NULL COMMENT '日志ID（LOG-001）',
-    `time`   DATETIME    NULL COMMENT '时间',
-    `device` VARCHAR(64) NOT NULL COMMENT '设备',
-    `action` VARCHAR(32) NOT NULL COMMENT '动作',
-    `result` VARCHAR(16) NOT NULL COMMENT '结果',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '控制日志（controlLogs）';
-
-CREATE TABLE IF NOT EXISTS `linkageStrategies` (
-    `id`            VARCHAR(64) NOT NULL COMMENT '策略ID（LS-01）',
-    `name`          VARCHAR(64) NOT NULL COMMENT '策略名称',
-    `plotId`        VARCHAR(64) NOT NULL COMMENT '地块ID',
-    `tempMin`       INT         NULL COMMENT '温度下限',
-    `tempMax`       INT         NULL COMMENT '温度上限',
-    `humidityMin`   INT         NULL COMMENT '湿度下限',
-    `humidityMax`   INT         NULL COMMENT '湿度上限',
-    `soilMin`       INT         NULL COMMENT '土壤湿度下限',
-    `action`        VARCHAR(64) NOT NULL COMMENT '触发动作',
-    `window`        VARCHAR(32) NOT NULL COMMENT '生效时段',
-    `enabled`       TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '是否启用',
-    `lastTriggered` DATETIME    NULL COMMENT '最近触发时间',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '自动联动策略（linkageStrategies）';
-
-CREATE TABLE IF NOT EXISTS `linkageLogs` (
-    `id`       VARCHAR(64)  NOT NULL COMMENT '日志ID（EL-01）',
-    `time`     DATETIME     NULL COMMENT '触发时间',
-    `strategy` VARCHAR(64)  NOT NULL COMMENT '策略名称',
-    `detail`   VARCHAR(255) NOT NULL COMMENT '触发详情',
-    `result`   VARCHAR(16)  NOT NULL COMMENT '结果',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '联动执行日志（linkageLogs）';
-
-CREATE TABLE IF NOT EXISTS `irrigationPlots` (
-    `id`       VARCHAR(64) NOT NULL COMMENT '灌溉记录ID（IR-01）',
-    `plotId`   VARCHAR(64) NOT NULL COMMENT '地块ID',
-    `moisture` INT         NOT NULL DEFAULT 0 COMMENT '土壤湿度',
-    `planned`  INT         NOT NULL DEFAULT 0 COMMENT '计划灌溉量',
-    `status`   VARCHAR(16) NOT NULL COMMENT '状态',
-    `lastRun`  DATETIME    NULL COMMENT '最近灌溉时间',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '灌溉地块明细（irrigationPlots）';
-
-CREATE TABLE IF NOT EXISTS `irrigationSummary` (
-    `id`         BIGINT        NOT NULL AUTO_INCREMENT,
-    `todayWater` INT           NOT NULL DEFAULT 0 COMMENT '今日灌溉量',
-    `todayArea`  DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '今日灌溉面积',
-    `savingRate` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '节水率（%）',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '灌溉今日统计（irrigationSummary，单例）';
-
--- =====================================================================
--- 八、产品溯源
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `batches` (
-    `id`          VARCHAR(64) NOT NULL COMMENT '批次ID（TB-01）',
-    `batchNo`     VARCHAR(64) NOT NULL COMMENT '批次号',
-    `plot`        VARCHAR(64) NOT NULL COMMENT '地块',
-    `crop`        VARCHAR(32) NOT NULL COMMENT '作物',
-    `variety`     VARCHAR(64) NOT NULL COMMENT '品种',
-    `plantedAt`   DATE        NULL COMMENT '定植日期',
-    `harvestedAt` DATE        NULL COMMENT '采收日期',
-    `weight`      INT         NOT NULL DEFAULT 0 COMMENT '重量（kg）',
-    `grade`       VARCHAR(16) NOT NULL COMMENT '等级',
-    `status`      VARCHAR(16) NOT NULL COMMENT '状态：已赋码/待赋码/已召回',
-    `qrCount`     INT         NOT NULL DEFAULT 0 COMMENT '赋码数量',
-    `scans`       INT         NOT NULL DEFAULT 0 COMMENT '扫码次数',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `type` VARCHAR(32) NOT NULL COMMENT '类型',
+    `assigneeId` BIGINT UNSIGNED NOT NULL COMMENT '执行人（users.id）',
+    `phone` VARCHAR(32) NOT NULL COMMENT '联系电话',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `deadline` DATETIME NULL COMMENT '截止时间',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：待接单/进行中/待验收/已完成',
+    `priority` VARCHAR(16) NOT NULL COMMENT '优先级：高/中/低',
+    `progress` INT NOT NULL DEFAULT 0 COMMENT '进度（%）',
+    `requirement` TEXT NULL COMMENT '作业要求',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
     PRIMARY KEY (`id`),
-    KEY `idx_batch_no` (`batchNo`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '溯源批次档案（batches）';
+    UNIQUE KEY `uk_wo_no` (`woNo`),
+    KEY `idx_wo_assignee` (`assigneeId`),
+    KEY `idx_wo_status` (`status`),
+    KEY `idx_wo_deadline` (`deadline`),
+    KEY `idx_wo_created` (`createdAt`),
+    CONSTRAINT `ck_wo_status` CHECK (`status` IN ('待接单','进行中','待验收','已完成')),
+    CONSTRAINT `ck_wo_priority` CHECK (`priority` IN ('高','中','低')),
+    CONSTRAINT `fk_wo_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT `fk_wo_assignee` FOREIGN KEY (`assigneeId`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农事工单';
 
-CREATE TABLE IF NOT EXISTS `inspections` (
-    `id`         VARCHAR(64)  NOT NULL COMMENT '检测ID（IR-01）',
-    `batchNo`    VARCHAR(64)  NOT NULL COMMENT '批次号',
-    `crop`       VARCHAR(32)  NOT NULL COMMENT '作物',
-    `reportNo`   VARCHAR(64)  NOT NULL COMMENT '报告编号',
-    `agency`     VARCHAR(128) NOT NULL COMMENT '检测机构',
-    `testedAt`   DATE         NULL COMMENT '检测日期',
-    `pesticide`  VARCHAR(64)  NOT NULL COMMENT '农药残留',
-    `heavyMetal` VARCHAR(32)  NOT NULL COMMENT '重金属',
-    `result`     VARCHAR(16)  NOT NULL COMMENT '结果：合格/不合格',
-    `file`       VARCHAR(128) NOT NULL COMMENT '报告文件',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '检测报告（inspections）';
-
-CREATE TABLE IF NOT EXISTS `recalls` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '召回ID（RC-01）',
-    `batchNo`   VARCHAR(64)  NOT NULL COMMENT '批次号',
-    `crop`      VARCHAR(32)  NOT NULL COMMENT '作物',
-    `reason`    VARCHAR(255) NOT NULL COMMENT '召回原因',
-    `level`     VARCHAR(16)  NOT NULL COMMENT '级别：一级/二级',
-    `createdAt` DATETIME     NULL COMMENT '发起时间',
-    `affected`  INT          NOT NULL DEFAULT 0 COMMENT '受影响数量',
-    `recovered` INT          NOT NULL DEFAULT 0 COMMENT '已召回数量',
-    `status`    VARCHAR(16)  NOT NULL COMMENT '状态：通知中/召回中/已完成',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '产品召回记录（recalls）';
-
-CREATE TABLE IF NOT EXISTS `traceDetail` (
-    `id`          BIGINT       NOT NULL AUTO_INCREMENT,
-    `batchNo`     VARCHAR(64)  NOT NULL COMMENT '批次号',
-    `crop`        VARCHAR(32)  NOT NULL COMMENT '作物',
-    `variety`     VARCHAR(64)  NOT NULL COMMENT '品种',
-    `origin`      VARCHAR(128) NOT NULL COMMENT '产地',
-    `grade`       VARCHAR(16)  NOT NULL COMMENT '等级',
-    `weight`      VARCHAR(32)  NOT NULL COMMENT '重量（展示串）',
-    `harvestedAt` DATE         NULL COMMENT '采收日期',
-    `farmer`      VARCHAR(32)  NOT NULL COMMENT '农户',
-    `plot`        VARCHAR(64)  NOT NULL COMMENT '地块',
-    `scans`       INT          NOT NULL DEFAULT 0 COMMENT '扫码次数',
-    `inspect`     JSON         NOT NULL COMMENT '检测信息',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '溯源详情（traceDetail，单例）';
-
-CREATE TABLE IF NOT EXISTS `traceTimeline` (
-    `id`    VARCHAR(64) NOT NULL COMMENT '时间线ID',
-    `date`  DATE        NULL COMMENT '日期',
-    `title` VARCHAR(64) NOT NULL COMMENT '节点标题',
-    `desc`  TEXT        NULL COMMENT '节点描述',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '溯源时间线（traceTimeline）';
-
--- =====================================================================
--- 九、质量安全
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `qualityOverview` (
-    `id`               BIGINT        NOT NULL AUTO_INCREMENT,
-    `passRate`         DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '合格率（%）',
-    `inspectedBatches` INT           NOT NULL DEFAULT 0 COMMENT '检测批次数',
-    `qualified`        INT           NOT NULL DEFAULT 0 COMMENT '合格批次',
-    `unqualified`      INT           NOT NULL DEFAULT 0 COMMENT '不合格批次',
-    `recalls`          INT           NOT NULL DEFAULT 0 COMMENT '召回次数',
-    `pesticideChecks`  INT           NOT NULL DEFAULT 0 COMMENT '农残抽检次数',
-    `trend`            JSON          NOT NULL COMMENT '趋势数组',
-    `categories`       JSON          NOT NULL COMMENT '分类统计',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '质量安全总览（qualityOverview，单例）';
+CREATE TABLE IF NOT EXISTS `workOrderExecutions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '执行记录ID',
+    `workOrderId` BIGINT UNSIGNED NOT NULL COMMENT '工单（workOrders.id）',
+    `type` VARCHAR(16) NOT NULL COMMENT '明细类型：打卡/用料',
+    `checkinTime` DATETIME NULL COMMENT '打卡时间',
+    `lat` DECIMAL(10,7) NULL COMMENT '纬度',
+    `lng` DECIMAL(10,7) NULL COMMENT '经度',
+    `distanceNum` DECIMAL(12,2) NULL COMMENT '与地块距离数值',
+    `distanceUnit` VARCHAR(16) NULL COMMENT '距离单位',
+    `hours` DECIMAL(6,2) NULL DEFAULT 0 COMMENT '工时（小时）',
+    `materialId` BIGINT UNSIGNED NULL COMMENT '农资（materials.id），可为空',
+    `materialName` VARCHAR(64) NULL COMMENT '农资名称（快照）',
+    `amount` DECIMAL(12,3) NULL COMMENT '用量数值',
+    `amountUnit` VARCHAR(16) NULL COMMENT '用量单位',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '填报时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_wex_order` (`workOrderId`),
+    KEY `idx_wex_type` (`type`),
+    KEY `idx_wex_created` (`createdAt`),
+    CONSTRAINT `ck_wex_type` CHECK (`type` IN ('打卡','用料')),
+    CONSTRAINT `fk_wex_order` FOREIGN KEY (`workOrderId`) REFERENCES `workOrders` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `fk_wex_material` FOREIGN KEY (`materialId`) REFERENCES `materials` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '工单执行明细（删 distance 展示串；lat/lng/amount 改数值）';
 
 CREATE TABLE IF NOT EXISTS `pesticideLedger` (
-    `id`         VARCHAR(64)  NOT NULL COMMENT '台账ID（PL-01）',
-    `date`       DATE         NULL COMMENT '用药日期',
-    `plot`       VARCHAR(64)  NOT NULL COMMENT '地块',
-    `crop`       VARCHAR(32)  NOT NULL COMMENT '作物',
-    `name`       VARCHAR(128) NOT NULL COMMENT '农药名称',
-    `amount`     VARCHAR(32)  NOT NULL COMMENT '用量（展示串）',
-    `operator`   VARCHAR(32)  NOT NULL COMMENT '操作人',
-    `method`     VARCHAR(32)  NOT NULL COMMENT '施药方式',
-    `safetyDays` INT          NOT NULL DEFAULT 0 COMMENT '安全间隔期（天）',
-    `compliant`  TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否合规',
-    `note`       VARCHAR(255) NULL COMMENT '备注',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农药农资使用台账（pesticideLedger）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '台账编号（业务自然键，原 PL-01）',
+    `date` DATE NULL COMMENT '用药日期',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `name` VARCHAR(128) NOT NULL COMMENT '农药名称',
+    `amountNum` DECIMAL(12,3) NOT NULL COMMENT '用量数值',
+    `amountUnit` VARCHAR(16) NOT NULL COMMENT '用量单位',
+    `operator` VARCHAR(32) NOT NULL COMMENT '操作人（姓名快照）',
+    `method` VARCHAR(32) NOT NULL COMMENT '施药方式',
+    `safetyDays` INT NOT NULL DEFAULT 0 COMMENT '安全间隔期（天）',
+    `compliant` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否合规',
+    `note` VARCHAR(255) NULL COMMENT '备注',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_pl_no` (`no`),
+    KEY `idx_pl_date` (`date`),
+    KEY `idx_pl_plot` (`plotId`),
+    CONSTRAINT `fk_pl_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '农药使用台账（删 amount 展示串，保留 amountNum+amountUnit）';
+
+-- =====================================================================
+-- 五、物联网设备
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `devices` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '设备编号（业务自然键，原 DEV-101/CAM-01）',
+    `name` VARCHAR(64) NOT NULL COMMENT '设备名称',
+    `type` VARCHAR(32) NOT NULL COMMENT '类型（含摄像头）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '所属地块（plots.id）',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：在线/离线/故障',
+    `lastSeen` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最后在线时间',
+    `protocol` VARCHAR(32) NOT NULL COMMENT '协议',
+    `power` DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '功率/能耗',
+    `battery` INT NULL COMMENT '电量（%）',
+    `topic` VARCHAR(128) NULL COMMENT 'MQTT 主题 / 视频流地址',
+    `resolution` VARCHAR(32) NULL COMMENT '分辨率（仅摄像头）',
+    `collectInterval` INT NOT NULL DEFAULT 60 COMMENT '采集周期（秒）',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_dev_no` (`no`),
+    KEY `idx_dev_status` (`status`),
+    KEY `idx_dev_plot` (`plotId`),
+    KEY `idx_dev_seen` (`lastSeen`),
+    CONSTRAINT `ck_dev_type` CHECK (`type` IN ('传感器','摄像头','灌溉','控制器','气象站')),
+    CONSTRAINT `ck_dev_status` CHECK (`status` IN ('在线','离线','故障')),
+    CONSTRAINT `fk_dev_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备（删 running 列，状态由 status 表达）';
+
+CREATE TABLE IF NOT EXISTS `envReadings` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '采集读数ID',
+    `deviceId` BIGINT UNSIGNED NOT NULL COMMENT '采集设备（devices.id）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `collectedAt` DATETIME NOT NULL COMMENT '采集时间',
+    `temperature` DECIMAL(8,2) NULL COMMENT '温度',
+    `humidity` DECIMAL(8,2) NULL COMMENT '湿度',
+    `soilTemperature` DECIMAL(8,2) NULL COMMENT '土壤温度',
+    `soilMoisture` DECIMAL(8,2) NULL COMMENT '土壤湿度',
+    `co2` DECIMAL(10,2) NULL COMMENT 'CO2',
+    `light` DECIMAL(10,2) NULL COMMENT '光照',
+    `ph` DECIMAL(6,2) NULL COMMENT 'pH',
+    `waterTemperature` DECIMAL(8,2) NULL COMMENT '水温',
+    PRIMARY KEY (`id`),
+    KEY `idx_env_plot_time` (`plotId`, `collectedAt`),
+    KEY `idx_env_dev_time` (`deviceId`, `collectedAt`),
+    CONSTRAINT `fk_env_device` FOREIGN KEY (`deviceId`) REFERENCES `devices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `fk_env_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '环境监测时序明细';
+
+CREATE TABLE IF NOT EXISTS `videoReplays` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '录像编号（业务自然键，原 R-01）',
+    `cameraId` BIGINT UNSIGNED NOT NULL COMMENT '摄像头设备（devices.id）',
+    `start` DATETIME NULL COMMENT '开始时间',
+    `sizeMB` DECIMAL(12,3) NOT NULL COMMENT '容量数值（MB）',
+    `durationMin` INT NOT NULL COMMENT '时长数值（分钟）',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_vr_no` (`no`),
+    KEY `idx_vr_camera` (`cameraId`),
+    KEY `idx_vr_start` (`start`),
+    CONSTRAINT `fk_vr_camera` FOREIGN KEY (`cameraId`) REFERENCES `devices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '视频录像回放（删 duration/size 展示串与 daysAgo 派生列；cameraName 由 devices JOIN）';
+
+-- =====================================================================
+-- 六、能源计量
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `energyReadings` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `period` DATE NOT NULL COMMENT '统计周期（月首日，如 2026-01-01）',
+    `water` DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT '用水量',
+    `electric` DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT '用电量',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '入库时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_energy_period` (`period`)
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '水电计量明细（period 改 DATE，便于范围索引）';
+
+-- =====================================================================
+-- 七、设备控制与联动
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `deviceControlLogs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+    `deviceId` BIGINT UNSIGNED NOT NULL COMMENT '设备（devices.id）',
+    `action` VARCHAR(64) NOT NULL COMMENT '动作 / 操作内容',
+    `result` VARCHAR(16) NOT NULL COMMENT '结果：成功/失败',
+    `operator` VARCHAR(32) NULL COMMENT '操作人（姓名快照）',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '操作时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_dcl_device` (`deviceId`),
+    KEY `idx_dcl_time` (`time`),
+    KEY `idx_dcl_result` (`result`),
+    CONSTRAINT `ck_dcl_result` CHECK (`result` IN ('成功','失败')),
+    CONSTRAINT `fk_dcl_device` FOREIGN KEY (`deviceId`) REFERENCES `devices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备控制与操作日志';
+
+CREATE TABLE IF NOT EXISTS `linkageStrategies` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '策略编号（业务自然键，原 LS-01）',
+    `name` VARCHAR(64) NOT NULL COMMENT '策略名称',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `tempMin` DECIMAL(8,2) NULL COMMENT '温度下限',
+    `tempMax` DECIMAL(8,2) NULL COMMENT '温度上限',
+    `humidityMin` DECIMAL(8,2) NULL COMMENT '湿度下限',
+    `humidityMax` DECIMAL(8,2) NULL COMMENT '湿度上限',
+    `soilMin` DECIMAL(8,2) NULL COMMENT '土壤湿度下限',
+    `soilMax` DECIMAL(8,2) NULL COMMENT '土壤湿度上限',
+    `action` VARCHAR(64) NOT NULL COMMENT '触发动作',
+    `window` VARCHAR(32) NOT NULL COMMENT '生效时段',
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+    `lastTriggered` DATETIME NULL COMMENT '最近触发时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_ls_no` (`no`),
+    KEY `idx_ls_plot` (`plotId`),
+    KEY `idx_ls_enabled` (`enabled`),
+    CONSTRAINT `fk_ls_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '自动联动策略（阈值改 DECIMAL 并补 soilMax，与 envReadings 对齐）';
+
+CREATE TABLE IF NOT EXISTS `linkageLogs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `strategyId` BIGINT UNSIGNED NOT NULL COMMENT '策略（linkageStrategies.id）',
+    `detail` VARCHAR(255) NOT NULL COMMENT '触发详情',
+    `result` VARCHAR(16) NOT NULL COMMENT '结果',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '触发时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_llg_strategy` (`strategyId`),
+    KEY `idx_llg_time` (`time`),
+    CONSTRAINT `fk_llg_strategy` FOREIGN KEY (`strategyId`) REFERENCES `linkageStrategies` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '联动执行日志';
+
+CREATE TABLE IF NOT EXISTS `irrigationPlots` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '灌溉记录编号（业务自然键，原 IR-01）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `moisture` INT NOT NULL DEFAULT 0 COMMENT '土壤湿度',
+    `planned` INT NOT NULL DEFAULT 0 COMMENT '计划灌溉量',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态',
+    `lastRun` DATETIME NULL COMMENT '最近灌溉时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_irp_no` (`no`),
+    KEY `idx_irp_plot` (`plotId`),
+    KEY `idx_irp_status` (`status`),
+    CONSTRAINT `fk_irp_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '灌溉地块明细';
+
+-- =====================================================================
+-- 八、告警与消息
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `alarms` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '告警编号（业务自然键，原 ALM-...）',
+    `level` VARCHAR(16) NOT NULL COMMENT '级别：紧急/重要/一般',
+    `title` VARCHAR(128) NOT NULL COMMENT '标题',
+    `source` VARCHAR(32) NOT NULL COMMENT '来源',
+    `deviceId` BIGINT UNSIGNED NULL COMMENT '设备（devices.id）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：待确认/处置中/已归档',
+    `valueNum` DECIMAL(14,3) NULL COMMENT '当前值数值',
+    `thresholdNum` DECIMAL(14,3) NULL COMMENT '阈值数值',
+    `handlerId` BIGINT UNSIGNED NULL COMMENT '处理人（users.id）',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_alm_no` (`no`),
+    KEY `idx_al_level` (`level`),
+    KEY `idx_al_status` (`status`),
+    KEY `idx_al_device` (`deviceId`),
+    KEY `idx_al_created` (`createdAt`),
+    CONSTRAINT `ck_al_level` CHECK (`level` IN ('紧急','重要','一般')),
+    CONSTRAINT `ck_al_status` CHECK (`status` IN ('待确认','处置中','已归档')),
+    CONSTRAINT `fk_al_device` FOREIGN KEY (`deviceId`) REFERENCES `devices` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT `fk_al_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT `fk_al_handler` FOREIGN KEY (`handlerId`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警记录（删 value/threshold 展示串）';
+
+CREATE TABLE IF NOT EXISTS `messages` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '消息编号（业务自然键，原 MSG-01）',
+    `title` VARCHAR(128) NOT NULL COMMENT '标题',
+    `body` TEXT NULL COMMENT '内容',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '时间',
+    `level` VARCHAR(16) NOT NULL COMMENT '级别：紧急/重要/一般',
+    `read` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已读',
+    `from_account` VARCHAR(64) NOT NULL COMMENT '来源账号（原保留字 from 改名）',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_msg_no` (`no`),
+    KEY `idx_msg_level` (`level`),
+    KEY `idx_msg_read` (`read`),
+    KEY `idx_msg_time` (`time`),
+    CONSTRAINT `ck_msg_level` CHECK (`level` IN ('紧急','重要','一般'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内消息（from→from_account）';
+
+-- =====================================================================
+-- 九、产品溯源
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `batches` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `batchNo` VARCHAR(64) NOT NULL COMMENT '批次号（业务自然键）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `variety` VARCHAR(64) NOT NULL COMMENT '品种',
+    `plantedAt` DATE NULL COMMENT '定植日期',
+    `harvestedAt` DATETIME NULL COMMENT '采收时间',
+    `operator` VARCHAR(32) NULL COMMENT '采收操作人（姓名快照）',
+    `weight` DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT '重量数值',
+    `weightUnit` VARCHAR(16) NOT NULL DEFAULT 'kg' COMMENT '重量单位',
+    `grade` VARCHAR(16) NOT NULL COMMENT '等级：特级/一级/二级',
+    `origin` VARCHAR(128) NULL COMMENT '产地',
+    `farmerId` BIGINT UNSIGNED NULL COMMENT '农户（users.id）',
+    `warehouseStatus` VARCHAR(16) NOT NULL DEFAULT '待入库' COMMENT '入库状态',
+    `status` VARCHAR(16) NOT NULL COMMENT '赋码状态：已赋码/待赋码/已召回',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_batch_no` (`batchNo`),
+    KEY `idx_batch_plot` (`plotId`),
+    KEY `idx_batch_status` (`status`),
+    KEY `idx_batch_crop` (`crop`),
+    KEY `idx_batch_farmer` (`farmerId`),
+    CONSTRAINT `ck_batch_grade` CHECK (`grade` IN ('特级','一级','二级')),
+    CONSTRAINT `ck_batch_wh` CHECK (`warehouseStatus` IN ('待入库','已入库')),
+    CONSTRAINT `ck_batch_status` CHECK (`status` IN ('已赋码','待赋码','已召回')),
+    CONSTRAINT `fk_batch_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT `fk_batch_farmer` FOREIGN KEY (`farmerId`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '采收与溯源批次（weight 改 DECIMAL+单位；删 inspectInfo，检测复用 inspections）';
+
+CREATE TABLE IF NOT EXISTS `traceCodes` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `code` VARCHAR(64) NOT NULL COMMENT '单品溯源码（业务自然键，批次号-序号）',
+    `batchId` BIGINT UNSIGNED NOT NULL COMMENT '所属批次（batches.id）',
+    `seq` INT NOT NULL COMMENT '批次内序号',
+    `status` VARCHAR(16) NOT NULL DEFAULT '已赋码' COMMENT '已赋码/已打印/已作废',
+    `scans` INT NOT NULL DEFAULT 0 COMMENT '该码扫码次数',
+    `printedAt` DATETIME NULL COMMENT '打印时间',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '生成时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_tc_code` (`code`),
+    UNIQUE KEY `uk_tc_batch_seq` (`batchId`, `seq`),
+    KEY `idx_tc_status` (`status`),
+    CONSTRAINT `ck_tc_status` CHECK (`status` IN ('已赋码','已打印','已作废')),
+    CONSTRAINT `fk_tc_batch` FOREIGN KEY (`batchId`) REFERENCES `batches` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '单品溯源码（原 id 与 code 同值冗余，现 id 作代理主键、code 作业务键）';
+
+CREATE TABLE IF NOT EXISTS `traceTimeline` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `batchId` BIGINT UNSIGNED NULL COMMENT '所属批次（batches.id）；为空表示通用流程模板',
+    `date` DATE NULL COMMENT '日期',
+    `title` VARCHAR(64) NOT NULL COMMENT '节点标题',
+    `desc` TEXT NULL COMMENT '节点描述',
+    PRIMARY KEY (`id`),
+    KEY `idx_ttl_batch` (`batchId`),
+    KEY `idx_ttl_date` (`date`),
+    CONSTRAINT `fk_ttl_batch` FOREIGN KEY (`batchId`) REFERENCES `batches` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '溯源时间线';
+
+CREATE TABLE IF NOT EXISTS `inspections` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `reportNo` VARCHAR(64) NOT NULL COMMENT '报告编号（业务自然键）',
+    `batchId` BIGINT UNSIGNED NOT NULL COMMENT '批次（batches.id）',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `agency` VARCHAR(128) NOT NULL COMMENT '检测机构',
+    `testedAt` DATE NULL COMMENT '检测日期',
+    `pesticide` VARCHAR(64) NOT NULL COMMENT '农药残留',
+    `heavyMetal` VARCHAR(32) NOT NULL COMMENT '重金属',
+    `result` VARCHAR(16) NOT NULL COMMENT '结果：合格/不合格',
+    `file` VARCHAR(128) NOT NULL COMMENT '报告文件',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_ins_report` (`reportNo`),
+    KEY `idx_ins_batch` (`batchId`),
+    KEY `idx_ins_result` (`result`),
+    KEY `idx_ins_tested` (`testedAt`),
+    CONSTRAINT `ck_ins_result` CHECK (`result` IN ('合格','不合格')),
+    CONSTRAINT `fk_ins_batch` FOREIGN KEY (`batchId`) REFERENCES `batches` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '检测报告（替代 batches.inspectInfo 的关系化承载）';
+
+CREATE TABLE IF NOT EXISTS `recalls` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '召回编号（业务自然键，原 RC-01）',
+    `batchId` BIGINT UNSIGNED NOT NULL COMMENT '批次（batches.id）',
+    `crop` VARCHAR(32) NOT NULL COMMENT '作物',
+    `reason` VARCHAR(255) NOT NULL COMMENT '召回原因',
+    `level` VARCHAR(16) NOT NULL COMMENT '级别：一级/二级',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发起时间',
+    `affected` INT NOT NULL DEFAULT 0 COMMENT '受影响数量',
+    `recovered` INT NOT NULL DEFAULT 0 COMMENT '已召回数量',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：通知中/召回中/已完成',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_rc_no` (`no`),
+    KEY `idx_rc_batch` (`batchId`),
+    KEY `idx_rc_status` (`status`),
+    KEY `idx_rc_created` (`createdAt`),
+    CONSTRAINT `ck_rc_level` CHECK (`level` IN ('一级','二级')),
+    CONSTRAINT `ck_rc_status` CHECK (`status` IN ('通知中','召回中','已完成')),
+    CONSTRAINT `fk_rc_batch` FOREIGN KEY (`batchId`) REFERENCES `batches` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '产品召回记录';
 
 -- =====================================================================
 -- 十、监管
 -- =====================================================================
+
 CREATE TABLE IF NOT EXISTS `supWarnings` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '预警ID（SW-01）',
-    `title`     VARCHAR(255) NOT NULL COMMENT '标题',
-    `type`      VARCHAR(32)  NOT NULL COMMENT '类型',
-    `entity`    VARCHAR(128) NOT NULL COMMENT '主体',
-    `level`     VARCHAR(16)  NOT NULL COMMENT '级别：高/中/低',
-    `createdAt` DATETIME     NULL COMMENT '发生时间',
-    `status`    VARCHAR(16)  NOT NULL COMMENT '状态：待处理/处理中/已办结',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '监管预警（supWarnings）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '预警编号（业务自然键，原 SW-01）',
+    `title` VARCHAR(255) NOT NULL COMMENT '标题',
+    `type` VARCHAR(32) NOT NULL COMMENT '类型',
+    `entity` VARCHAR(128) NOT NULL COMMENT '主体',
+    `level` VARCHAR(16) NOT NULL COMMENT '级别：高/中/低',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：待处理/处理中/已办结',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_sw_no` (`no`),
+    KEY `idx_sw_status` (`status`),
+    KEY `idx_sw_level` (`level`),
+    KEY `idx_sw_created` (`createdAt`),
+    CONSTRAINT `ck_sw_level` CHECK (`level` IN ('高','中','低')),
+    CONSTRAINT `ck_sw_status` CHECK (`status` IN ('待处理','处理中','已办结'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '监管预警';
 
 -- =====================================================================
--- 十一、系统管理
+-- 十一、审计日志与在线会话
 -- =====================================================================
-CREATE TABLE IF NOT EXISTS `users` (
-    `id`        VARCHAR(64) NOT NULL COMMENT '用户ID（U-001）',
-    `account`   VARCHAR(64) NOT NULL COMMENT '账号',
-    `name`      VARCHAR(64) NOT NULL COMMENT '姓名',
-    `role`      VARCHAR(64) NOT NULL COMMENT '角色',
-    `phone`     VARCHAR(32) NOT NULL COMMENT '手机号',
-    `plotScope` VARCHAR(64) NOT NULL COMMENT '地块范围',
-    `status`    VARCHAR(16) NOT NULL COMMENT '状态：启用/停用',
-    `lastLogin` DATETIME    NULL COMMENT '最近登录',
-    `createdAt` DATE        NULL COMMENT '创建日期',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '系统用户（users）';
 
-CREATE TABLE IF NOT EXISTS `roles` (
-    `id`          VARCHAR(64)  NOT NULL COMMENT '角色ID（R-01）',
-    `name`        VARCHAR(64)  NOT NULL COMMENT '角色名',
-    `code`        VARCHAR(32)  NOT NULL COMMENT '角色编码',
-    `members`     INT          NOT NULL DEFAULT 0 COMMENT '成员数',
-    `description` VARCHAR(255) NOT NULL COMMENT '描述',
-    `permissions` JSON         NOT NULL COMMENT '权限列表',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '角色权限（roles）';
+CREATE TABLE IF NOT EXISTS `auditLogs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `logType` VARCHAR(16) NOT NULL COMMENT '日志类型：login/operation',
+    `accountId` BIGINT UNSIGNED NULL COMMENT '账号（users.id）',
+    `name` VARCHAR(64) NOT NULL COMMENT '姓名（快照）',
+    `action` VARCHAR(128) NOT NULL COMMENT '动作',
+    `module` VARCHAR(32) NOT NULL COMMENT '模块',
+    `ip` VARCHAR(64) NOT NULL COMMENT 'IP',
+    `result` VARCHAR(16) NOT NULL COMMENT '结果：成功/失败',
+    `detail` VARCHAR(255) NULL COMMENT '详情',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_alog_account` (`accountId`),
+    KEY `idx_alog_type` (`logType`),
+    KEY `idx_alog_time` (`time`),
+    CONSTRAINT `ck_alog_type` CHECK (`logType` IN ('login','operation')),
+    CONSTRAINT `ck_alog_result` CHECK (`result` IN ('成功','失败')),
+    CONSTRAINT `fk_alog_account` FOREIGN KEY (`accountId`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '登录与操作审计日志';
 
-CREATE TABLE IF NOT EXISTS `loginLogs` (
-    `id`      VARCHAR(64) NOT NULL COMMENT '日志ID（LL-...）',
-    `account` VARCHAR(64) NOT NULL COMMENT '账号',
-    `name`    VARCHAR(64) NOT NULL COMMENT '姓名',
-    `action`  VARCHAR(64) NOT NULL COMMENT '动作',
-    `module`  VARCHAR(32) NOT NULL COMMENT '模块',
-    `ip`      VARCHAR(64) NOT NULL COMMENT 'IP',
-    `time`    DATETIME    NULL COMMENT '时间',
-    `result`  VARCHAR(16) NOT NULL COMMENT '结果：成功/失败',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '登录日志（loginLogs）';
+CREATE TABLE IF NOT EXISTS `loginSessions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `accountId` BIGINT UNSIGNED NULL COMMENT '所属账号（users.id）',
+    `device` VARCHAR(128) NOT NULL COMMENT '设备名',
+    `client` VARCHAR(128) NOT NULL COMMENT '客户端 / 浏览器',
+    `ip` VARCHAR(64) NOT NULL COMMENT 'IP',
+    `location` VARCHAR(64) NULL COMMENT '位置',
+    `current` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否当前会话',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '登录时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_ls_account` (`accountId`),
+    KEY `idx_ls_time` (`time`),
+    CONSTRAINT `fk_ls_account` FOREIGN KEY (`accountId`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '登录设备与在线会话';
 
-CREATE TABLE IF NOT EXISTS `operationLogs` (
-    `id`      VARCHAR(64)  NOT NULL COMMENT '日志ID（OL-01）',
-    `account` VARCHAR(64)  NOT NULL COMMENT '账号',
-    `name`    VARCHAR(64)  NOT NULL COMMENT '姓名',
-    `action`  VARCHAR(128) NOT NULL COMMENT '动作',
-    `module`  VARCHAR(32)  NOT NULL COMMENT '模块',
-    `ip`      VARCHAR(64)  NOT NULL COMMENT 'IP',
-    `time`    DATETIME     NULL COMMENT '时间',
-    `result`  VARCHAR(16)  NOT NULL COMMENT '结果：成功/失败',
-    `detail`  VARCHAR(255) NULL COMMENT '详情',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '操作审计日志（operationLogs）';
-
-CREATE TABLE IF NOT EXISTS `backups` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '备份ID（BK-01）',
-    `name`      VARCHAR(128) NOT NULL COMMENT '备份文件名',
-    `size`      VARCHAR(32)  NOT NULL COMMENT '大小（展示串）',
-    `type`      VARCHAR(16)  NOT NULL COMMENT '类型：自动/手动',
-    `createdAt` DATETIME     NULL COMMENT '创建时间',
-    `status`    VARCHAR(16)  NOT NULL COMMENT '状态：成功/进行中/失败',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '数据库备份记录（backups）';
+-- =====================================================================
+-- 十二、系统与运营
+-- =====================================================================
 
 CREATE TABLE IF NOT EXISTS `openApis` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '接口ID（API-01）',
-    `name`      VARCHAR(128) NOT NULL COMMENT '名称',
-    `path`      VARCHAR(128) NOT NULL COMMENT '路径',
-    `method`    VARCHAR(16)  NOT NULL COMMENT '方法',
-    `target`    VARCHAR(64)  NOT NULL COMMENT '目标服务',
-    `enabled`   TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否启用',
-    `calls`     INT          NOT NULL DEFAULT 0 COMMENT '调用次数',
-    `updatedAt` DATETIME     NULL COMMENT '更新时间',
-    `key`       VARCHAR(64)  NOT NULL COMMENT '密钥',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '开放接口配置（openApis）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '接口编号（业务自然键，原 API-01）',
+    `name` VARCHAR(128) NOT NULL COMMENT '名称',
+    `path` VARCHAR(128) NOT NULL COMMENT '路径',
+    `method` VARCHAR(16) NOT NULL COMMENT 'HTTP 方法',
+    `target` VARCHAR(64) NOT NULL COMMENT '目标服务',
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+    `key` VARCHAR(64) NOT NULL COMMENT '密钥',
+    `scope` VARCHAR(128) NULL COMMENT '权限范围',
+    `updatedAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_api_no` (`no`),
+    KEY `idx_api_target` (`target`),
+    KEY `idx_api_updated` (`updatedAt`),
+    CONSTRAINT `ck_api_method` CHECK (`method` IN ('GET','POST','PUT','DELETE','PATCH'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '开放接口与 API 密钥（删 calls 累计数，改由调用日志聚合）';
 
 CREATE TABLE IF NOT EXISTS `files` (
-    `id`         VARCHAR(64)  NOT NULL COMMENT '文件ID（F-01）',
-    `name`       VARCHAR(128) NOT NULL COMMENT '文件名',
-    `type`       VARCHAR(16)  NOT NULL COMMENT '类型：图片/文档/视频',
-    `size`       VARCHAR(32)  NOT NULL COMMENT '大小（展示串）',
-    `uploader`   VARCHAR(64)  NOT NULL COMMENT '上传人',
-    `uploadedAt` DATETIME     NULL COMMENT '上传时间',
-    `url`        VARCHAR(255) NOT NULL COMMENT '访问地址',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文件存储（files）';
-
-CREATE TABLE IF NOT EXISTS `tenants` (
-    `id`            VARCHAR(64)  NOT NULL COMMENT '租户ID（T-01）',
-    `name`          VARCHAR(128) NOT NULL COMMENT '租户名称',
-    `code`          VARCHAR(32)  NOT NULL COMMENT '租户编码',
-    `contact`       VARCHAR(32)  NOT NULL COMMENT '联系人',
-    `phone`         VARCHAR(32)  NOT NULL COMMENT '联系电话',
-    `resourceQuota` VARCHAR(128) NOT NULL COMMENT '资源配额',
-    `userCount`     INT          NOT NULL DEFAULT 0 COMMENT '用户数',
-    `deviceCount`   INT          NOT NULL DEFAULT 0 COMMENT '设备数',
-    `status`        VARCHAR(16)  NOT NULL COMMENT '状态：启用/停用',
-    `createdAt`     DATE         NULL COMMENT '创建日期',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '租户信息（tenants）';
-
-CREATE TABLE IF NOT EXISTS `dictTypes` (
-    `id`    VARCHAR(64)  NOT NULL COMMENT '字典ID（DT-01）',
-    `code`  VARCHAR(64)  NOT NULL COMMENT '字典编码',
-    `name`  VARCHAR(64)  NOT NULL COMMENT '字典名称',
-    `desc`  VARCHAR(255) NOT NULL COMMENT '描述',
-    `items` JSON         NOT NULL COMMENT '字典项列表',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '数据字典（dictTypes）';
-
-CREATE TABLE IF NOT EXISTS `loginDevices` (
-    `id`      VARCHAR(64)  NOT NULL COMMENT '设备ID（D-01）',
-    `name`    VARCHAR(128) NOT NULL COMMENT '设备名',
-    `client`  VARCHAR(128) NOT NULL COMMENT '客户端',
-    `ip`      VARCHAR(64)  NOT NULL COMMENT 'IP',
-    `time`    DATETIME     NULL COMMENT '登录时间',
-    `current` TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否当前设备',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '登录设备（loginDevices）';
-
-CREATE TABLE IF NOT EXISTS `opApiKeys` (
-    `id`        VARCHAR(64)  NOT NULL COMMENT '密钥ID（K-01）',
-    `name`      VARCHAR(64)  NOT NULL COMMENT '名称',
-    `key`       VARCHAR(64)  NOT NULL COMMENT '密钥',
-    `scope`     VARCHAR(128) NOT NULL COMMENT '权限范围',
-    `createdAt` DATETIME     NULL COMMENT '创建时间',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '运维 API 密钥（opApiKeys）';
-
-CREATE TABLE IF NOT EXISTS `opSessions` (
-    `id`       VARCHAR(64)  NOT NULL COMMENT '会话ID（D-01）',
-    `device`   VARCHAR(64)  NOT NULL COMMENT '设备',
-    `browser`  VARCHAR(128) NOT NULL COMMENT '浏览器',
-    `ip`       VARCHAR(64)  NOT NULL COMMENT 'IP',
-    `location` VARCHAR(64)  NOT NULL COMMENT '位置',
-    `time`     DATETIME     NULL COMMENT '时间',
-    `current`  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否当前会话',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '运维在线会话（opSessions）';
-
-CREATE TABLE IF NOT EXISTS `serviceHealth` (
-    `id`      BIGINT       NOT NULL AUTO_INCREMENT,
-    `name`    VARCHAR(64)  NOT NULL COMMENT '服务名',
-    `desc`    VARCHAR(128) NOT NULL COMMENT '服务描述',
-    `port`    INT          NOT NULL DEFAULT 0 COMMENT '端口',
-    `version` VARCHAR(32)  NOT NULL COMMENT '版本',
-    `uptime`  VARCHAR(32)  NOT NULL COMMENT '运行时长（展示串）',
-    `latency` INT          NOT NULL DEFAULT 0 COMMENT '延迟（ms）',
-    `status`  VARCHAR(16)  NOT NULL COMMENT '状态',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '服务健康（serviceHealth）';
-
--- =====================================================================
--- 十二、综合报表
--- =====================================================================
-CREATE TABLE IF NOT EXISTS `monthlyReport` (
-    `id`       VARCHAR(64) NOT NULL COMMENT '报表行ID',
-    `month`    VARCHAR(16) NOT NULL COMMENT '月份',
-    `water`    INT         NOT NULL DEFAULT 0 COMMENT '用水量',
-    `electric` INT         NOT NULL DEFAULT 0 COMMENT '用电量',
-    `cost`     INT         NOT NULL DEFAULT 0 COMMENT '成本',
-    `alarms`   INT         NOT NULL DEFAULT 0 COMMENT '告警数',
-    `orders`   INT         NOT NULL DEFAULT 0 COMMENT '工单数',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '月度报表（monthlyReport）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '文件编号（业务自然键，原 F-01）',
+    `name` VARCHAR(128) NOT NULL COMMENT '文件名',
+    `type` VARCHAR(16) NOT NULL COMMENT '类型：图片/文档/视频',
+    `sizeMB` DECIMAL(12,3) NOT NULL COMMENT '文件大小（MB）',
+    `uploader` VARCHAR(64) NOT NULL COMMENT '上传人（账号/姓名快照）',
+    `uploadedAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+    `url` VARCHAR(255) NOT NULL COMMENT '访问地址',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_file_no` (`no`),
+    KEY `idx_file_type` (`type`),
+    KEY `idx_file_uploaded` (`uploadedAt`),
+    CONSTRAINT `ck_file_type` CHECK (`type` IN ('图片','文档','视频'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文件存储（删 size 展示串，留 sizeMB）';
 
 CREATE TABLE IF NOT EXISTS `exportRecords` (
-    `id`       INT          NOT NULL COMMENT '导出ID',
-    `name`     VARCHAR(128) NOT NULL COMMENT '文件名',
-    `format`   VARCHAR(32)  NOT NULL COMMENT '格式',
-    `time`     DATETIME     NULL COMMENT '导出时间',
-    `rows`     INT          NOT NULL DEFAULT 0 COMMENT '行数',
-    `operator` VARCHAR(32)  NOT NULL COMMENT '操作人',
-    `status`   VARCHAR(16)  NOT NULL COMMENT '状态',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '报表导出记录（exportRecords）';
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `name` VARCHAR(128) NOT NULL COMMENT '文件名',
+    `format` VARCHAR(32) NOT NULL COMMENT '格式',
+    `rows` INT NOT NULL DEFAULT 0 COMMENT '行数',
+    `operator` VARCHAR(32) NOT NULL COMMENT '操作人（姓名快照）',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态',
+    `time` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '导出时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_er_time` (`time`),
+    KEY `idx_er_status` (`status`),
+    CONSTRAINT `ck_er_status` CHECK (`status` IN ('待处理','进行中','已完成','失败'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '报表导出记录';
+
+CREATE TABLE IF NOT EXISTS `dictTypes` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `code` VARCHAR(64) NOT NULL COMMENT '字典编码（业务自然键）',
+    `name` VARCHAR(64) NOT NULL COMMENT '字典名称',
+    `desc` VARCHAR(255) NOT NULL COMMENT '描述',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_dict_code` (`code`)
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '数据字典（items 拆出 dict_items）';
+
+CREATE TABLE IF NOT EXISTS `dict_items` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `dictId` BIGINT UNSIGNED NOT NULL COMMENT '所属字典（dictTypes.id）',
+    `itemCode` VARCHAR(64) NOT NULL COMMENT '字典项编码',
+    `itemLabel` VARCHAR(128) NOT NULL COMMENT '字典项显示名',
+    `sortNo` INT NOT NULL DEFAULT 0 COMMENT '排序',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_dict_item` (`dictId`, `itemCode`),
+    KEY `idx_di_dict` (`dictId`),
+    CONSTRAINT `fk_di_dict` FOREIGN KEY (`dictId`) REFERENCES `dictTypes` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '字典项明细（替代 dictTypes.items JSON）';
+
+-- =====================================================================
+-- 十三、基础设施（非业务表，保留）
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `idSequences` (
+    `collection` VARCHAR(64) NOT NULL COMMENT '集合名（= 物理表名）',
+    `nextValue` BIGINT NOT NULL DEFAULT 0 COMMENT '最近一次发出的序号',
+    PRIMARY KEY (`collection`)
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '主键发号游标（基础设施）';
+
+-- 历史遗留：旧 MigrationRunner 已删除，当前无任何代码读写此表；
+-- 保留仅为兼容未来引入 Flyway/Liquibase 等迁移框架，不要在此表写入业务数据。
+CREATE TABLE IF NOT EXISTS `schemaMigrations` (
+    `filename` VARCHAR(255) NOT NULL COMMENT '迁移文件名',
+    `appliedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '应用时间',
+    PRIMARY KEY (`filename`)
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '已执行的增量迁移（基础设施）';
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- =====================================================================
+-- 十四、统计视图（替代被删除的单例假表与 monthlyReport 表，实时聚合）
+-- =====================================================================
+
+CREATE OR REPLACE VIEW `vw_parkStat` AS
+SELECT
+    (SELECT COUNT(*) FROM `plots`)                         AS `plotCount`,
+    (SELECT COUNT(*) FROM `users` WHERE `status`='启用')   AS `farmerCount`,
+    (SELECT COUNT(*) FROM `devices`)                       AS `deviceCount`,
+    (SELECT COUNT(*) FROM `devices` WHERE `status`='在线') AS `onlineDeviceCount`;
+
+CREATE OR REPLACE VIEW `vw_qualityOverview` AS
+SELECT
+    COUNT(*)                                          AS `inspectedBatches`,
+    SUM(`result`='合格')                              AS `qualified`,
+    SUM(`result`='不合格')                            AS `unqualified`,
+    ROUND(SUM(`result`='合格') / NULLIF(COUNT(*),0) * 100, 2) AS `passRate`,
+    (SELECT COUNT(*) FROM `recalls`)                  AS `recallCount`,
+    (SELECT COUNT(*) FROM `pesticideLedger`)          AS `pesticideChecks`
+FROM `inspections`;
+
+CREATE OR REPLACE VIEW `vw_irrigationSummary` AS
+SELECT
+    COALESCE(SUM(ip.`planned`),0)  AS `todayWater`,
+    COALESCE(SUM(p.`area`),0)      AS `todayArea`
+FROM `irrigationPlots` ip
+LEFT JOIN `plots` p ON p.`id` = ip.`plotId`
+WHERE DATE(ip.`lastRun`) = CURDATE();
+
+CREATE OR REPLACE VIEW `vw_batchCodeStat` AS
+SELECT b.`batchNo`, COUNT(*) AS `qrCount`, COALESCE(SUM(tc.`scans`),0) AS `scans`
+FROM `traceCodes` tc
+JOIN `batches` b ON b.`id` = tc.`batchId`
+GROUP BY b.`id`, b.`batchNo`;
+
+CREATE OR REPLACE VIEW `vw_monthlyReport` AS
+SELECT
+    mm.`month`,
+    COALESCE(er.`water`, 0)   AS `water`,
+    COALESCE(er.`electric`,0) AS `electric`,
+    COALESCE(al.`alarmCount`,0) AS `alarms`,
+    COALESCE(wo.`orderCount`,0) AS `orders`
+FROM (
+    SELECT DATE_FORMAT(`period`,'%Y-%m') AS `month` FROM `energyReadings`
+    UNION
+    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') FROM `alarms`
+    UNION
+    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') FROM `workOrders`
+) mm
+LEFT JOIN (
+    SELECT DATE_FORMAT(`period`,'%Y-%m') m, SUM(`water`) `water`, SUM(`electric`) `electric`
+    FROM `energyReadings` GROUP BY m
+) er ON er.m = mm.`month`
+LEFT JOIN (
+    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') m, COUNT(*) `alarmCount`
+    FROM `alarms` GROUP BY m
+) al ON al.m = mm.`month`
+LEFT JOIN (
+    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') m, COUNT(*) `orderCount`
+    FROM `workOrders` GROUP BY m
+) wo ON wo.m = mm.`month`;
+
+-- =====================================================================
+-- 十五、初始角色 / 权限 / 账号
+--   密码统一 12345678（BCrypt），仅用于本地开发与演示，弱口令禁止生产。
+--   代理主键 id 显式指定，便于子表与外键引用明确。
+-- =====================================================================
+
+INSERT INTO `roles` (`id`, `name`, `code`, `description`) VALUES
+(1, '园区管理员', 'ADMIN', '业务运营、设备控制、工单派发、报表统计'),
+(2, '运维', 'OPS', '底层运维、用户权限、设备接入、日志审计'),
+(3, '农户', 'FARMER', '移动端任务执行、打卡上报、设备控制'),
+(4, '监管人员', 'SUPERVISE', '辖区质量数据、溯源台账、预警与报表'),
+(5, '访客', 'GUEST', '只读查看公开溯源数据'),
+(6, '只读大屏', 'SCREEN', '大屏只读展示，禁止任何写操作');
+
+INSERT INTO `role_permissions` (`role_id`, `permission`) VALUES
+(1, 'dashboard'),(1, 'iot'),(1, 'control'),(1, 'farm'),(1, 'trace'),(1, 'gis'),(1, 'alarm'),(1, 'report'),(1, 'screen'),
+(2, 'workbench'),(2, 'users'),(2, 'roles'),(2, 'device-access'),(2, 'dict'),(2, 'logs'),(2, 'openapi'),(2, 'files'),
+(3, 'app-home'),(3, 'app-tasks'),(3, 'app-env'),(3, 'app-device'),(3, 'app-trace'),(3, 'app-plot'),(3, 'app-mine'),
+(4, 'sup-overview'),(4, 'sup-quality'),(4, 'sup-trace'),(4, 'sup-pesticide'),(4, 'sup-warning'),(4, 'sup-report'),
+(5, 'h5-trace');
+
+INSERT INTO `users` (`id`, `account`, `password`, `portal`, `name`, `role_id`, `phone`, `plotScope`, `status`, `lastLogin`, `createdAt`) VALUES
+(1, 'admin', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'admin', '李明', 1, '138****0001', '全部地块', '启用', '2026-11-06 09:32', '2026-03-01'),
+(2, 'wangq', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '王强', 3, '139****8832', 'P-01', '启用', '2026-11-06 08:12', '2026-03-12'),
+(3, 'zhaom', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '赵敏', 3, '137****4109', 'P-02、P-06', '启用', '2026-11-06 07:48', '2026-03-12'),
+(4, 'cheng', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '陈刚', 3, '138****6210', 'P-03', '启用', '2026-11-06 08:02', '2026-04-08'),
+(5, 'ops', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'ops', '张运维', 2, '136****5521', '系统全部', '启用', '2026-11-06 09:10', '2026-03-01'),
+(6, 'liuy', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '刘洋', 3, '136****7521', 'P-05', '停用', '2026-10-28 16:22', '2026-04-15'),
+(7, 'sup01', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'sup', '监管员 · 黄洁', 4, '135****1180', '璧山区辖区', '启用', '2026-11-06 09:01', '2026-06-20'),
+(8, 'zhout', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '周涛', 3, '135****3390', 'P-04', '启用', '2026-11-06 07:55', '2026-04-02'),
+(9, 'guest', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '访客体验', 5, '—', '无', '启用', NULL, '2026-01-01'),
+(10, 'screen', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'admin', '大屏展示', 6, '—', '系统全部', '启用', NULL, '2026-01-01');
+
+-- 初始数据结束。

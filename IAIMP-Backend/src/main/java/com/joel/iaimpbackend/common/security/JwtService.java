@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 手写 HS256 JWT，与前端 json-server（server.cjs）的签发/校验逻辑逐字节对齐：
@@ -27,14 +28,46 @@ public class JwtService {
         this.ttlMs = ttlMs;
     }
 
-    /** 登录成功后签发令牌，payload 含 portal/account/name/role/exp。 */
+    /** 登录成功后签发令牌，payload 含 portal/account/name/role/exp（使用全局默认有效期）。 */
     public String sign(String portal, String account, String name, String role) {
+        return sign(portal, account, name, role, ttlMs);
+    }
+
+    /**
+     * 按用户配置签发令牌（不含角色编码，保留给旧调用方）。
+     *
+     * <p>不带 {@code roleCode} 的令牌在鉴权时按门户兜底，等价于改造前的行为。
+     */
+    public String sign(String portal, String account, String name, String role, long customTtlMs) {
+        return sign(portal, account, name, role, null, customTtlMs);
+    }
+
+    /**
+     * 按用户配置签发令牌，并携带角色编码。
+     *
+     * <p>为什么把 {@code roleCode} 放进令牌而不是每次请求查库：
+     * 鉴权是每个请求都要走的路径，查库会把登录态变成数据库热点；
+     * 代价是**改角色后必须重新登录才生效**，这一点已在用户管理页文案中说明。
+     *
+     * <p>{@code roleCode} 为空时不写入该字段，从而与旧令牌结构完全一致。
+     * 「个人设置 → 会话超时」如果是装饰，就没有意义；这里让 {@code users.sessionTimeout}
+     * 真正参与 {@code exp} 计算。传 0 或负数时回落到全局默认值，避免配置错误导致令牌立刻失效。
+     */
+    public String sign(String portal, String account, String name, String role,
+                       String roleCode, long customTtlMs) {
+        long effectiveTtl = customTtlMs > 0 ? customTtlMs : ttlMs;
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("portal", portal);
         payload.put("account", account);
         payload.put("name", name);
         payload.put("role", role);
-        payload.put("exp", System.currentTimeMillis() + ttlMs);
+        if (roleCode != null && !roleCode.isBlank()) {
+            payload.put("roleCode", roleCode);
+        }
+        long now = System.currentTimeMillis();
+        payload.put("iat", now);
+        payload.put("jti", UUID.randomUUID().toString());
+        payload.put("exp", now + effectiveTtl);
         return signRaw(payload);
     }
 

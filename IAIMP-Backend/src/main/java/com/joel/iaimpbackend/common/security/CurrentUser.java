@@ -6,8 +6,13 @@ package com.joel.iaimpbackend.common.security;
  */
 public final class CurrentUser {
 
-    /** 令牌解析出的登录用户。 */
-    public record User(String portal, String account, String name, String role) {}
+    /**
+     * 令牌解析出的登录用户。
+     *
+     * <p>{@code roleCode} 可能为空：2026-12-02 之前签发的旧令牌没有该字段，
+     * 鉴权时会按 {@code portal} 兜底，保证老会话不掉线。
+     */
+    public record User(String portal, String account, String name, String role, String roleCode) {}
 
     private static final ThreadLocal<User> HOLDER = new ThreadLocal<>();
 

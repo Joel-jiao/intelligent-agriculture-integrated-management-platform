@@ -1,80 +1,219 @@
 package com.joel.iaimpbackend.common.security;
 
+import com.joel.iaimpbackend.entity.AuditLog;
+import com.joel.iaimpbackend.mapper.AuditLogMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
- * Bearer 令牌鉴权拦截器，等价于 json-server（server.cjs）的 authMiddleware：
- *  - 除公开白名单外，所有 /api/v1/** 请求必须携带有效 token，否则 401；
- *  - 公开白名单仅含登录、园区/系统基础信息、溯源公开查询与地块地理信息。
+ * 鉴权 + 授权拦截器。
+ *
+ * <p>流程：非 {@code /api/v1/**} 放行；CORS 预检放行；公开白名单放行（尽力解析令牌）；
+ * 其余接口验签 → 查 {@link PermissionCatalog}（未登记默认 403）→ 模块不匹配 403。
+ * 写操作在 afterCompletion 落一条 {@code auditLogs}（{@code logType=operation}）。
  */
 public class AuthInterceptor implements HandlerInterceptor {
 
-    private final JwtService jwtService;
-    private final AntPathMatcher matcher = new AntPathMatcher();
+    private static final Logger log = LoggerFactory.getLogger(AuthInterceptor.class);
 
-    /** 公开白名单（方法, 路径模式），路径模式使用 Ant 风格。 */
+    private static final String READ_ONLY_ROLE_CODE = "SCREEN";
+    private static final String READ_ONLY_ROLE_NAME = "只读大屏";
+    private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
+
+    private static final Map<String, String> MODULE_NAMES = Map.ofEntries(
+            Map.entry("farm", "农事管理"),
+            Map.entry("farmer", "农户自助"),
+            Map.entry("iot", "物联网"),
+            Map.entry("control", "设备控制"),
+            Map.entry("trace", "产品溯源"),
+            Map.entry("supervise", "监管预警"),
+            Map.entry("quality", "质量安全"),
+            Map.entry("alarm", "告警"),
+            Map.entry("message", "消息"),
+            Map.entry("report", "报表"),
+            Map.entry("screen", "大屏"),
+            Map.entry("park", "园区"),
+            Map.entry("system", "系统管理"));
+
+    /** 公开白名单（方法, Ant 路径模式）——前后端同步 */
     private static final List<Map.Entry<String, String>> PUBLIC = List.of(
             Map.entry("POST", "/api/v1/auth/login"),
+            Map.entry("POST", "/api/v1/auth/register"),
             Map.entry("GET", "/api/v1/park/overview"),
             Map.entry("GET", "/api/v1/system/info"),
-            Map.entry("GET", "/api/v1/trace/detail"),
-            Map.entry("GET", "/api/v1/trace/timeline"),
-            Map.entry("GET", "/api/v1/trace/batches"),
-            Map.entry("GET", "/api/v1/trace/batches/*"),
-            Map.entry("GET", "/api/v1/trace/inspections"),
-            Map.entry("GET", "/api/v1/trace/recalls"),
-            Map.entry("GET", "/api/v1/trace/*/detail"),
-            Map.entry("GET", "/api/v1/trace/*/timeline"),
-            Map.entry("GET", "/api/v1/farm/plots"),
-            Map.entry("GET", "/api/v1/farm/plots/*")
-    );
+            Map.entry("GET", "/api/v1/trace/codes/*"));
 
-    public AuthInterceptor(JwtService jwtService) {
+    private final JwtService jwtService;
+    private final PermissionCatalog permissionCatalog;
+    private final RolePermissions rolePermissions;
+    private final TokenRevocationService tokenRevocationService;
+    private final AuditLogMapper auditLogMapper;
+    private final AntPathMatcher matcher = new AntPathMatcher();
+
+    public AuthInterceptor(JwtService jwtService,
+                           PermissionCatalog permissionCatalog,
+                           RolePermissions rolePermissions,
+                           TokenRevocationService tokenRevocationService,
+                           AuditLogMapper auditLogMapper) {
         this.jwtService = jwtService;
+        this.permissionCatalog = permissionCatalog;
+        this.rolePermissions = rolePermissions;
+        this.tokenRevocationService = tokenRevocationService;
+        this.auditLogMapper = auditLogMapper;
     }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
-        // CORS 预检直接放行
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
         String path = request.getRequestURI();
-        // 非业务接口（knife4j/swagger/error 等）不鉴权
         if (!path.startsWith("/api/v1/")) {
             return true;
         }
+
+        Map<String, Object> payload = verify(request);
         if (isPublic(request.getMethod(), path)) {
+            if (payload != null && !tokenRevocationService.isRevoked(payload)) {
+                CurrentUser.set(toUser(payload));
+            }
             return true;
         }
 
-        String auth = request.getHeader("Authorization");
-        String token = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : "";
-        Map<String, Object> payload = jwtService.verify(token);
         if (payload == null) {
-            reject(response);
+            reject(response, HttpServletResponse.SC_UNAUTHORIZED, "未登录或登录已过期");
             return false;
         }
-        CurrentUser.set(new CurrentUser.User(
-                str(payload.get("portal")),
-                str(payload.get("account")),
-                str(payload.get("name")),
-                str(payload.get("role"))));
+        if (tokenRevocationService.isRevoked(payload)) {
+            reject(response, HttpServletResponse.SC_UNAUTHORIZED, "登录已失效，请重新登录");
+            return false;
+        }
+
+        CurrentUser.User user = toUser(payload);
+        CurrentUser.set(user);
+
+        if (isReadOnly(user) && !"GET".equalsIgnoreCase(request.getMethod())) {
+            reject(response, HttpServletResponse.SC_FORBIDDEN, "该账号为只读展示账号，不允许修改数据");
+            return false;
+        }
+
+        Optional<Set<String>> required = permissionCatalog.required(request.getMethod(), path);
+        if (required.isEmpty()) {
+            log.warn("未登记的接口被访问：{} {}（已拒绝）", request.getMethod(), path);
+            reject(response, HttpServletResponse.SC_FORBIDDEN, "该功能未配置访问权限");
+            return false;
+        }
+        Set<String> allowed = required.get();
+        if (allowed.isEmpty()) {
+            return true;
+        }
+        Set<String> owned = rolePermissions.ofRoleCode(resolveRoleCode(user));
+        if (owned.stream().noneMatch(allowed::contains)) {
+            log.info("越权拦截 portal={} roleCode={} {} {} 需要 {} 实际 {}",
+                    user.portal(), resolveRoleCode(user), request.getMethod(), path, allowed, owned);
+            reject(response, HttpServletResponse.SC_FORBIDDEN, "当前账号无权访问该功能");
+            return false;
+        }
         return true;
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
                                 Object handler, Exception ex) {
-        CurrentUser.clear();
+        try {
+            appendAudit(request, response);
+        } catch (Exception e) {
+            log.warn("写操作审计日志失败：{} {} — {}", request.getMethod(),
+                    request.getRequestURI(), e.getMessage());
+        } finally {
+            CurrentUser.clear();
+        }
+    }
+
+    private void appendAudit(HttpServletRequest request, HttpServletResponse response) {
+        if (!WRITE_METHODS.contains(request.getMethod().toUpperCase())) {
+            return;
+        }
+        String path = request.getRequestURI();
+        if (path.startsWith("/api/v1/auth/") || path.startsWith("/api/v1/system/audit-logs")) {
+            return;
+        }
+        CurrentUser.User user = CurrentUser.get();
+        if (user == null || user.account() == null || user.account().isBlank()) {
+            return;
+        }
+        AuditLog entry = new AuditLog();
+        entry.setLogType("operation");
+        entry.setName(user.name() == null ? user.account() : user.name());
+        entry.setAction(request.getMethod().toUpperCase() + " " + path);
+        entry.setModule(moduleNameOf(path));
+        entry.setIp(clientIp(request));
+        entry.setTime(LocalDateTime.now());
+        entry.setResult(response.getStatus() < 400 ? "成功" : "失败");
+        entry.setDetail(truncate(request.getQueryString(), 255));
+        auditLogMapper.insert(entry);
+    }
+
+    private static String moduleNameOf(String path) {
+        String[] parts = path.split("/");
+        String domain = parts.length > 3 ? parts[3] : "";
+        return MODULE_NAMES.getOrDefault(domain, domain.isBlank() ? "未知" : domain);
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private static String clientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        String remote = request.getRemoteAddr();
+        return remote == null ? "" : remote;
+    }
+
+    private Map<String, Object> verify(HttpServletRequest request) {
+        String auth = request.getHeader("Authorization");
+        String token = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : "";
+        if (token.isBlank()) {
+            return null;
+        }
+        return jwtService.verify(token);
+    }
+
+    private CurrentUser.User toUser(Map<String, Object> payload) {
+        return new CurrentUser.User(
+                str(payload.get("portal")),
+                str(payload.get("account")),
+                str(payload.get("name")),
+                str(payload.get("role")),
+                str(payload.get("roleCode")));
+    }
+
+    private static String resolveRoleCode(CurrentUser.User user) {
+        String code = user.roleCode();
+        return (code == null || code.isBlank()) ? RolePermissions.roleCodeOf(user.portal()) : code;
+    }
+
+    private static boolean isReadOnly(CurrentUser.User user) {
+        return READ_ONLY_ROLE_CODE.equals(resolveRoleCode(user))
+                || READ_ONLY_ROLE_NAME.equals(user.role());
     }
 
     private boolean isPublic(String method, String path) {
@@ -86,11 +225,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private void reject(HttpServletResponse response) throws Exception {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+    private void reject(HttpServletResponse response, int status, String message) throws Exception {
+        response.setStatus(status);
         response.setContentType("application/json;charset=UTF-8");
         response.getOutputStream().write(
-                "{\"error\":\"未登录或登录已过期\"}".getBytes(StandardCharsets.UTF_8));
+                ("{\"code\":" + status + ",\"message\":\"" + message + "\",\"data\":null}")
+                        .getBytes(StandardCharsets.UTF_8));
     }
 
     private static String str(Object value) {

@@ -3,6 +3,8 @@ package com.joel.iaimpbackend.account;
 import com.joel.iaimpbackend.account.dto.ChangePasswordRequest;
 import com.joel.iaimpbackend.account.dto.LoginRequest;
 import com.joel.iaimpbackend.account.dto.LoginResponse;
+import com.joel.iaimpbackend.account.dto.RegisterRequest;
+import com.joel.iaimpbackend.account.dto.RegisterResponse;
 import com.joel.iaimpbackend.common.exception.ApiException;
 import com.joel.iaimpbackend.common.security.CurrentUser;
 import io.swagger.v3.oas.annotations.Operation;
@@ -36,11 +38,34 @@ public class AuthController {
         return authService.login(request.portal(), request.account(), request.password(), clientIp(http));
     }
 
+    @PostMapping("/register")
+    @Operation(summary = "注册账号",
+            description = "匿名只能注册农户；注册管理员/运维/监管等角色需携带拥有 users 权限的令牌（运维端）")
+    public RegisterResponse register(@RequestBody RegisterRequest request) {
+        if (request == null) {
+            throw ApiException.badRequest("请求体不能为空");
+        }
+        return authService.register(request.account(), request.password(), request.name(),
+                request.phone(), request.role());
+    }
+
     @PostMapping("/change-password")
     @Operation(summary = "修改密码", description = "需携带登录令牌，校验原密码后更新")
     public Map<String, Boolean> changePassword(@RequestBody ChangePasswordRequest request) {
         authService.changePassword(CurrentUser.get(), request.oldPassword(), request.newPassword());
         return Map.of("ok", true);
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "登出", description = "作废当前令牌（其他会话不受影响）")
+    public Map<String, Boolean> logout(HttpServletRequest request) {
+        authService.logout(bearerToken(request));
+        return Map.of("ok", true);
+    }
+
+    private String bearerToken(HttpServletRequest request) {
+        String auth = request.getHeader("Authorization");
+        return (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : "";
     }
 
     private String clientIp(HttpServletRequest request) {
