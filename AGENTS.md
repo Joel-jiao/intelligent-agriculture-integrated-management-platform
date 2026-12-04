@@ -193,6 +193,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   （`app.screen.enabled=false` 可关闭）。改角色名时两处同步，否则保护失效。
 - **本人资料走 `GET/PATCH /api/v1/system/me`**，权限是「登录即可」。`PATCH /me` 只接受
   `name/phone/email/department/position/office/dutyPhone/bio` 八个资料字段，
+  监管专属字段 `unit/jurisdiction/address/remark`（**只接受字符串**，`trim` 后空串转 `NULL`，长度分别 ≤128/128/255/500，超长 400），
   以及通知偏好 `notifySms/notifyWeekly/notifyAlarm`（**只接受 JSON 布尔值**，其它类型 400）、
   会话超时 `sessionTimeout`（**只接受 5~43200 的整数分钟**，其它类型 / 越界 400）——**不要**把请求体透传给 Mapper，
   否则任何登录用户都能把自己改成管理员。

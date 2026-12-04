@@ -28,6 +28,7 @@ const profile = reactive({
   email: '',
   unit: '',
   jurisdiction: '',
+  address: '',
   remark: '',
 })
 
@@ -57,10 +58,11 @@ watch(
     profile.position = row.position ?? row.role ?? ''
     profile.phone = row.phone ?? ''
     profile.email = row.email ?? ''
-    // 后端 /me 只接受 8 个字段：单位→department、辖区→office、职责→bio
-    profile.unit = row.department ?? ''
-    profile.jurisdiction = row.office ?? ''
-    profile.remark = row.bio ?? ''
+    // 监管端专属字段：直接读真实列 unit / jurisdiction / address / remark
+    profile.unit = row.unit ?? ''
+    profile.jurisdiction = row.jurisdiction ?? ''
+    profile.address = row.address ?? ''
+    profile.remark = row.remark ?? ''
     notify.sms = toBool(row.notifySms)
     notify.weekly = toBool(row.notifyWeekly)
     notify.alarm = toBool(row.notifyAlarm)
@@ -89,16 +91,17 @@ async function saveProfile() {
     toast.warn('请完善姓名、联系电话与工作邮箱')
     return
   }
-  // 仅提交 /me 白名单字段；单位/辖区/职责分别映射 department/office/bio
+  // 仅提交 /me 白名单字段；监管专属资料用真实列 unit/jurisdiction/address/remark
   try {
     await updateMyProfile({
       name: profile.name.trim(),
       position: profile.position.trim(),
       phone: profile.phone.trim(),
       email: profile.email.trim(),
-      department: profile.unit.trim(),
-      office: profile.jurisdiction.trim(),
-      bio: profile.remark.trim(),
+      unit: profile.unit.trim(),
+      jurisdiction: profile.jurisdiction.trim(),
+      address: profile.address.trim(),
+      remark: profile.remark.trim(),
     })
   } catch (error) {
     toast.error(`保存失败：${(error as Error).message}`)
@@ -207,7 +210,7 @@ async function changePassword() {
               </div>
               <div class="field">
                 <span class="field__label">所属单位</span>
-                <input v-model="profile.unit" class="input" />
+                <input v-model="profile.unit" class="input" maxlength="128" />
               </div>
               <div class="field">
                 <span class="field__label">岗位</span>
@@ -223,11 +226,15 @@ async function changePassword() {
               </div>
               <div class="field span-2">
                 <span class="field__label">辖区范围</span>
-                <input v-model="profile.jurisdiction" class="input" />
+                <input v-model="profile.jurisdiction" class="input" maxlength="128" />
+              </div>
+              <div class="field span-2">
+                <span class="field__label">办公地址</span>
+                <input v-model="profile.address" class="input" maxlength="255" />
               </div>
               <div class="field span-2">
                 <span class="field__label">监管职责说明</span>
-                <textarea v-model="profile.remark" class="textarea" />
+                <textarea v-model="profile.remark" class="textarea" maxlength="500" />
               </div>
             </div>
             <div class="form-foot">

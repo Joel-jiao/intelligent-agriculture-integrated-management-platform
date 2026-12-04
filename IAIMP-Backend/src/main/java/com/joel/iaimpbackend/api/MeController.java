@@ -1,6 +1,7 @@
 package com.joel.iaimpbackend.api;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.joel.iaimpbackend.common.exception.ApiException;
 import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.common.security.CurrentUser;
@@ -37,10 +38,12 @@ public class MeController {
     @PatchMapping
     @Operation(summary = "更新本人资料",
             description = "仅允许修改 name/phone/email/department/position/office/dutyPhone/bio、"
+                    + "监管字段 unit/jurisdiction/address/remark（字符串，长度 ≤128/128/255/500）、"
                     + "通知偏好 notifySms/notifyWeekly/notifyAlarm（布尔值）"
                     + "与会话超时 sessionTimeout（5~43200 的整数分钟，下次登录生效）")
     public ApiResult<User> update(@RequestBody Map<String, Object> body) {
         User user = currentUser();
+        LambdaUpdateWrapper<User> update = new LambdaUpdateWrapper<User>().eq(User::getId, user.getId());
         if (body.containsKey("name")) user.setName(str(body.get("name")));
         if (body.containsKey("phone")) user.setPhone(str(body.get("phone")));
         if (body.containsKey("email")) user.setEmail(str(body.get("email")));
@@ -49,13 +52,29 @@ public class MeController {
         if (body.containsKey("office")) user.setOffice(str(body.get("office")));
         if (body.containsKey("dutyPhone")) user.setDutyPhone(str(body.get("dutyPhone")));
         if (body.containsKey("bio")) user.setBio(str(body.get("bio")));
+        if (body.containsKey("unit")) {
+            String v = strLimited(body.get("unit"), "unit", 128);
+            if (v == null) update.set(User::getUnit, null); else user.setUnit(v);
+        }
+        if (body.containsKey("jurisdiction")) {
+            String v = strLimited(body.get("jurisdiction"), "jurisdiction", 128);
+            if (v == null) update.set(User::getJurisdiction, null); else user.setJurisdiction(v);
+        }
+        if (body.containsKey("address")) {
+            String v = strLimited(body.get("address"), "address", 255);
+            if (v == null) update.set(User::getAddress, null); else user.setAddress(v);
+        }
+        if (body.containsKey("remark")) {
+            String v = strLimited(body.get("remark"), "remark", 500);
+            if (v == null) update.set(User::getRemark, null); else user.setRemark(v);
+        }
         if (body.containsKey("notifySms")) user.setNotifySms(bool(body.get("notifySms"), "notifySms"));
         if (body.containsKey("notifyWeekly")) user.setNotifyWeekly(bool(body.get("notifyWeekly"), "notifyWeekly"));
         if (body.containsKey("notifyAlarm")) user.setNotifyAlarm(bool(body.get("notifyAlarm"), "notifyAlarm"));
         if (body.containsKey("sessionTimeout")) {
             user.setSessionTimeout(SessionTimeout.validate(body.get("sessionTimeout"), "sessionTimeout"));
         }
-        mapper.updateById(user);
+        mapper.update(user, update);
         return ApiResult.ok(mapper.selectById(user.getId()));
     }
 
@@ -73,6 +92,24 @@ public class MeController {
 
     private static String str(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    /** 监管端专属字符串字段：只接受 String / null；trim 后空串转 NULL；超长 400（对齐 DDL 长度） */
+    private static String strLimited(Object value, String field, int maxLength) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String text)) {
+            throw ApiException.badRequest(field + " 必须是字符串");
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > maxLength) {
+            throw ApiException.badRequest(field + " 长度不能超过 " + maxLength + " 个字符");
+        }
+        return trimmed;
     }
 
     /** 通知偏好只接受 JSON 布尔值；数字 / 字符串 / null 一律 400，避免任意值被写进 TINYINT(1) */

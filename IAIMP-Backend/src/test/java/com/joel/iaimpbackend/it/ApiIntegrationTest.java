@@ -284,6 +284,89 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void mePatchAcceptsRegulatoryFieldsAndDropsOthers() throws Exception {
+        String token = login("admin", "admin");
+        JsonNode before = json(mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                .andExpect(status().isOk()).andReturn()).path("data");
+        try {
+            // 写四个监管字段 → 200 并回显到正确列
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unit\":\"璧山区农业农村委\",\"jurisdiction\":\"璧山区\","
+                                    + "\"address\":\"重庆市璧山区双星大道\",\"remark\":\"负责全区农产品质量安全监管\"}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.unit").value("璧山区农业农村委"))
+                    .andExpect(jsonPath("$.data.jurisdiction").value("璧山区"))
+                    .andExpect(jsonPath("$.data.address").value("重庆市璧山区双星大道"))
+                    .andExpect(jsonPath("$.data.remark").value("负责全区农产品质量安全监管"));
+
+            // 重新读取：落库
+            mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.unit").value("璧山区农业农村委"))
+                    .andExpect(jsonPath("$.data.address").value("重庆市璧山区双星大道"));
+
+            // 四字段写入不影响 department / office / bio
+            JsonNode after = json(mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                    .andExpect(status().isOk()).andReturn()).path("data");
+            assertThat(after.path("department").isNull()).isEqualTo(before.path("department").isNull());
+            if (!before.path("department").isNull()) {
+                assertThat(after.path("department").asText()).isEqualTo(before.path("department").asText());
+            }
+            assertThat(after.path("office").isNull()).isEqualTo(before.path("office").isNull());
+            if (!before.path("office").isNull()) {
+                assertThat(after.path("office").asText()).isEqualTo(before.path("office").asText());
+            }
+            assertThat(after.path("bio").isNull()).isEqualTo(before.path("bio").isNull());
+            if (!before.path("bio").isNull()) {
+                assertThat(after.path("bio").asText()).isEqualTo(before.path("bio").asText());
+            }
+
+            // 超长 → 400
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unit\":\"" + "x".repeat(129) + "\"}"), token))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+
+            // 非字符串 → 400
+            for (String bad : new String[]{
+                    "{\"jurisdiction\":123}",
+                    "{\"address\":true}",
+                    "{\"remark\":{}}",
+                    "{\"unit\":[1,2]}"}) {
+                mockMvc.perform(withToken(patch("/api/v1/system/me")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bad), token))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400));
+            }
+
+            // 空串 → NULL
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"address\":\"   \"}"), token))
+                    .andExpect(status().isOk());
+            JsonNode nulled = json(mockMvc.perform(withToken(get("/api/v1/system/me"), token))
+                    .andExpect(status().isOk()).andReturn()).path("data");
+            assertThat(nulled.path("address").isNull()).isTrue();
+
+            // 提权字段仍被丢弃
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"roleId\":2,\"status\":\"停用\",\"plotScope\":\"P-01\"}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.roleId").value(1))
+                    .andExpect(jsonPath("$.data.status").value("启用"));
+        } finally {
+            // 种子账号四个监管字段原值为 NULL，复原
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"unit\":null,\"jurisdiction\":null,\"address\":null,\"remark\":null}"), token));
+        }
+    }
+
+    @Test
     void mePatchAcceptsSessionTimeoutAndLoginUsesIt() throws Exception {
         String token = login("admin", "admin");
         try {
