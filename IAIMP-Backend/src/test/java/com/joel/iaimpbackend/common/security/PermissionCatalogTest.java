@@ -90,4 +90,22 @@ class PermissionCatalogTest {
             assertFalse(required.get().contains(Permissions.USERS), method + " 不应命中 USERS");
         }
     }
+
+    @Test
+    void reportAndScreenPathsAreUnregistered() {
+        // 后端无 /report、/screen 控制器，规则已删除：未登记即默认拒绝
+        assertTrue(catalog.required("GET", "/api/v1/report").isEmpty());
+        assertTrue(catalog.required("GET", "/api/v1/report/summary").isEmpty());
+        assertTrue(catalog.required("POST", "/api/v1/report/exports").isEmpty());
+        assertTrue(catalog.required("GET", "/api/v1/screen").isEmpty());
+        assertTrue(catalog.required("GET", "/api/v1/screen/config").isEmpty());
+    }
+
+    @Test
+    void retainedQualityAndExportRulesStillApply() {
+        assertTrue(catalog.required("GET", "/api/v1/quality/pesticide-ledger").orElseThrow()
+                .contains(Permissions.SUP_PESTICIDE));
+        assertTrue(catalog.required("GET", "/api/v1/system/export-records").orElseThrow()
+                .contains(Permissions.REPORT));
+    }
 }

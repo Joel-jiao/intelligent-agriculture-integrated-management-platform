@@ -45,7 +45,6 @@ public class PermissionCatalog {
             new Rule("POST", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
             new Rule("*", "/api/v1/farm/work-order-executions", Set.of(FARM)),
             new Rule("*", "/api/v1/farm", Set.of(FARM)),
-            new Rule("POST", "/api/v1/farmer/plot-audits", Set.of(APP_PLOT, FARM)),
             new Rule("POST", "/api/v1/farmer/trace-submissions", Set.of(APP_TRACE, TRACE)),
             new Rule("*", "/api/v1/farmer/device-controls", Set.of(APP_DEVICE, CONTROL)),
             new Rule("*", "/api/v1/farmer", Set.of(FARM, APP_PLOT)),
@@ -69,14 +68,7 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/supervise", Set.of(SUP_WARNING)),
 
             // 质量
-            new Rule("GET", "/api/v1/quality/overview", Set.of(SUP_QUALITY, SUP_OVERVIEW, DASHBOARD)),
             new Rule("*", "/api/v1/quality", Set.of(SUP_PESTICIDE)),
-
-            // 报表
-            new Rule("GET", "/api/v1/report", Set.of(REPORT, SUP_REPORT)),
-            new Rule("POST", "/api/v1/report/exports", Set.of(REPORT, SUP_REPORT)),
-            new Rule("*", "/api/v1/report", Set.of(REPORT)),
-            new Rule("*", "/api/v1/screen", Set.of(SCREEN)),
 
             // 溯源
             new Rule("GET", "/api/v1/trace", Set.of(TRACE, SUP_TRACE, APP_TRACE, H5_TRACE)),
@@ -87,7 +79,6 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/system/login-sessions", Set.of(WORKBENCH)),
             new Rule("*", "/api/v1/system/users", Set.of(USERS)),
             new Rule("*", "/api/v1/system/roles", Set.of(ROLES)),
-            new Rule("GET", "/api/v1/system/permissions", Set.of(ROLES)),
             new Rule("*", "/api/v1/system/dict-types", Set.of(DICT)),
             new Rule("*", "/api/v1/system/dict-items", Set.of(DICT)),
             new Rule("*", "/api/v1/system/open-apis", Set.of(OPENAPI)),

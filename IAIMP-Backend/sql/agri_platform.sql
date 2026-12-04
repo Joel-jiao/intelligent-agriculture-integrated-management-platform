@@ -737,6 +737,9 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- =====================================================================
 -- 十四、统计视图（替代被删除的单例假表与 monthlyReport 表，实时聚合）
 -- =====================================================================
+-- 注意：5 个视图中仅 vw_parkStat 被后端 ParkStatMapper 读取；
+-- vw_qualityOverview / vw_irrigationSummary / vw_batchCodeStat / vw_monthlyReport
+-- 为预留聚合，暂无接口读取，保留以便后续按需接入。
 
 CREATE OR REPLACE VIEW `vw_parkStat` AS
 SELECT
