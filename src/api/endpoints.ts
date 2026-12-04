@@ -59,7 +59,6 @@ import type {
   OpenApi,
   ParkInfo,
   PesticideLedgerRow,
-  PermissionModuleItem,
   Plot,
   RecallRecord,
   Role,
@@ -660,10 +659,6 @@ export const fetchSystemSettings = () => apiGet<SystemSettings>('/system/setting
 
 export const updateSystemSettings = (payload: Partial<SystemSettings>) =>
   apiPatch<SystemSettings>('/system/settings', payload)
-
-/** 权限模块清单（角色权限矩阵唯一数据源） */
-export const fetchPermissionModules = () =>
-  apiGet<PermissionModuleItem[]>('/system/permissions')
 
 /** 更新大屏配置（单例） */
 export const updateScreenConfig = (payload: Record<string, unknown>) =>

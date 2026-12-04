@@ -431,13 +431,6 @@ export interface TraceCodeResult {
   timeline: TraceTimelineItem[]
 }
 
-/** 权限模块项（角色权限矩阵用，由后端统一下发） */
-export interface PermissionModuleItem {
-  key: string
-  label: string
-  group: string
-}
-
 export interface TraceTimelineItem {
   id: string
   /** 所属批次（trace/timeline.batchId） */
