@@ -80,4 +80,14 @@ class PermissionCatalogTest {
         assertTrue(catalog.required("POST", "/api/v1/farmer/device-controls").orElseThrow()
                 .contains(Permissions.APP_DEVICE));
     }
+
+    @Test
+    void screenConfigUsesScreenModuleNotUsers() {
+        for (String method : new String[]{"GET", "PATCH"}) {
+            Optional<Set<String>> required = catalog.required(method, "/api/v1/system/screen-config");
+            assertTrue(required.isPresent());
+            assertTrue(required.get().contains(Permissions.SCREEN), method + " 应命中 SCREEN");
+            assertFalse(required.get().contains(Permissions.USERS), method + " 不应命中 USERS");
+        }
+    }
 }

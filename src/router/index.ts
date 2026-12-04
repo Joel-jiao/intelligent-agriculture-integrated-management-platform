@@ -59,7 +59,7 @@ const routes: RouteRecordRaw[] = [
       title: '指挥中心大屏',
       requiresAuth: true,
       portal: 'admin',
-      data: ['alarms', 'batches', 'devices', 'envSeries', 'park', 'plots', 'sysInfo', 'waterElectric', 'workOrders'],
+      data: ['alarms', 'batches', 'devices', 'envSeries', 'park', 'plots', 'screenConfig', 'sysInfo', 'waterElectric', 'workOrders'],
     },
   },
   {
@@ -159,7 +159,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'mine', name: 'app-mine', component: () => import('@/pages/mine/MinePage.vue'), meta: { title: '个人中心', data: ['myProfile', 'park', 'plots', 'sysInfo'] } },
     ],
   },
-  { path: '/error', name: 'error', component: () => import('@/pages/error/StatusPage.vue'), meta: { title: '状态提示' } },
+  { path: '/error', name: 'error', component: () => import('@/pages/error/StatusPage.vue'), meta: { title: '状态提示', data: ['sysInfo'] } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/pages/error/StatusPage.vue'), meta: { title: '页面不存在' } },
 ]
 

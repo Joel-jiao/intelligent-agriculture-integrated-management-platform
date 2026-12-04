@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GisMap from '@/components/ui/GisMap.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import {
@@ -11,6 +11,7 @@ import {
   park,
   plotName,
   plots,
+  screenConfig,
   sysInfo,
   waterElectric,
   workOrders,
@@ -97,11 +98,12 @@ const cropStats = computed(() => {
 })
 
 const traceStats = computed(() => {
-  const codeTotal = batches.reduce((sum, item) => sum + item.qrCount, 0)
-  const scans = batches.reduce((sum, item) => sum + item.scans, 0)
+  const countByStatus = (status: string) => batches.filter((item) => item.status === status).length
   return [
-    { label: '累计赋码', value: formatNumber(codeTotal), unit: '枚' },
-    { label: '扫码访问', value: formatNumber(scans), unit: '次' },
+    { label: '溯源批次', value: formatNumber(batches.length), unit: '批' },
+    { label: '已赋码', value: formatNumber(countByStatus('已赋码')), unit: '批' },
+    { label: '待赋码', value: formatNumber(countByStatus('待赋码')), unit: '批' },
+    { label: '已召回', value: formatNumber(countByStatus('已召回')), unit: '批' },
   ]
 })
 
@@ -112,11 +114,13 @@ function lastValue(list: number[], fallback: number): number {
 const resourceMetrics = computed(() => {
   const water = lastValue(waterElectric.water, 0)
   const electric = lastValue(waterElectric.electric, 0)
+  // 园区面积为 0 时不能做除法，否则大屏出现 Infinity
+  const area = park.area > 0 ? park.area : 0
   return [
     { label: '本月用水', value: formatNumber(water), unit: 'm³' },
     { label: '本月用电', value: formatNumber(electric), unit: 'kWh' },
-    { label: '亩均用水', value: (water / park.area).toFixed(1), unit: 'm³' },
-    { label: '亩均用电', value: (electric / park.area).toFixed(1), unit: 'kWh' },
+    { label: '亩均用水', value: area > 0 ? (water / area).toFixed(1) : '—', unit: 'm³' },
+    { label: '亩均用电', value: area > 0 ? (electric / area).toFixed(1) : '—', unit: 'kWh' },
   ]
 })
 
@@ -124,12 +128,26 @@ const focusItems = ['园区概览', '环境趋势', 'GIS 地块', '实时告警'
 const focusIndex = ref(0)
 let focusTimer = 0
 
+/** 轮播间隔读大屏配置（秒）；0/空/非法回退 15 秒，范围 5–120 秒 */
+const carouselMs = computed(() => {
+  const seconds = Number(screenConfig.interval)
+  if (!Number.isFinite(seconds) || seconds < 5) return 15_000
+  return Math.min(seconds, 120) * 1000
+})
+
+function startFocusTimer() {
+  window.clearInterval(focusTimer)
+  focusTimer = window.setInterval(() => {
+    focusIndex.value = (focusIndex.value + 1) % focusItems.length
+  }, carouselMs.value)
+}
+
+watch(carouselMs, startFocusTimer)
+
 onMounted(() => {
   tick()
   clockTimer = window.setInterval(tick, 1000)
-  focusTimer = window.setInterval(() => {
-    focusIndex.value = (focusIndex.value + 1) % focusItems.length
-  }, 4000)
+  startFocusTimer()
 })
 
 onBeforeUnmount(() => {
@@ -281,7 +299,7 @@ onBeforeUnmount(() => {
 
         <section class="screen-panel">
           <div class="screen-panel__head">
-            <h3>溯源码扫码统计</h3>
+            <h3>溯源批次状态</h3>
             <span>TRACE</span>
           </div>
           <div class="screen-metrics">

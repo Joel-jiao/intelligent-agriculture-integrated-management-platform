@@ -2,7 +2,9 @@ package com.joel.iaimpbackend.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,6 +19,40 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 主链路集成测试：登录 → 权限 → CRUD → 分页 → 乐观锁 → 召回级联 → 赋码两道闸 → 外键约束。
  */
 class ApiIntegrationTest extends AbstractIntegrationTest {
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    void screenConfigDefaultsAndUpserts() throws Exception {
+        jdbc.update("DELETE FROM `screenConfig` WHERE `id` = 1");
+        String token = login("admin", "admin");
+        try {
+            // 空表：返回默认单例，而不是 null
+            mockMvc.perform(withToken(get("/api/v1/system/screen-config"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.interval").value(15))
+                    .andExpect(jsonPath("$.data.sections").isArray());
+
+            // 首次 PATCH 自动插入 id=1
+            mockMvc.perform(withToken(patch("/api/v1/system/screen-config")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"sections\":[{\"id\":\"s1\",\"name\":\"园区概览\","
+                                    + "\"icon\":\"览\",\"enabled\":true}],\"interval\":20,"
+                                    + "\"theme\":\"深色主题\",\"resolution\":\"1920 × 1080\","
+                                    + "\"defaultScope\":\"全部地块\"}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.interval").value(20));
+
+            // 再次读取：保存值生效
+            mockMvc.perform(withToken(get("/api/v1/system/screen-config"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.interval").value(20))
+                    .andExpect(jsonPath("$.data.sections[0].name").value("园区概览"));
+        } finally {
+            jdbc.update("DELETE FROM `screenConfig` WHERE `id` = 1");
+        }
+    }
 
     @Test
     void loginIssuesTokenAndRejectsBadPassword() throws Exception {

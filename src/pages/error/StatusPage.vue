@@ -117,7 +117,10 @@ function retry() {
 
       <div class="status-foot">
         <span>如问题持续存在，请联系运维：023-6888-0000</span>
-        <span>{{ sysInfo.version }} · {{ sysInfo.env }}</span>
+        <span>
+          {{ sysInfo.version }}
+          <template v-if="sysInfo.dbSize"> · 数据库 {{ sysInfo.dbSize }} MB</template>
+        </span>
       </div>
     </div>
   </div>

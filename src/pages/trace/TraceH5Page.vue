@@ -26,13 +26,10 @@ interface TraceDisplay {
   weightText: string
   harvestedAt: string
   plantedAt: string
-  farmer: string
-  plotName: string
-  plotCode: string
+  /** 采收录入人（batch.operator） */
+  operator: string
   scans: number
-  qrCount: number
   status: string
-  certified: boolean
 }
 
 const route = useRoute()
@@ -82,57 +79,35 @@ const display = computed<TraceDisplay>(() => {
       weightText: '—',
       harvestedAt: '—',
       plantedAt: '—',
-      farmer: '—',
-      plotName: '—',
-      plotCode: '—',
+      operator: '—',
       scans: 0,
-      qrCount: 0,
       status: '—',
-      certified: false,
     }
   }
+  const batch = data.batch
   return {
-    batchNo: data.batchNo,
-    crop: data.crop,
-    variety: data.variety,
-    origin: data.origin || park.name,
-    grade: data.grade || '—',
-    weightText: data.weight || '—',
-    harvestedAt: data.harvestedAt || '—',
-    plantedAt: data.plantedAt || '—',
-    farmer: data.farmer || '—',
-    plotName: data.plotName || data.plot,
-    plotCode: data.plot,
-    scans: data.scans ?? 0,
-    qrCount: data.qrCount ?? 0,
-    status: data.status || '—',
-    certified: (data.inspect?.conclusion ?? '合格') === '合格',
+    batchNo: batch?.batchNo || '—',
+    crop: batch?.crop || '未知作物',
+    variety: batch?.variety || '—',
+    origin: batch?.origin || park.name || '—',
+    grade: batch?.grade || '—',
+    weightText: batch?.weight != null ? `${batch.weight} ${batch.weightUnit ?? 'kg'}` : '—',
+    harvestedAt: batch?.harvestedAt || '—',
+    plantedAt: batch?.plantedAt || '—',
+    operator: batch?.operator || '—',
+    scans: data.code?.scans ?? 0,
+    status: batch?.status || '—',
   }
 })
 
-/** 时间线随扫码接口一起返回，不再单独请求 */
-const timeline = computed(() => result.value?.timeline ?? [])
-
-const report = computed(() => {
-  const inspect = result.value?.inspect
-  return {
-    reportNo: inspect?.reportNo || '—',
-    agency: inspect?.agency || '—',
-    testedAt: inspect?.testedAt || '—',
-    pesticide: inspect?.pesticide || '—',
-    heavyMetal: inspect?.heavyMetal || '—',
-    conclusion: inspect?.conclusion || '—',
-  }
-})
-
-const recalled = computed(() => result.value?.status === '已召回')
+const recalled = computed(() => result.value?.batch?.status === '已召回')
 </script>
 
 <template>
   <div class="h5-page">
     <div class="h5-shell">
       <div class="h5-hero">
-        <span class="h5-hero__badge">{{ display.certified ? '绿色食品认证' : '常规种植' }} · 全程可追溯</span>
+        <span class="h5-hero__badge">批次溯源 · 全程可追溯</span>
         <h1>{{ display.crop }}</h1>
         <p>{{ display.variety }} · {{ display.origin }}</p>
         <p class="trace-code">溯源码：{{ code }} · 批次号：{{ display.batchNo }}</p>
@@ -158,15 +133,14 @@ const recalled = computed(() => result.value?.status === '已召回')
 
       <div class="h5-body">
         <div v-if="recalled" class="notice notice--danger" style="margin-bottom: 13px">
-          召回提示：该批次因农残检测结果超出内部验收标准，已启动产品召回，请勿继续食用；如已购买，请联系园区办理退换。
+          召回提示：该批次已启动产品召回，请勿继续食用；如已购买，请联系商家或园区办理退换。
         </div>
 
         <section class="h5-card">
           <h2>产地信息</h2>
           <div class="h5-report">
             <div class="h5-report__row"><span>产地</span><b>{{ display.origin }}</b></div>
-            <div class="h5-report__row"><span>地块</span><b>{{ display.plotName }}（{{ display.plotCode }}）</b></div>
-            <div class="h5-report__row"><span>种植农户</span><b>{{ display.farmer }}</b></div>
+            <div class="h5-report__row"><span>采收录入</span><b>{{ display.operator }}</b></div>
             <div class="h5-report__row"><span>定植日期</span><b>{{ display.plantedAt }}</b></div>
             <div class="h5-report__row"><span>采收日期</span><b>{{ display.harvestedAt }}</b></div>
           </div>
@@ -177,9 +151,7 @@ const recalled = computed(() => result.value?.status === '已召回')
           <div class="h5-report">
             <div class="h5-report__row"><span>批次号</span><b>{{ display.batchNo }}</b></div>
             <div class="h5-report__row"><span>作物品种</span><b>{{ display.crop }} · {{ display.variety }}</b></div>
-            <div class="h5-report__row"><span>地块编号</span><b>{{ display.plotCode }}</b></div>
             <div class="h5-report__row"><span>等级 / 重量</span><b>{{ display.grade }} · {{ display.weightText }}</b></div>
-            <div class="h5-report__row"><span>赋码数量</span><b>{{ formatNumber(display.qrCount) }} 枚</b></div>
             <div class="h5-report__row"><span>扫码次数</span><b>{{ formatNumber(display.scans) }} 次</b></div>
             <div class="h5-report__row"><span>批次状态</span><b>{{ display.status }}</b></div>
           </div>

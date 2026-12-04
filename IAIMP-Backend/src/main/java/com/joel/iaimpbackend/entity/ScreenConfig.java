@@ -8,7 +8,8 @@ import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import lombok.Data;
 
 @Data
-@TableName("screenConfig")
+// autoResultMap：让 sections 的 JacksonTypeHandler 在查询时也生效（否则读回 JSON 字符串）
+@TableName(value = "screenConfig", autoResultMap = true)
 public class ScreenConfig {
     @TableId(type = IdType.AUTO)
     private Long id;

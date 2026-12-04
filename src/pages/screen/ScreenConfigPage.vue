@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useToast } from '@/composables/useToast'
 import { updateScreenConfig } from '@/api/endpoints'
-import { nowDateTime } from '@/utils/format'
-import { plots, reloadData, screenConfig as seedConfig } from '@/api/store'
+import { plots, reloadData, screenConfig } from '@/api/store'
 
 const toast = useToast()
 const router = useRouter()
@@ -17,15 +16,71 @@ interface Section {
   enabled: boolean
 }
 
-const sections = ref<Section[]>(seedConfig.sections.map((item) => ({ ...item })))
+/** 空库兜底板块（与指挥大屏焦点顺序一致） */
+const DEFAULT_SECTIONS: Section[] = [
+  { id: 'overview', name: '园区概览', icon: '览', enabled: true },
+  { id: 'env', name: '环境趋势', icon: '环', enabled: true },
+  { id: 'gis', name: 'GIS 地块', icon: '图', enabled: true },
+  { id: 'alarm', name: '实时告警', icon: '警', enabled: true },
+]
+
+function defaultSections(): Section[] {
+  return DEFAULT_SECTIONS.map((item) => ({ ...item }))
+}
+
+function normalizeSections(source: unknown): Section[] {
+  if (!Array.isArray(source)) return []
+  return source
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item, index) => ({
+      id: String(item.id ?? `s${index + 1}`),
+      name: String(item.name ?? `板块${index + 1}`),
+      icon: String(item.icon ?? '板'),
+      enabled: item.enabled !== false,
+    }))
+}
+
+const sections = ref<Section[]>(defaultSections())
 const form = reactive({
-  interval: seedConfig.interval,
-  theme: seedConfig.theme,
-  resolution: seedConfig.resolution,
-  defaultScope: seedConfig.defaultScope,
+  interval: 15,
+  theme: '深色主题',
+  resolution: '1920 × 1080',
+  defaultScope: '全部地块',
 })
 
 const enabledCount = computed(() => sections.value.filter((item) => item.enabled).length)
+
+/** 用后端配置回填表单；sections 为空时使用内置默认板块 */
+function applyConfig(source: {
+  sections?: unknown
+  interval?: number
+  theme?: string
+  resolution?: string
+  defaultScope?: string
+}) {
+  const loaded = normalizeSections(source.sections)
+  sections.value = loaded.length > 0 ? loaded : defaultSections()
+  form.interval = Number(source.interval) || 15
+  form.theme = source.theme || '深色主题'
+  form.resolution = source.resolution || '1920 × 1080'
+  form.defaultScope = source.defaultScope || '全部地块'
+}
+
+/** 路由数据异步到达后再回填（只回填一次，避免覆盖用户编辑） */
+let filled = false
+function configLoaded(): boolean {
+  return Boolean(screenConfig.theme) || Number(screenConfig.interval) > 0 || screenConfig.sections.length > 0
+}
+
+watch(
+  () => [screenConfig.sections, screenConfig.interval, screenConfig.theme],
+  () => {
+    if (filled || !configLoaded()) return
+    filled = true
+    applyConfig(screenConfig)
+  },
+  { immediate: true },
+)
 
 function toggleSection(section: Section) {
   section.enabled = !section.enabled
@@ -43,21 +98,27 @@ function moveDown(index: number) {
   if (item) sections.value.splice(index + 1, 0, item)
 }
 
+/** 恢复为已加载配置；后端仍为空时回退内置默认板块 */
 function resetDefaults() {
-  sections.value = seedConfig.sections.map((item) => ({ ...item }))
-  form.interval = seedConfig.interval
-  form.theme = seedConfig.theme
-  form.resolution = seedConfig.resolution
-  form.defaultScope = seedConfig.defaultScope
+  if (configLoaded()) {
+    applyConfig(screenConfig)
+  } else {
+    sections.value = defaultSections()
+    form.interval = 15
+    form.theme = '深色主题'
+    form.resolution = '1920 × 1080'
+    form.defaultScope = '全部地块'
+  }
   toast.success('已恢复默认配置')
 }
 
-/** 保存到后端单例表；之前只弹 toast，刷新后配置回退 */
+/** 保存到后端单例表（空表时后端 upsert）；成功后重拉，刷新仍保留 */
 async function saveConfig() {
+  const interval = Math.min(Math.max(Number(form.interval) || 15, 5), 120)
   try {
     await updateScreenConfig({
-      sections: sections.value.map((item) => ({ ...item })),
-      interval: form.interval,
+      sections: sections.value.map(({ id, name, icon, enabled }) => ({ id, name, icon, enabled })),
+      interval,
       theme: form.theme,
       resolution: form.resolution,
       defaultScope: form.defaultScope,
@@ -66,6 +127,7 @@ async function saveConfig() {
     toast.error(`保存失败：${(error as Error).message}`)
     return
   }
+  form.interval = interval
   await reloadData(['screenConfig'])
   toast.success('大屏配置已保存，指挥中心大屏下次刷新时生效')
 }
@@ -79,6 +141,7 @@ function preview() {
   <div>
     <PageHeader eyebrow="SCREEN CONFIG" title="大屏展示配置" description="配置大屏板块启停、轮播时间与顺序、默认展示范围，保存后指挥中心大屏即时生效">
       <template #actions>
+        <button class="btn" type="button" @click="resetDefaults">恢复默认</button>
         <button class="btn" type="button" @click="preview">打开大屏</button>
         <button class="btn btn--primary" type="button" @click="saveConfig">保存配置</button>
       </template>

@@ -385,15 +385,6 @@ export interface SysInfo {
   dbSize?: number
 }
 
-export interface TraceInspect {
-  reportNo: string
-  agency: string
-  testedAt: string
-  pesticide: string
-  heavyMetal: string
-  conclusion: string
-}
-
 /** 单品溯源码：一物一码，扫码次数按码累计 */
 export interface TraceCode {
   id: string
@@ -408,28 +399,35 @@ export interface TraceCode {
   createdAt: string
 }
 
-/** 扫码溯源结果：详情 + 批次时间线（单次公开请求返回） */
-export interface TraceCodeResult {
-  batchNo: string
-  crop: string
-  variety: string
-  origin: string
-  grade: string
-  weight: string
-  harvestedAt: string
-  farmer: string
-  plot: string
-  scans: number
-  inspect: TraceInspect
-  /** 以下字段由后端按批次补齐 */
-  plantedAt?: string
-  plotName?: string
-  qrCount?: number
-  weightKg?: number
-  status?: string
+/** 扫码返回的单品码视图（GET /trace/codes/{code} → data.code） */
+export interface TraceCodeView {
   code: string
-  codeScans: number
   seq: number
+  /** 该码累计扫码次数（每次查询 +1） */
+  scans: number
+  status: string
+}
+
+/** 扫码返回的批次视图（公开字段，不含地块关联与赋码统计） */
+export interface TraceBatchView {
+  batchNo: string
+  crop?: string
+  variety?: string
+  origin?: string
+  grade?: string
+  weight?: number
+  weightUnit?: string
+  plantedAt?: string
+  harvestedAt?: string
+  /** 采收录入人 */
+  operator?: string
+  status?: string
+}
+
+/** 扫码溯源结果：单品码 + 批次 + 时间线（单次公开请求返回） */
+export interface TraceCodeResult {
+  code: TraceCodeView
+  batch: TraceBatchView | null
   timeline: TraceTimelineItem[]
 }
 

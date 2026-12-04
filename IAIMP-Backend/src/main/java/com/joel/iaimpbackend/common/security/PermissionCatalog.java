@@ -93,6 +93,8 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/system/open-apis", Set.of(OPENAPI)),
             new Rule("*", "/api/v1/system/files", Set.of(FILES)),
             new Rule("*", "/api/v1/system/export-records", Set.of(REPORT, SUP_REPORT)),
+            // 大屏配置属于大屏模块，不能落入 /system 的 USERS 兜底规则
+            new Rule("*", "/api/v1/system/screen-config", Set.of(SCREEN)),
             new Rule("*", "/api/v1/system", Set.of(USERS)));
 
     private static final List<Rule> RULES = new ArrayList<>(RAW);
