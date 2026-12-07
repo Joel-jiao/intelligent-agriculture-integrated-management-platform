@@ -55,6 +55,7 @@ app:
 # 关闭后 /v3/api-docs、/doc.html 与 /webjars/** 均不可用（npm run generate-api 前须保持开启）。
 # Knife4j 依赖 springdoc 的配置 Bean：单独关闭 API_DOCS_ENABLED 时必须同时关闭 Knife4j，
 # 因此 KNIFE4J_ENABLED 未显式设置时继承 API_DOCS_ENABLED（两项同开同关即可）。
+# 显式设置矛盾组合（API_DOCS_ENABLED=false + KNIFE4J_ENABLED=true）会被 AppConfig 拒绝启动并给出提示。
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

@@ -30,6 +30,23 @@ public class AppConfig {
     private static final int MIN_SECRET_LENGTH = 32;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    /**
+     * 文档开关一致性校验：Knife4j 依赖 springdoc 的配置 Bean，
+     * 「关闭 api-docs + 开启 knife4j」会让应用在装配阶段抛出难读的 Bean 缺失错误，
+     * 这里提前按解析后的属性拦截，给出可读的修复提示。
+     */
+    public AppConfig(@Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
+                     @Value("${knife4j.enable:false}") boolean knife4jEnabled) {
+        if (!apiDocsEnabled && knife4jEnabled) {
+            throw new IllegalStateException(
+                    "检测到矛盾的文档开关配置：springdoc.api-docs.enabled=false（API_DOCS_ENABLED=false），"
+                            + "但 knife4j.enable=true（KNIFE4J_ENABLED=true）。"
+                            + "Knife4j 依赖 springdoc 的配置 Bean，两项必须同时开启或同时关闭；"
+                            + "若只需要关闭接口文档，请把 KNIFE4J_ENABLED 也设为 false，"
+                            + "或删除该变量让 Knife4j 继承 API_DOCS_ENABLED。");
+        }
+    }
+
     @Bean
     public JwtService jwtService(
             @Value("${app.auth.secret:}") String secret,
