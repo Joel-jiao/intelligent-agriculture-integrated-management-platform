@@ -26,7 +26,6 @@ import {
   parkOverviewList,
   qualityPesticideLedgerList,
   superviseWarningsList,
-  systemAuditLogsList,
   systemDictItemsList,
   systemDictTypesList,
   systemExportRecordsList,
@@ -269,9 +268,15 @@ export const fetchLoginAuditLogs = async (): Promise<LoginAuditRow[]> => {
   }))
 }
 
+/**
+ * 操作审计日志：固定按 `logType=operation` 过滤（登录记录见 `fetchLoginAuditLogs`）。
+ *
+ * 生成客户端的 `SystemAuditLogsListData.query` 只声明 page / size（B10 重生成前不含 logType），
+ * 这里与登录审计一致用裸 `apiGet` 传参，不为单个查询参数重跑 `generate-api`。
+ */
 export const fetchOperationLogs = async (): Promise<LogRecord[]> => {
   const rows = await fetchAllPages<Record<string, unknown>>((query) =>
-    callApi<PageLike<Record<string, unknown>>>(systemAuditLogsList({ query }), '/system/audit-logs'),
+    apiGet<PageLike<Record<string, unknown>>>('/system/audit-logs', { ...query, logType: 'operation' }),
   )
   // AuditLog 只有 name（无 account）：账号列复用操作人姓名
   return rows.map((row) => ({

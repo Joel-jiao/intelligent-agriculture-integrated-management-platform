@@ -61,7 +61,7 @@ function openDetail(log: LogRecord) {
 
 function exportLogs() {
   const list = filtered.value.map((item) => [item.account, item.name, item.action, item.module, item.ip, item.time, item.result, item.detail ?? ''])
-  downloadText('操作审计日志_20261106.csv', buildCsv(['账号', '姓名', '动作', '模块', 'IP', '时间', '结果', '详情'], list))
+  downloadText(`操作审计日志_${todayKey}.csv`, buildCsv(['账号', '姓名', '动作', '模块', 'IP', '时间', '结果', '详情'], list))
   toast.info(`已导出 ${list.length} 条操作日志`)
 }
 
@@ -84,7 +84,7 @@ function auditDetail(log: LogRecord | null): string {
       <StatCard label="今日操作" :value="todayLogs.length" unit="次" />
       <StatCard label="成功操作" :value="todaySuccess" unit="次" note="指令执行与数据写入正常" />
       <StatCard label="失败操作" :value="todayFail" unit="次" />
-      <StatCard label="日志总数" :value="rows.length" unit="条" note="当前审计表累计记录" accent />
+      <StatCard label="日志总数" :value="rows.length" unit="条" note="当前操作审计累计记录，不含登录" accent />
     </div>
 
     <section class="card">
@@ -163,8 +163,6 @@ function auditDetail(log: LogRecord | null): string {
         <div class="kv__item"><span>来源 IP</span><b>{{ detailTarget.ip }}</b></div>
         <div class="kv__item"><span>操作时间</span><b>{{ detailTarget.time }}</b></div>
         <div class="kv__item"><span>执行结果</span><b>{{ detailTarget.result }}</b></div>
-        <div class="kv__item"><span>操作耗时</span><b>0.42 s</b></div>
-        <div class="kv__item"><span>会话编号</span><b>SES-8F2A-019</b></div>
       </div>
       <div class="field" style="margin-top: 16px">
         <span class="field__label">详情记录</span>

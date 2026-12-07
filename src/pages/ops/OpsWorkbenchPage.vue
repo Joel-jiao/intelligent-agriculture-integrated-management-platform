@@ -32,7 +32,7 @@ async function refresh() {
     <div class="stat-grid">
       <StatCard label="系统版本" :value="sysInfo.version || '—'" unit="" />
       <StatCard label="数据库体积" :value="dbSizeText" unit="" />
-      <StatCard label="审计日志总数" :value="operationLogs.length" unit="条" accent />
+      <StatCard label="操作审计条数" :value="operationLogs.length" unit="条" note="不含登录记录" accent />
     </div>
 
     <div class="grid grid--main">
@@ -46,7 +46,7 @@ async function refresh() {
             <div class="kv kv--3">
               <div class="kv__item"><span>系统版本</span><b>{{ sysInfo.version || '—' }}</b></div>
               <div class="kv__item"><span>数据库体积</span><b>{{ dbSizeText }}</b></div>
-              <div class="kv__item"><span>审计日志</span><b>{{ operationLogs.length }} 条</b></div>
+              <div class="kv__item"><span>操作审计</span><b>{{ operationLogs.length }} 条</b></div>
             </div>
             <div class="card__sub" style="margin-top: 12px">
               当前后端仅提供版本与数据库体积；CPU、内存、在线用户等指标尚无采集接口。

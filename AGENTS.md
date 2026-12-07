@@ -207,7 +207,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   写在同一事务里的失败记录会被一并撤销 —— 因此统一走 `account.LoginAuditWriter`（`Propagation.REQUIRES_NEW`）。
   密码错误（`action=密码错误`）与账号不存在（`action=登录失败（账号不存在）`，`accountId` 为空、`name` 记尝试的账号）都会落库；
   锁定（429）在查库前抛出，**不**写审计。`GET /api/v1/system/audit-logs` 支持可选 `logType=login|operation`
-  （不传返回全量，非法值 400）；前端「登录日志」页固定传 `login`（裸 `apiGet`，生成类型暂不含该参数）。
+  （不传返回全量，非法值 400）；前端「登录日志」页固定传 `login`、「操作审计」页固定传 `operation`
+  （均裸 `apiGet`，生成类型暂不含该参数）。
   `loginSessions` 表**无写入方、无页面消费**，属历史遗留。
 
 ### 4.4 主键与状态
