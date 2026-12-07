@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AlarmAlarmsCreateData, AlarmAlarmsCreateResponses, AlarmAlarmsDeleteData, AlarmAlarmsDeleteResponses, AlarmAlarmsGetData, AlarmAlarmsGetResponses, AlarmAlarmsListData, AlarmAlarmsListResponses, AlarmAlarmsUpdateData, AlarmAlarmsUpdateResponses, AuthChangePasswordCreateData, AuthChangePasswordCreateResponses, AuthLoginCreateData, AuthLoginCreateResponses, AuthLogoutCreateData, AuthLogoutCreateResponses, AuthRegisterCreateData, AuthRegisterCreateResponses, ControlDeviceControlLogsCreateData, ControlDeviceControlLogsCreateResponses, ControlDeviceControlLogsDeleteData, ControlDeviceControlLogsDeleteResponses, ControlDeviceControlLogsGetData, ControlDeviceControlLogsGetResponses, ControlDeviceControlLogsListData, ControlDeviceControlLogsListResponses, ControlDeviceControlLogsUpdateData, ControlDeviceControlLogsUpdateResponses, ControlEnergyReadingsCreateData, ControlEnergyReadingsCreateResponses, ControlEnergyReadingsDeleteData, ControlEnergyReadingsDeleteResponses, ControlEnergyReadingsGetData, ControlEnergyReadingsGetResponses, ControlEnergyReadingsListData, ControlEnergyReadingsListResponses, ControlEnergyReadingsUpdateData, ControlEnergyReadingsUpdateResponses, ControlIrrigationPlotsCreateData, ControlIrrigationPlotsCreateResponses, ControlIrrigationPlotsDeleteData, ControlIrrigationPlotsDeleteResponses, ControlIrrigationPlotsGetData, ControlIrrigationPlotsGetResponses, ControlIrrigationPlotsListData, ControlIrrigationPlotsListResponses, ControlIrrigationPlotsUpdateData, ControlIrrigationPlotsUpdateResponses, ControlLinkageLogsCreateData, ControlLinkageLogsCreateResponses, ControlLinkageLogsDeleteData, ControlLinkageLogsDeleteResponses, ControlLinkageLogsGetData, ControlLinkageLogsGetResponses, ControlLinkageLogsListData, ControlLinkageLogsListResponses, ControlLinkageLogsUpdateData, ControlLinkageLogsUpdateResponses, ControlLinkageStrategiesCreateData, ControlLinkageStrategiesCreateResponses, ControlLinkageStrategiesDeleteData, ControlLinkageStrategiesDeleteResponses, ControlLinkageStrategiesGetData, ControlLinkageStrategiesGetResponses, ControlLinkageStrategiesListData, ControlLinkageStrategiesListResponses, ControlLinkageStrategiesUpdateData, ControlLinkageStrategiesUpdateResponses, FarmerTraceSubmissionsCreateData, FarmerTraceSubmissionsCreateResponses, FarmFarmerPlotsCreateData, FarmFarmerPlotsCreateResponses, FarmFarmerPlotsDeleteData, FarmFarmerPlotsDeleteResponses, FarmFarmerPlotsGetData, FarmFarmerPlotsGetResponses, FarmFarmerPlotsListData, FarmFarmerPlotsListResponses, FarmFarmerPlotsUpdateData, FarmFarmerPlotsUpdateResponses, FarmMaterialsAdjustActionData, FarmMaterialsAdjustActionResponses, FarmMaterialsCreateData, FarmMaterialsCreateResponses, FarmMaterialsDeleteData, FarmMaterialsDeleteResponses, FarmMaterialsGetData, FarmMaterialsGetResponses, FarmMaterialsListData, FarmMaterialsListResponses, FarmMaterialsUpdateData, FarmMaterialsUpdateResponses, FarmPlotsCreateData, FarmPlotsCreateResponses, FarmPlotsDeleteData, FarmPlotsDeleteResponses, FarmPlotsGetData, FarmPlotsGetResponses, FarmPlotsListData, FarmPlotsListResponses, FarmPlotsUpdateData, FarmPlotsUpdateResponses, FarmWorkOrderExecutionsCreateData, FarmWorkOrderExecutionsCreateResponses, FarmWorkOrderExecutionsDeleteData, FarmWorkOrderExecutionsDeleteResponses, FarmWorkOrderExecutionsGetData, FarmWorkOrderExecutionsGetResponses, FarmWorkOrderExecutionsListData, FarmWorkOrderExecutionsListResponses, FarmWorkOrderExecutionsUpdateData, FarmWorkOrderExecutionsUpdateResponses, FarmWorkOrdersCreateData, FarmWorkOrdersCreateResponses, FarmWorkOrdersDeleteData, FarmWorkOrdersDeleteResponses, FarmWorkOrdersGetData, FarmWorkOrdersGetResponses, FarmWorkOrdersListData, FarmWorkOrdersListResponses, FarmWorkOrdersUpdateData, FarmWorkOrdersUpdateResponses, IotDevicesCreateData, IotDevicesCreateResponses, IotDevicesDeleteData, IotDevicesDeleteResponses, IotDevicesGetData, IotDevicesGetResponses, IotDevicesListData, IotDevicesListResponses, IotDevicesUpdateData, IotDevicesUpdateResponses, IotEnvReadingsCreateData, IotEnvReadingsCreateResponses, IotEnvReadingsDeleteData, IotEnvReadingsDeleteResponses, IotEnvReadingsGetData, IotEnvReadingsGetResponses, IotEnvReadingsListData, IotEnvReadingsListResponses, IotEnvReadingsUpdateData, IotEnvReadingsUpdateResponses, IotVideoReplaysCreateData, IotVideoReplaysCreateResponses, IotVideoReplaysDeleteData, IotVideoReplaysDeleteResponses, IotVideoReplaysGetData, IotVideoReplaysGetResponses, IotVideoReplaysListData, IotVideoReplaysListResponses, IotVideoReplaysUpdateData, IotVideoReplaysUpdateResponses, MessageMessagesCreateData, MessageMessagesCreateResponses, MessageMessagesDeleteData, MessageMessagesDeleteResponses, MessageMessagesGetData, MessageMessagesGetResponses, MessageMessagesListData, MessageMessagesListResponses, MessageMessagesUpdateData, MessageMessagesUpdateResponses, ParkListData, ParkListResponses, ParkOverviewListData, ParkOverviewListResponses, ParkUpdateData, ParkUpdateResponses, QualityPesticideLedgerCreateData, QualityPesticideLedgerCreateResponses, QualityPesticideLedgerDeleteData, QualityPesticideLedgerDeleteResponses, QualityPesticideLedgerGetData, QualityPesticideLedgerGetResponses, QualityPesticideLedgerListData, QualityPesticideLedgerListResponses, QualityPesticideLedgerUpdateData, QualityPesticideLedgerUpdateResponses, SuperviseWarningsCreateData, SuperviseWarningsCreateResponses, SuperviseWarningsDeleteData, SuperviseWarningsDeleteResponses, SuperviseWarningsGetData, SuperviseWarningsGetResponses, SuperviseWarningsListData, SuperviseWarningsListResponses, SuperviseWarningsUpdateData, SuperviseWarningsUpdateResponses, SystemAuditLogsGetData, SystemAuditLogsGetResponses, SystemAuditLogsListData, SystemAuditLogsListResponses, SystemDictItemsCreateData, SystemDictItemsCreateResponses, SystemDictItemsDeleteData, SystemDictItemsDeleteResponses, SystemDictItemsGetData, SystemDictItemsGetResponses, SystemDictItemsListData, SystemDictItemsListResponses, SystemDictItemsUpdateData, SystemDictItemsUpdateResponses, SystemDictTypesCreateData, SystemDictTypesCreateResponses, SystemDictTypesDeleteData, SystemDictTypesDeleteResponses, SystemDictTypesGetData, SystemDictTypesGetResponses, SystemDictTypesListData, SystemDictTypesListResponses, SystemDictTypesUpdateData, SystemDictTypesUpdateResponses, SystemExportRecordsCreateData, SystemExportRecordsCreateResponses, SystemExportRecordsDeleteData, SystemExportRecordsDeleteResponses, SystemExportRecordsGetData, SystemExportRecordsGetResponses, SystemExportRecordsListData, SystemExportRecordsListResponses, SystemExportRecordsUpdateData, SystemExportRecordsUpdateResponses, SystemFilesCreateData, SystemFilesCreateResponses, SystemFilesDeleteData, SystemFilesDeleteResponses, SystemFilesGetData, SystemFilesGetResponses, SystemFilesListData, SystemFilesListResponses, SystemFilesUpdateData, SystemFilesUpdateResponses, SystemInfoListData, SystemInfoListResponses, SystemLoginSessionsListData, SystemLoginSessionsListResponses, SystemMeListData, SystemMeListResponses, SystemMeUpdateData, SystemMeUpdateResponses, SystemOpenApisCreateData, SystemOpenApisCreateResponses, SystemOpenApisDeleteData, SystemOpenApisDeleteResponses, SystemOpenApisGetData, SystemOpenApisGetResponses, SystemOpenApisListData, SystemOpenApisListResponses, SystemOpenApisUpdateData, SystemOpenApisUpdateResponses, SystemRolesCreateData, SystemRolesCreateResponses, SystemRolesDeleteData, SystemRolesDeleteResponses, SystemRolesGetData, SystemRolesGetResponses, SystemRolesListData, SystemRolesListResponses, SystemRolesPermissionsGetData, SystemRolesPermissionsGetResponses, SystemRolesPermissionsUpdateData, SystemRolesPermissionsUpdateResponses, SystemRolesUpdateData, SystemRolesUpdateResponses, SystemScreenConfigListData, SystemScreenConfigListResponses, SystemScreenConfigUpdateData, SystemScreenConfigUpdateResponses, SystemSettingsListData, SystemSettingsListResponses, SystemSettingsUpdateData, SystemSettingsUpdateResponses, SystemUsersCreateData, SystemUsersCreateResponses, SystemUsersDeleteData, SystemUsersDeleteResponses, SystemUsersGetData, SystemUsersGetResponses, SystemUsersListData, SystemUsersListResponses, SystemUsersUpdateData, SystemUsersUpdateResponses, TraceBatchesCreateData, TraceBatchesCreateResponses, TraceBatchesDeleteData, TraceBatchesDeleteResponses, TraceBatchesGetData, TraceBatchesGetResponses, TraceBatchesListData, TraceBatchesListResponses, TraceBatchesUpdateData, TraceBatchesUpdateResponses, TraceCodesAssignCreateData, TraceCodesAssignCreateResponses, TraceCodesGetData, TraceCodesGetResponses, TraceInspectionsCreateData, TraceInspectionsCreateResponses, TraceInspectionsDeleteData, TraceInspectionsDeleteResponses, TraceInspectionsGetData, TraceInspectionsGetResponses, TraceInspectionsListData, TraceInspectionsListResponses, TraceInspectionsUpdateData, TraceInspectionsUpdateResponses, TraceRecallsCreateData, TraceRecallsCreateResponses, TraceRecallsDeleteData, TraceRecallsDeleteResponses, TraceRecallsGetData, TraceRecallsGetResponses, TraceRecallsListData, TraceRecallsListResponses, TraceRecallsUpdateData, TraceRecallsUpdateResponses, TraceTimelineCreateData, TraceTimelineCreateResponses, TraceTimelineDeleteData, TraceTimelineDeleteResponses, TraceTimelineGetData, TraceTimelineGetResponses, TraceTimelineListData, TraceTimelineListResponses, TraceTimelineUpdateData, TraceTimelineUpdateResponses } from './types.gen';
+import type { AlarmAlarmsCreateData, AlarmAlarmsCreateResponses, AlarmAlarmsDeleteData, AlarmAlarmsDeleteResponses, AlarmAlarmsGetData, AlarmAlarmsGetResponses, AlarmAlarmsListData, AlarmAlarmsListResponses, AlarmAlarmsUpdateData, AlarmAlarmsUpdateResponses, AuthChangePasswordCreateData, AuthChangePasswordCreateResponses, AuthLoginCreateData, AuthLoginCreateResponses, AuthLogoutCreateData, AuthLogoutCreateResponses, AuthRegisterCreateData, AuthRegisterCreateResponses, ControlDeviceControlLogsCreateData, ControlDeviceControlLogsCreateResponses, ControlDeviceControlLogsDeleteData, ControlDeviceControlLogsDeleteResponses, ControlDeviceControlLogsGetData, ControlDeviceControlLogsGetResponses, ControlDeviceControlLogsListData, ControlDeviceControlLogsListResponses, ControlDeviceControlLogsUpdateData, ControlDeviceControlLogsUpdateResponses, ControlEnergyReadingsCreateData, ControlEnergyReadingsCreateResponses, ControlEnergyReadingsDeleteData, ControlEnergyReadingsDeleteResponses, ControlEnergyReadingsGetData, ControlEnergyReadingsGetResponses, ControlEnergyReadingsListData, ControlEnergyReadingsListResponses, ControlEnergyReadingsUpdateData, ControlEnergyReadingsUpdateResponses, ControlIrrigationPlotsCreateData, ControlIrrigationPlotsCreateResponses, ControlIrrigationPlotsDeleteData, ControlIrrigationPlotsDeleteResponses, ControlIrrigationPlotsGetData, ControlIrrigationPlotsGetResponses, ControlIrrigationPlotsListData, ControlIrrigationPlotsListResponses, ControlIrrigationPlotsUpdateData, ControlIrrigationPlotsUpdateResponses, ControlLinkageLogsCreateData, ControlLinkageLogsCreateResponses, ControlLinkageLogsDeleteData, ControlLinkageLogsDeleteResponses, ControlLinkageLogsGetData, ControlLinkageLogsGetResponses, ControlLinkageLogsListData, ControlLinkageLogsListResponses, ControlLinkageLogsUpdateData, ControlLinkageLogsUpdateResponses, ControlLinkageStrategiesCreateData, ControlLinkageStrategiesCreateResponses, ControlLinkageStrategiesDeleteData, ControlLinkageStrategiesDeleteResponses, ControlLinkageStrategiesGetData, ControlLinkageStrategiesGetResponses, ControlLinkageStrategiesListData, ControlLinkageStrategiesListResponses, ControlLinkageStrategiesUpdateData, ControlLinkageStrategiesUpdateResponses, FarmerDeviceControlsCreateData, FarmerDeviceControlsCreateResponses, FarmerPlotsCreateData, FarmerPlotsCreateResponses, FarmerPlotsListData, FarmerPlotsListResponses, FarmerPlotsUpdateData, FarmerPlotsUpdateResponses, FarmerTraceSubmissionsCreateData, FarmerTraceSubmissionsCreateResponses, FarmFarmerPlotsCreateData, FarmFarmerPlotsCreateResponses, FarmFarmerPlotsDeleteData, FarmFarmerPlotsDeleteResponses, FarmFarmerPlotsGetData, FarmFarmerPlotsGetResponses, FarmFarmerPlotsListData, FarmFarmerPlotsListResponses, FarmFarmerPlotsUpdateData, FarmFarmerPlotsUpdateResponses, FarmMaterialsAdjustActionData, FarmMaterialsAdjustActionResponses, FarmMaterialsCreateData, FarmMaterialsCreateResponses, FarmMaterialsDeleteData, FarmMaterialsDeleteResponses, FarmMaterialsGetData, FarmMaterialsGetResponses, FarmMaterialsListData, FarmMaterialsListResponses, FarmMaterialsUpdateData, FarmMaterialsUpdateResponses, FarmPlotsCreateData, FarmPlotsCreateResponses, FarmPlotsDeleteData, FarmPlotsDeleteResponses, FarmPlotsGetData, FarmPlotsGetResponses, FarmPlotsListData, FarmPlotsListResponses, FarmPlotsUpdateData, FarmPlotsUpdateResponses, FarmWorkOrderExecutionsCreateData, FarmWorkOrderExecutionsCreateResponses, FarmWorkOrderExecutionsDeleteData, FarmWorkOrderExecutionsDeleteResponses, FarmWorkOrderExecutionsGetData, FarmWorkOrderExecutionsGetResponses, FarmWorkOrderExecutionsListData, FarmWorkOrderExecutionsListResponses, FarmWorkOrderExecutionsUpdateData, FarmWorkOrderExecutionsUpdateResponses, FarmWorkOrdersCreateData, FarmWorkOrdersCreateResponses, FarmWorkOrdersDeleteData, FarmWorkOrdersDeleteResponses, FarmWorkOrdersGetData, FarmWorkOrdersGetResponses, FarmWorkOrdersListData, FarmWorkOrdersListResponses, FarmWorkOrdersUpdateData, FarmWorkOrdersUpdateResponses, IotDevicesCreateData, IotDevicesCreateResponses, IotDevicesDeleteData, IotDevicesDeleteResponses, IotDevicesGetData, IotDevicesGetResponses, IotDevicesListData, IotDevicesListResponses, IotDevicesUpdateData, IotDevicesUpdateResponses, IotEnvReadingsCreateData, IotEnvReadingsCreateResponses, IotEnvReadingsDeleteData, IotEnvReadingsDeleteResponses, IotEnvReadingsGetData, IotEnvReadingsGetResponses, IotEnvReadingsListData, IotEnvReadingsListResponses, IotEnvReadingsUpdateData, IotEnvReadingsUpdateResponses, IotVideoReplaysCreateData, IotVideoReplaysCreateResponses, IotVideoReplaysDeleteData, IotVideoReplaysDeleteResponses, IotVideoReplaysGetData, IotVideoReplaysGetResponses, IotVideoReplaysListData, IotVideoReplaysListResponses, IotVideoReplaysUpdateData, IotVideoReplaysUpdateResponses, MessageMessagesCreateData, MessageMessagesCreateResponses, MessageMessagesDeleteData, MessageMessagesDeleteResponses, MessageMessagesGetData, MessageMessagesGetResponses, MessageMessagesListData, MessageMessagesListResponses, MessageMessagesUpdateData, MessageMessagesUpdateResponses, ParkListData, ParkListResponses, ParkOverviewListData, ParkOverviewListResponses, ParkUpdateData, ParkUpdateResponses, QualityPesticideLedgerCreateData, QualityPesticideLedgerCreateResponses, QualityPesticideLedgerDeleteData, QualityPesticideLedgerDeleteResponses, QualityPesticideLedgerGetData, QualityPesticideLedgerGetResponses, QualityPesticideLedgerListData, QualityPesticideLedgerListResponses, QualityPesticideLedgerUpdateData, QualityPesticideLedgerUpdateResponses, SuperviseWarningsCreateData, SuperviseWarningsCreateResponses, SuperviseWarningsDeleteData, SuperviseWarningsDeleteResponses, SuperviseWarningsGetData, SuperviseWarningsGetResponses, SuperviseWarningsListData, SuperviseWarningsListResponses, SuperviseWarningsUpdateData, SuperviseWarningsUpdateResponses, SystemAuditLogsGetData, SystemAuditLogsGetResponses, SystemAuditLogsListData, SystemAuditLogsListResponses, SystemDictItemsCreateData, SystemDictItemsCreateResponses, SystemDictItemsDeleteData, SystemDictItemsDeleteResponses, SystemDictItemsGetData, SystemDictItemsGetResponses, SystemDictItemsListData, SystemDictItemsListResponses, SystemDictItemsUpdateData, SystemDictItemsUpdateResponses, SystemDictTypesCreateData, SystemDictTypesCreateResponses, SystemDictTypesDeleteData, SystemDictTypesDeleteResponses, SystemDictTypesGetData, SystemDictTypesGetResponses, SystemDictTypesListData, SystemDictTypesListResponses, SystemDictTypesUpdateData, SystemDictTypesUpdateResponses, SystemExportRecordsCreateData, SystemExportRecordsCreateResponses, SystemExportRecordsDeleteData, SystemExportRecordsDeleteResponses, SystemExportRecordsGetData, SystemExportRecordsGetResponses, SystemExportRecordsListData, SystemExportRecordsListResponses, SystemExportRecordsUpdateData, SystemExportRecordsUpdateResponses, SystemFilesCreateData, SystemFilesCreateResponses, SystemFilesDeleteData, SystemFilesDeleteResponses, SystemFilesGetData, SystemFilesGetResponses, SystemFilesListData, SystemFilesListResponses, SystemFilesUpdateData, SystemFilesUpdateResponses, SystemInfoListData, SystemInfoListResponses, SystemLoginSessionsListData, SystemLoginSessionsListResponses, SystemMeListData, SystemMeListResponses, SystemMeUpdateData, SystemMeUpdateResponses, SystemOpenApisCreateData, SystemOpenApisCreateResponses, SystemOpenApisDeleteData, SystemOpenApisDeleteResponses, SystemOpenApisGetData, SystemOpenApisGetResponses, SystemOpenApisKeyGetData, SystemOpenApisKeyGetResponses, SystemOpenApisListData, SystemOpenApisListResponses, SystemOpenApisUpdateData, SystemOpenApisUpdateResponses, SystemRolesCreateData, SystemRolesCreateResponses, SystemRolesDeleteData, SystemRolesDeleteResponses, SystemRolesGetData, SystemRolesGetResponses, SystemRolesListData, SystemRolesListResponses, SystemRolesPermissionsGetData, SystemRolesPermissionsGetResponses, SystemRolesPermissionsUpdateData, SystemRolesPermissionsUpdateResponses, SystemRolesUpdateData, SystemRolesUpdateResponses, SystemScreenConfigListData, SystemScreenConfigListResponses, SystemScreenConfigUpdateData, SystemScreenConfigUpdateResponses, SystemSettingsListData, SystemSettingsListResponses, SystemSettingsUpdateData, SystemSettingsUpdateResponses, SystemUsersCreateData, SystemUsersCreateResponses, SystemUsersDeleteData, SystemUsersDeleteResponses, SystemUsersGetData, SystemUsersGetResponses, SystemUsersListData, SystemUsersListResponses, SystemUsersUpdateData, SystemUsersUpdateResponses, TraceBatchesCreateData, TraceBatchesCreateResponses, TraceBatchesDeleteData, TraceBatchesDeleteResponses, TraceBatchesGetData, TraceBatchesGetResponses, TraceBatchesListData, TraceBatchesListResponses, TraceBatchesUpdateData, TraceBatchesUpdateResponses, TraceCodesAssignCreateData, TraceCodesAssignCreateResponses, TraceCodesGetData, TraceCodesGetResponses, TraceInspectionsCreateData, TraceInspectionsCreateResponses, TraceInspectionsDeleteData, TraceInspectionsDeleteResponses, TraceInspectionsGetData, TraceInspectionsGetResponses, TraceInspectionsListData, TraceInspectionsListResponses, TraceInspectionsUpdateData, TraceInspectionsUpdateResponses, TraceRecallsCreateData, TraceRecallsCreateResponses, TraceRecallsDeleteData, TraceRecallsDeleteResponses, TraceRecallsGetData, TraceRecallsGetResponses, TraceRecallsListData, TraceRecallsListResponses, TraceRecallsUpdateData, TraceRecallsUpdateResponses, TraceTimelineCreateData, TraceTimelineCreateResponses, TraceTimelineDeleteData, TraceTimelineDeleteResponses, TraceTimelineGetData, TraceTimelineGetResponses, TraceTimelineListData, TraceTimelineListResponses, TraceTimelineUpdateData, TraceTimelineUpdateResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -43,7 +43,7 @@ export const systemRolesPermissionsUpdate = <ThrowOnError extends boolean = fals
 });
 
 /**
- * 分页列表
+ * 分页列表（按日期、ID 升序）
  */
 export const traceTimelineList = <ThrowOnError extends boolean = false>(options?: Options<TraceTimelineListData, ThrowOnError>): RequestResult<TraceTimelineListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<TraceTimelineListResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -191,6 +191,8 @@ export const systemRolesCreate = <ThrowOnError extends boolean = false>(options:
 
 /**
  * 分页列表
+ *
+ * 访问密钥返回掩码，真实值请调用 /{id}/key
  */
 export const systemOpenApisList = <ThrowOnError extends boolean = false>(options?: Options<SystemOpenApisListData, ThrowOnError>): RequestResult<SystemOpenApisListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<SystemOpenApisListResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -200,6 +202,8 @@ export const systemOpenApisList = <ThrowOnError extends boolean = false>(options
 
 /**
  * 新增开放接口
+ *
+ * 访问密钥由服务端生成，客户端传入的 key 会被忽略
  */
 export const systemOpenApisCreate = <ThrowOnError extends boolean = false>(options: Options<SystemOpenApisCreateData, ThrowOnError>): RequestResult<SystemOpenApisCreateResponses, unknown, ThrowOnError> => (options.client ?? client).post<SystemOpenApisCreateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -439,6 +443,41 @@ export const iotDevicesCreate = <ThrowOnError extends boolean = false>(options: 
 export const farmerTraceSubmissionsCreate = <ThrowOnError extends boolean = false>(options: Options<FarmerTraceSubmissionsCreateData, ThrowOnError>): RequestResult<FarmerTraceSubmissionsCreateResponses, unknown, ThrowOnError> => (options.client ?? client).post<FarmerTraceSubmissionsCreateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/farmer/trace-submissions',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 我的地块申报（仅本人）
+ */
+export const farmerPlotsList = <ThrowOnError extends boolean = false>(options?: Options<FarmerPlotsListData, ThrowOnError>): RequestResult<FarmerPlotsListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<FarmerPlotsListResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/farmer/plots',
+    ...options
+});
+
+/**
+ * 提交地块申报
+ */
+export const farmerPlotsCreate = <ThrowOnError extends boolean = false>(options: Options<FarmerPlotsCreateData, ThrowOnError>): RequestResult<FarmerPlotsCreateResponses, unknown, ThrowOnError> => (options.client ?? client).post<FarmerPlotsCreateResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/farmer/plots',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 下发启停指令（仅记录受理）
+ */
+export const farmerDeviceControlsCreate = <ThrowOnError extends boolean = false>(options: Options<FarmerDeviceControlsCreateData, ThrowOnError>): RequestResult<FarmerDeviceControlsCreateResponses, unknown, ThrowOnError> => (options.client ?? client).post<FarmerDeviceControlsCreateResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/farmer/device-controls',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -916,6 +955,8 @@ export const systemUsersUpdate = <ThrowOnError extends boolean = false>(options:
 
 /**
  * 查询系统设置
+ *
+ * 空表时返回默认单例（id=1，启用 / 每日 / 保留 30 份），不返回 null
  */
 export const systemSettingsList = <ThrowOnError extends boolean = false>(options?: Options<SystemSettingsListData, ThrowOnError>): RequestResult<SystemSettingsListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<SystemSettingsListResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -925,6 +966,8 @@ export const systemSettingsList = <ThrowOnError extends boolean = false>(options
 
 /**
  * 更新系统设置
+ *
+ * 单行表：行不存在时自动插入 id=1（upsert），缺省字段取默认值；backupKeep 只接受 1~365 的整数，backupFrequency 最长 32 字符
  */
 export const systemSettingsUpdate = <ThrowOnError extends boolean = false>(options: Options<SystemSettingsUpdateData, ThrowOnError>): RequestResult<SystemSettingsUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<SystemSettingsUpdateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -938,6 +981,8 @@ export const systemSettingsUpdate = <ThrowOnError extends boolean = false>(optio
 
 /**
  * 查询大屏配置
+ *
+ * 空表时返回默认单例（id=1，轮播 15 秒），不返回 null
  */
 export const systemScreenConfigList = <ThrowOnError extends boolean = false>(options?: Options<SystemScreenConfigListData, ThrowOnError>): RequestResult<SystemScreenConfigListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<SystemScreenConfigListResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -947,6 +992,8 @@ export const systemScreenConfigList = <ThrowOnError extends boolean = false>(opt
 
 /**
  * 更新大屏配置
+ *
+ * 单行表：行不存在时自动插入 id=1（upsert）
  */
 export const systemScreenConfigUpdate = <ThrowOnError extends boolean = false>(options: Options<SystemScreenConfigUpdateData, ThrowOnError>): RequestResult<SystemScreenConfigUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<SystemScreenConfigUpdateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1000,6 +1047,8 @@ export const systemOpenApisDelete = <ThrowOnError extends boolean = false>(optio
 
 /**
  * 查询详情
+ *
+ * 访问密钥返回掩码，真实值请调用 /{id}/key
  */
 export const systemOpenApisGet = <ThrowOnError extends boolean = false>(options: Options<SystemOpenApisGetData, ThrowOnError>): RequestResult<SystemOpenApisGetResponses, unknown, ThrowOnError> => (options.client ?? client).get<SystemOpenApisGetResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1009,6 +1058,8 @@ export const systemOpenApisGet = <ThrowOnError extends boolean = false>(options:
 
 /**
  * 更新开放接口
+ *
+ * 访问密钥不可通过本接口修改
  */
 export const systemOpenApisUpdate = <ThrowOnError extends boolean = false>(options: Options<SystemOpenApisUpdateData, ThrowOnError>): RequestResult<SystemOpenApisUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<SystemOpenApisUpdateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1032,7 +1083,7 @@ export const systemMeList = <ThrowOnError extends boolean = false>(options?: Opt
 /**
  * 更新本人资料
  *
- * 仅允许修改 name/phone/email/department/position/office/dutyPhone/bio
+ * 仅允许修改 name/phone/email/department/position/office/dutyPhone/bio、监管字段 unit/jurisdiction/address/remark（字符串，长度 ≤128/128/255/500）、通知偏好 notifySms/notifyWeekly/notifyAlarm（布尔值）与会话超时 sessionTimeout（5~43200 的整数分钟，下次登录生效）
  */
 export const systemMeUpdate = <ThrowOnError extends boolean = false>(options: Options<SystemMeUpdateData, ThrowOnError>): RequestResult<SystemMeUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<SystemMeUpdateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1369,6 +1420,19 @@ export const iotDevicesGet = <ThrowOnError extends boolean = false>(options: Opt
 export const iotDevicesUpdate = <ThrowOnError extends boolean = false>(options: Options<IotDevicesUpdateData, ThrowOnError>): RequestResult<IotDevicesUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<IotDevicesUpdateResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/iot/devices/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * 重新提交（仅本人，强制回待审核）
+ */
+export const farmerPlotsUpdate = <ThrowOnError extends boolean = false>(options: Options<FarmerPlotsUpdateData, ThrowOnError>): RequestResult<FarmerPlotsUpdateResponses, unknown, ThrowOnError> => (options.client ?? client).patch<FarmerPlotsUpdateResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/farmer/plots/{id}',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -1731,6 +1795,17 @@ export const traceCodesGet = <ThrowOnError extends boolean = false>(options: Opt
 });
 
 /**
+ * 查看访问密钥
+ *
+ * 返回真实密钥，需 OPENAPI 权限
+ */
+export const systemOpenApisKeyGet = <ThrowOnError extends boolean = false>(options: Options<SystemOpenApisKeyGetData, ThrowOnError>): RequestResult<SystemOpenApisKeyGetResponses, unknown, ThrowOnError> => (options.client ?? client).get<SystemOpenApisKeyGetResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/system/open-apis/{id}/key',
+    ...options
+});
+
+/**
  * 分页列表
  */
 export const systemLoginSessionsList = <ThrowOnError extends boolean = false>(options?: Options<SystemLoginSessionsListData, ThrowOnError>): RequestResult<SystemLoginSessionsListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<SystemLoginSessionsListResponses, unknown, ThrowOnError>({
@@ -1752,6 +1827,8 @@ export const systemInfoList = <ThrowOnError extends boolean = false>(options?: O
 
 /**
  * 分页列表
+ *
+ * logType 可选：login / operation；不传返回全量
  */
 export const systemAuditLogsList = <ThrowOnError extends boolean = false>(options?: Options<SystemAuditLogsListData, ThrowOnError>): RequestResult<SystemAuditLogsListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<SystemAuditLogsListResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

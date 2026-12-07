@@ -19,6 +19,10 @@ import {
   farmWorkOrderExecutionsCreate,
   farmWorkOrderExecutionsList,
   farmWorkOrdersList,
+  farmerDeviceControlsCreate,
+  farmerPlotsCreate,
+  farmerPlotsList,
+  farmerPlotsUpdate,
   iotDevicesList,
   iotEnvReadingsList,
   iotVideoReplaysList,
@@ -26,6 +30,7 @@ import {
   parkOverviewList,
   qualityPesticideLedgerList,
   superviseWarningsList,
+  systemAuditLogsList,
   systemDictItemsList,
   systemDictTypesList,
   systemExportRecordsList,
@@ -42,6 +47,7 @@ import {
   traceRecallsList,
   traceTimelineList,
 } from './generated'
+import type { FarmerPlot as FarmerPlotBody } from './generated'
 import type {
   Alarm,
   Device,
@@ -248,13 +254,13 @@ export interface LoginAuditRow {
 
 /**
  * 登录审计日志：固定按 `logType=login` 过滤。
- *
- * 生成客户端的 `SystemAuditLogsListData.query` 只声明 page / size（B10 重生成前不含 logType），
- * 这里用裸 `apiGet` 传参，不为单个查询参数重跑 `generate-api`。
  */
 export const fetchLoginAuditLogs = async (): Promise<LoginAuditRow[]> => {
   const rows = await fetchAllPages<Record<string, unknown>>((query) =>
-    apiGet<PageLike<Record<string, unknown>>>('/system/audit-logs', { ...query, logType: 'login' }),
+    callApi<PageLike<Record<string, unknown>>>(
+      systemAuditLogsList({ query: { ...query, logType: 'login' } }),
+      '/system/audit-logs',
+    ),
   )
   return rows.map((row) => ({
     id: String(row.id ?? ''),
@@ -270,13 +276,13 @@ export const fetchLoginAuditLogs = async (): Promise<LoginAuditRow[]> => {
 
 /**
  * 操作审计日志：固定按 `logType=operation` 过滤（登录记录见 `fetchLoginAuditLogs`）。
- *
- * 生成客户端的 `SystemAuditLogsListData.query` 只声明 page / size（B10 重生成前不含 logType），
- * 这里与登录审计一致用裸 `apiGet` 传参，不为单个查询参数重跑 `generate-api`。
  */
 export const fetchOperationLogs = async (): Promise<LogRecord[]> => {
   const rows = await fetchAllPages<Record<string, unknown>>((query) =>
-    apiGet<PageLike<Record<string, unknown>>>('/system/audit-logs', { ...query, logType: 'operation' }),
+    callApi<PageLike<Record<string, unknown>>>(
+      systemAuditLogsList({ query: { ...query, logType: 'operation' } }),
+      '/system/audit-logs',
+    ),
   )
   // AuditLog 只有 name（无 account）：账号列复用操作人姓名
   return rows.map((row) => ({
@@ -582,7 +588,7 @@ export const createLinkageLog = (payload: {
  */
 export const fetchMyFarmerPlots = () =>
   fetchAllPages<FarmerPlot>((query) =>
-    apiGet<PageLike<FarmerPlot>>('/farmer/plots', { page: query.page, size: query.size }),
+    callApi<PageLike<FarmerPlot>>(farmerPlotsList({ query }), '/farmer/plots'),
   )
 
 /** 提交地块申报：ownerId / 待审核 / 提交时间由服务端强制 */
@@ -595,17 +601,25 @@ export const createFarmerPlot = (payload: {
   plantedAt?: string
   expectedHarvest?: string
   polygon?: unknown
-}) => apiPost<FarmerPlot>('/farmer/plots', payload).then((row) => normalizeRow<FarmerPlot>(row))
+}) =>
+  callApi<FarmerPlot>(
+    farmerPlotsCreate({ body: payload as unknown as FarmerPlotBody }),
+    '/farmer/plots',
+  ).then((row) => normalizeRow<FarmerPlot>(row))
 
 /** 重新提交本人被驳回的申报：服务端强制回待审核并清空驳回原因 */
 export const updateFarmerPlot = (id: string, payload: Record<string, unknown>) =>
-  apiPatch<FarmerPlot>(`/farmer/plots/${encodeURIComponent(id)}`, payload).then((row) =>
-    normalizeRow<FarmerPlot>(row),
-  )
+  callApi<FarmerPlot>(
+    farmerPlotsUpdate({
+      path: { id: Number(id) },
+      body: payload as unknown as FarmerPlotBody,
+    }),
+    '/farmer/plots',
+  ).then((row) => normalizeRow<FarmerPlot>(row))
 
 /** 农户启停留痕：服务端校验设备所属地块在本人 plotScope 内 */
 export const createFarmerDeviceControl = (payload: { deviceId: number; action: '启动' | '停止' }) =>
-  apiPost<unknown>('/farmer/device-controls', payload)
+  callApi<unknown>(farmerDeviceControlsCreate({ body: payload }), '/farmer/device-controls')
 
 /** 写一条工单执行记录（GPS 打卡 / 工时与农资用量） */
 export const createWorkOrderExecution = (payload: {

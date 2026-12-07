@@ -533,6 +533,74 @@ export type ApiResultDevice = {
     data?: Device;
 };
 
+export type FarmerPlot = {
+    id?: number;
+    ownerId?: number;
+    plotId?: number;
+    name?: string;
+    crop?: string;
+    variety?: string;
+    area?: number;
+    greenhouse?: string;
+    plantedAt?: string;
+    expectedHarvest?: string;
+    auditStatus?: string;
+    boundaryClosed?: boolean;
+    rejectReason?: string;
+    submittedAt?: string;
+    polygon?: {
+        [key: string]: unknown;
+    };
+    version?: number;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultFarmerPlot = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: FarmerPlot;
+};
+
+export type ControlRequest = {
+    deviceId?: number;
+    action?: string;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultDeviceControlLog = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: DeviceControlLog;
+};
+
+/**
+ * 业务数据
+ */
+export type DeviceControlLog = {
+    id?: number;
+    deviceId?: number;
+    action?: string;
+    result?: string;
+    operator?: string;
+    time?: string;
+};
+
 export type WorkOrder = {
     id?: number;
     woNo?: string;
@@ -662,42 +730,6 @@ export type ApiResultMaterial = {
     data?: Material;
 };
 
-export type FarmerPlot = {
-    id?: number;
-    ownerId?: number;
-    plotId?: number;
-    name?: string;
-    crop?: string;
-    variety?: string;
-    area?: number;
-    greenhouse?: string;
-    plantedAt?: string;
-    expectedHarvest?: string;
-    auditStatus?: string;
-    boundaryClosed?: boolean;
-    rejectReason?: string;
-    submittedAt?: string;
-    polygon?: {
-        [key: string]: unknown;
-    };
-    version?: number;
-};
-
-/**
- * 统一响应
- */
-export type ApiResultFarmerPlot = {
-    /**
-     * 状态码，200 表示成功
-     */
-    code?: number;
-    /**
-     * 提示信息
-     */
-    message?: string;
-    data?: FarmerPlot;
-};
-
 export type LinkageStrategy = {
     id?: number;
     no?: string;
@@ -799,30 +831,6 @@ export type ApiResultEnergyReading = {
      */
     message?: string;
     data?: EnergyReading;
-};
-
-export type DeviceControlLog = {
-    id?: number;
-    deviceId?: number;
-    action?: string;
-    result?: string;
-    operator?: string;
-    time?: string;
-};
-
-/**
- * 统一响应
- */
-export type ApiResultDeviceControlLog = {
-    /**
-     * 状态码，200 表示成功
-     */
-    code?: number;
-    /**
-     * 提示信息
-     */
-    message?: string;
-    data?: DeviceControlLog;
 };
 
 export type RegisterRequest = {
@@ -1301,6 +1309,26 @@ export type PageResultOpenApi = {
      * 总页数
      */
     pages?: number;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultMapStringString = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    /**
+     * 业务数据
+     */
+    data?: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -1843,6 +1871,47 @@ export type PageResultDevice = {
 /**
  * 统一响应
  */
+export type ApiResultPageResultFarmerPlot = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: PageResultFarmerPlot;
+};
+
+/**
+ * 分页结果
+ */
+export type PageResultFarmerPlot = {
+    /**
+     * 当前页记录
+     */
+    records?: Array<FarmerPlot>;
+    /**
+     * 总记录数
+     */
+    total?: number;
+    /**
+     * 当前页码（从 1 开始）
+     */
+    current?: number;
+    /**
+     * 每页大小
+     */
+    size?: number;
+    /**
+     * 总页数
+     */
+    pages?: number;
+};
+
+/**
+ * 统一响应
+ */
 export type ApiResultPageResultWorkOrder = {
     /**
      * 状态码，200 表示成功
@@ -1986,47 +2055,6 @@ export type PageResultMaterial = {
      * 当前页记录
      */
     records?: Array<Material>;
-    /**
-     * 总记录数
-     */
-    total?: number;
-    /**
-     * 当前页码（从 1 开始）
-     */
-    current?: number;
-    /**
-     * 每页大小
-     */
-    size?: number;
-    /**
-     * 总页数
-     */
-    pages?: number;
-};
-
-/**
- * 统一响应
- */
-export type ApiResultPageResultFarmerPlot = {
-    /**
-     * 状态码，200 表示成功
-     */
-    code?: number;
-    /**
-     * 提示信息
-     */
-    message?: string;
-    data?: PageResultFarmerPlot;
-};
-
-/**
- * 分页结果
- */
-export type PageResultFarmerPlot = {
-    /**
-     * 当前页记录
-     */
-    records?: Array<FarmerPlot>;
     /**
      * 总记录数
      */
@@ -2957,6 +2985,57 @@ export type FarmerTraceSubmissionsCreateResponses = {
 };
 
 export type FarmerTraceSubmissionsCreateResponse = FarmerTraceSubmissionsCreateResponses[keyof FarmerTraceSubmissionsCreateResponses];
+
+export type FarmerPlotsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+    };
+    url: '/api/v1/farmer/plots';
+};
+
+export type FarmerPlotsListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultFarmerPlot;
+};
+
+export type FarmerPlotsListResponse = FarmerPlotsListResponses[keyof FarmerPlotsListResponses];
+
+export type FarmerPlotsCreateData = {
+    body: FarmerPlot;
+    path?: never;
+    query?: never;
+    url: '/api/v1/farmer/plots';
+};
+
+export type FarmerPlotsCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultFarmerPlot;
+};
+
+export type FarmerPlotsCreateResponse = FarmerPlotsCreateResponses[keyof FarmerPlotsCreateResponses];
+
+export type FarmerDeviceControlsCreateData = {
+    body: ControlRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/farmer/device-controls';
+};
+
+export type FarmerDeviceControlsCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultDeviceControlLog;
+};
+
+export type FarmerDeviceControlsCreateResponse = FarmerDeviceControlsCreateResponses[keyof FarmerDeviceControlsCreateResponses];
 
 export type FarmWorkOrdersListData = {
     body?: never;
@@ -4481,6 +4560,24 @@ export type IotDevicesUpdateResponses = {
 
 export type IotDevicesUpdateResponse = IotDevicesUpdateResponses[keyof IotDevicesUpdateResponses];
 
+export type FarmerPlotsUpdateData = {
+    body: FarmerPlot;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/farmer/plots/{id}';
+};
+
+export type FarmerPlotsUpdateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultFarmerPlot;
+};
+
+export type FarmerPlotsUpdateResponse = FarmerPlotsUpdateResponses[keyof FarmerPlotsUpdateResponses];
+
 export type FarmWorkOrdersDeleteData = {
     body?: never;
     path: {
@@ -5093,6 +5190,24 @@ export type TraceCodesGetResponses = {
 
 export type TraceCodesGetResponse = TraceCodesGetResponses[keyof TraceCodesGetResponses];
 
+export type SystemOpenApisKeyGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/system/open-apis/{id}/key';
+};
+
+export type SystemOpenApisKeyGetResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultMapStringString;
+};
+
+export type SystemOpenApisKeyGetResponse = SystemOpenApisKeyGetResponses[keyof SystemOpenApisKeyGetResponses];
+
 export type SystemLoginSessionsListData = {
     body?: never;
     path?: never;
@@ -5134,6 +5249,7 @@ export type SystemAuditLogsListData = {
     query?: {
         page?: number;
         size?: number;
+        logType?: string;
     };
     url: '/api/v1/system/audit-logs';
 };

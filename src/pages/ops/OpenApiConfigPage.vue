@@ -6,7 +6,8 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
-import { apiGet } from '@/api/http'
+import { callApi } from '@/api/client'
+import { systemOpenApisKeyGet } from '@/api/generated'
 import { openApis } from '@/api/store'
 import type { OpenApi } from '@/data/types'
 import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
@@ -94,7 +95,10 @@ async function openKey(api: OpenApi) {
   keyValue.value = ''
   keyLoading.value = true
   try {
-    const data = await apiGet<{ key: string }>(`${ENDPOINTS.openApis}/${api.id}/key`)
+    const data = await callApi<{ key: string }>(
+      systemOpenApisKeyGet({ path: { id: Number(api.id) } }),
+      `${ENDPOINTS.openApis}/${api.id}/key`,
+    )
     keyValue.value = data?.key ?? ''
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '访问密钥加载失败')
