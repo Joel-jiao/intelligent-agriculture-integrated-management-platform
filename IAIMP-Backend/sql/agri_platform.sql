@@ -6,7 +6,7 @@
 --   · 统一代理主键   28 列：业务表 id 全部改为 BIGINT UNSIGNED AUTO_INCREMENT；
 --                       业务自然键（account/code/batchNo/reportNo）降级为 UNIQUE。
 --   · 删除冗余列     17 列：展示串双份存储 + 可实时聚合的快照 + singletonFlag 伪列。
---   · 改视图/删表     7 列：monthlyReport 整表改只读视图 vw_monthlyReport。
+--   · 改视图/删表     7 列：monthlyReport 整表改只读视图 vw_monthlyReport（该视图已于 2026-12-07 移除）。
 --   · 改类型          6 列：坐标/用量/周期/阈值由 VARCHAR/INT 改 DECIMAL/DATE。
 --   · 改名            1 列：messages.from（保留字）→ from_account。
 --   · 拆子表          3 列：roles.permissions→role_permissions；
@@ -735,11 +735,11 @@ CREATE TABLE IF NOT EXISTS `schemaMigrations` (
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =====================================================================
--- 十四、统计视图（替代被删除的单例假表与 monthlyReport 表，实时聚合）
+-- 十四、统计视图（仅保留 vw_parkStat，供公开概览使用）
 -- =====================================================================
--- 注意：5 个视图中仅 vw_parkStat 被后端 ParkStatMapper 读取；
--- vw_qualityOverview / vw_irrigationSummary / vw_batchCodeStat / vw_monthlyReport
--- 为预留聚合，暂无接口读取，保留以便后续按需接入。
+-- 说明：质量 / 灌溉 / 赋码 / 月度报表等统计已由前端基于列表接口本地聚合；
+-- 原 4 个预留视图（vw_qualityOverview / vw_irrigationSummary / vw_batchCodeStat /
+-- vw_monthlyReport）于 2026-12-07 移除，如需服务端聚合请重新评估后再加视图与接口。
 
 CREATE OR REPLACE VIEW `vw_parkStat` AS
 SELECT
@@ -747,57 +747,6 @@ SELECT
     (SELECT COUNT(*) FROM `users` WHERE `status`='启用')   AS `farmerCount`,
     (SELECT COUNT(*) FROM `devices`)                       AS `deviceCount`,
     (SELECT COUNT(*) FROM `devices` WHERE `status`='在线') AS `onlineDeviceCount`;
-
-CREATE OR REPLACE VIEW `vw_qualityOverview` AS
-SELECT
-    COUNT(*)                                          AS `inspectedBatches`,
-    SUM(`result`='合格')                              AS `qualified`,
-    SUM(`result`='不合格')                            AS `unqualified`,
-    ROUND(SUM(`result`='合格') / NULLIF(COUNT(*),0) * 100, 2) AS `passRate`,
-    (SELECT COUNT(*) FROM `recalls`)                  AS `recallCount`,
-    (SELECT COUNT(*) FROM `pesticideLedger`)          AS `pesticideChecks`
-FROM `inspections`;
-
-CREATE OR REPLACE VIEW `vw_irrigationSummary` AS
-SELECT
-    COALESCE(SUM(ip.`planned`),0)  AS `todayWater`,
-    COALESCE(SUM(p.`area`),0)      AS `todayArea`
-FROM `irrigationPlots` ip
-LEFT JOIN `plots` p ON p.`id` = ip.`plotId`
-WHERE DATE(ip.`lastRun`) = CURDATE();
-
-CREATE OR REPLACE VIEW `vw_batchCodeStat` AS
-SELECT b.`batchNo`, COUNT(*) AS `qrCount`, COALESCE(SUM(tc.`scans`),0) AS `scans`
-FROM `traceCodes` tc
-JOIN `batches` b ON b.`id` = tc.`batchId`
-GROUP BY b.`id`, b.`batchNo`;
-
-CREATE OR REPLACE VIEW `vw_monthlyReport` AS
-SELECT
-    mm.`month`,
-    COALESCE(er.`water`, 0)   AS `water`,
-    COALESCE(er.`electric`,0) AS `electric`,
-    COALESCE(al.`alarmCount`,0) AS `alarms`,
-    COALESCE(wo.`orderCount`,0) AS `orders`
-FROM (
-    SELECT DATE_FORMAT(`period`,'%Y-%m') AS `month` FROM `energyReadings`
-    UNION
-    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') FROM `alarms`
-    UNION
-    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') FROM `workOrders`
-) mm
-LEFT JOIN (
-    SELECT DATE_FORMAT(`period`,'%Y-%m') m, SUM(`water`) `water`, SUM(`electric`) `electric`
-    FROM `energyReadings` GROUP BY m
-) er ON er.m = mm.`month`
-LEFT JOIN (
-    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') m, COUNT(*) `alarmCount`
-    FROM `alarms` GROUP BY m
-) al ON al.m = mm.`month`
-LEFT JOIN (
-    SELECT DATE_FORMAT(`createdAt`,'%Y-%m') m, COUNT(*) `orderCount`
-    FROM `workOrders` GROUP BY m
-) wo ON wo.m = mm.`month`;
 
 -- =====================================================================
 -- 十五、初始角色 / 权限 / 账号
@@ -814,10 +763,10 @@ INSERT INTO `roles` (`id`, `name`, `code`, `description`) VALUES
 (6, '只读大屏', 'SCREEN', '大屏只读展示，禁止任何写操作');
 
 INSERT INTO `role_permissions` (`role_id`, `permission`) VALUES
-(1, 'dashboard'),(1, 'iot'),(1, 'control'),(1, 'farm'),(1, 'trace'),(1, 'gis'),(1, 'alarm'),(1, 'report'),(1, 'screen'),
+(1, 'iot'),(1, 'control'),(1, 'farm'),(1, 'trace'),(1, 'alarm'),(1, 'report'),(1, 'screen'),
 (2, 'workbench'),(2, 'users'),(2, 'roles'),(2, 'device-access'),(2, 'dict'),(2, 'logs'),(2, 'openapi'),(2, 'files'),
 (3, 'app-home'),(3, 'app-tasks'),(3, 'app-env'),(3, 'app-device'),(3, 'app-trace'),(3, 'app-plot'),(3, 'app-mine'),
-(4, 'sup-overview'),(4, 'sup-quality'),(4, 'sup-trace'),(4, 'sup-pesticide'),(4, 'sup-warning'),(4, 'sup-report'),
+(4, 'sup-overview'),(4, 'sup-trace'),(4, 'sup-pesticide'),(4, 'sup-warning'),(4, 'sup-report'),
 (5, 'h5-trace');
 
 INSERT INTO `users` (`id`, `account`, `password`, `portal`, `name`, `role_id`, `phone`, `plotScope`, `status`, `lastLogin`, `createdAt`) VALUES

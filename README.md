@@ -21,7 +21,7 @@
 | 溯源 H5 `/trace/h5/:code` | 消费者 | 微信扫码免登录查看产地、批次、农事时间线、检测报告 |
 | 业务端总览 `/portals` | 所有人 | 各门户入口导航（免登录） |
 
-规模化数据：**61 个 Vue 页面组件**、**163 个 REST 操作**、**37 张表 + 5 张视图**（`roles` / `role_permissions` / `users` + 业务表 + `idSequences` / `auditLogs` 等基础设施表）。
+规模化数据：**61 个 Vue 页面组件**、**163 个 REST 操作**、**37 张表 + 1 个视图（`vw_parkStat`）**（`roles` / `role_permissions` / `users` + 业务表 + `idSequences` / `auditLogs` 等基础设施表）。
 
 ---
 
@@ -37,7 +37,7 @@
 | 图表 / 地图 | 自绘 SVG 组件（LineChart / BarChart / DonutChart / GisMap），不引入图表库 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC |
 | 持久化 | MyBatis-Plus 3.5.7（实体 / Mapper，分页 + 乐观锁插件） |
-| 数据库 | MySQL 8.0（`utf8mb4`）：37 张表 + 5 张视图 |
+| 数据库 | MySQL 8.0（`utf8mb4`）：37 张表 + 1 个视图（`vw_parkStat`） |
 | 认证 | 手写 HS256 JWT，`Authorization: Bearer <token>`，有效期 12 小时 |
 | 接口文档 | Knife4j 4.5 / OpenAPI 3；前端客户端由 Hey API 生成 |
 
@@ -63,7 +63,7 @@
 └───────────────────────────┬────────────────────────────────────┘
                             │ JDBC
                   ┌────────────────────────────┐
-                  │  MySQL 8 · agri_platform   │   37 张表 + 5 张视图
+                  │  MySQL 8 · agri_platform   │   37 张表 + 1 个视图（`vw_parkStat`）
                   └────────────────────────────┘
 ```
 
@@ -88,7 +88,7 @@ intelligent-agriculture-integrated-management-platform/
 │   ├── utils/format.ts 格式化与 CSV 导出
 │   └── assets/theme.css 设计系统（CSS 变量 + 明暗主题）
 ├── IAIMP-Backend/
-│   ├── sql/            agri_platform.sql（37 表 + 5 视图 + 初始账号）/ agri_platform_演示数据.sql
+│   ├── sql/            agri_platform.sql（37 表 + 1 视图 + 初始账号）/ agri_platform_演示数据.sql
 │   ├── src/main/java/com/joel/iaimpbackend/
 │   │   ├── account/    登录、注册、改密（查 users / roles）
 │   │   ├── api/        各领域控制器（地块/工单/溯源/控制/系统/概览…）
@@ -120,7 +120,7 @@ intelligent-agriculture-integrated-management-platform/
 ```bash
 cd IAIMP-Backend
 
-# 1) 建库 + 37 张表 + 5 张视图 + 初始角色/账号（密码统一 12345678）
+# 1) 建库 + 37 张表 + 1 个视图（`vw_parkStat`）+ 初始角色/账号（密码统一 12345678）
 mysql --default-character-set=utf8mb4 -u root -p < "sql/agri_platform.sql"
 
 # 2) 可选：导入业务演示数据（地块/工单/设备/批次/溯源码等）
@@ -300,7 +300,7 @@ cp .env.example .env      # 填入 AUTH_SECRET（>= 32 字符）与 DB_PASSWORD
 docker compose up -d --build
 ```
 
-- **首次账号**：MySQL initdb 执行 `IAIMP-Backend/sql/agri_platform.sql`（37 表 + 5 视图 + 初始角色/账号），
+- **首次账号**：MySQL initdb 执行 `IAIMP-Backend/sql/agri_platform.sql`（37 表 + 1 视图 + 初始角色/账号），
   可直接用 `admin` / `ops` / `sup01` / `wangq` / `guest` / `screen` 登录，密码统一 `12345678`。
   业务演示数据不随容器自动导入，需要时手动执行：
   `docker compose exec -T mysql mysql -uroot -p"$DB_PASSWORD" agri_platform < IAIMP-Backend/sql/agri_platform_演示数据.sql`。
@@ -370,7 +370,7 @@ server {
 
 **当前状态（2026-12-04）**
 
-- 后端已整体迁移到 MyBatis-Plus + 统一响应 + `users` / `roles` / `role_permissions` 权限模型，37 表 + 5 视图全部有接口
+- 后端已整体迁移到 MyBatis-Plus + 统一响应 + `users` / `roles` / `role_permissions` 权限模型，37 张表均有接口；仅保留 `vw_parkStat` 视图供公开概览使用
 - 自然键服务端发号（`NaturalKeyGenerator`）、状态机、乐观锁 409、召回级联、赋码两道闸均已落地
 - Knife4j 文档与 Hey API 客户端生成可用；纯逻辑单测 + 真实 MySQL 集成测试全绿（`./mvnw test`）
 

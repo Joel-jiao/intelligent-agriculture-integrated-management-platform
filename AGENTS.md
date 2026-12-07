@@ -51,7 +51,7 @@
 | --- | --- |
 | 前端 | Vue 3.5（`<script setup>`）、TypeScript 6、Vite 8、Vue Router 4、Ant Design Vue 4、dayjs；Hey API 生成接口客户端 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC、MyBatis-Plus 3.5.7、Knife4j 4.5 |
-| 数据库 | MySQL 8.0（库 `agri_platform`，**37 张表 + 5 张视图**，utf8mb4） |
+| 数据库 | MySQL 8.0（库 `agri_platform`，**37 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
 | 鉴权 | 手写 HS256 JWT（`exp` 为**毫秒**），`Authorization: Bearer <token>` |
 
 ---
@@ -94,7 +94,7 @@ docker compose up -d --build                 # 前端 nginx + 后端 + MySQL 一
 ### 数据库
 
 ```bash
-# 唯一建表脚本：agri_platform.sql（37 表 + 5 视图 + 初始角色/权限/账号，密码 12345678）
+# 唯一建表脚本：agri_platform.sql（37 表 + 1 视图 + 初始角色/权限/账号，密码 12345678）
 mysql --default-character-set=utf8mb4 -u root -p < "IAIMP-Backend/sql/agri_platform.sql"
 # 可选：业务演示数据（地块/工单/设备/批次等），生产不要执行
 mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/sql/agri_platform_演示数据.sql"
@@ -139,7 +139,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 ├── Dockerfile / docker-compose.yml
 └── IAIMP-Backend/
     ├── Dockerfile
-    ├── sql/                   # agri_platform.sql（37 表 + 5 视图 + 初始账号）
+    ├── sql/                   # agri_platform.sql（37 表 + 1 视图 + 初始账号）
     │                          # agri_platform_演示数据.sql（可选业务演示数据）
     └── src/main/java/com/joel/iaimpbackend/
         ├── account/           # 登录、注册、改密（查 users / roles）
@@ -178,6 +178,9 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 
 - 账号存 **`users`** 表：`portal`（admin/ops/sup/app）+ `account` 唯一定位，`role_id` 关联 `roles`，密码为 BCrypt。
 - **模块权限的唯一数据源是 `role_permissions` 表**（`role_id` + `module`），不再读 `roles.permissions` JSON。
+  **每个权限键必须被 `PermissionCatalog` 至少一条规则引用**（否则「勾选后接口不生效」），
+  前后端清单（`Permissions.ALL` ↔ `permissionModules.ts`）需同步；`dashboard` / `gis` 等纯聚合页面不设键，
+  页面门禁映射到其真实数据接口的模块（如 `/sup/quality` → `sup-pesticide`）。
 - 令牌存 `localStorage.agri_platform_token`；会话存 `localStorage.agri_platform_sessions`。
 - **JWT 的 `exp` 是毫秒时间戳**（`JwtService` 手写 HS256）。**不要替换成标准 JWT 库**——标准库 `exp` 为秒，会让前端判断立刻失效。
 - `hasSession` = 有 token **且** 有 session；`useAuth` 模块加载时会清理「过期令牌 / 无 token 残留 session」两类脏数据。
@@ -214,7 +217,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   密码错误（`action=密码错误`）与账号不存在（`action=登录失败（账号不存在）`，`accountId` 为空、`name` 记尝试的账号）都会落库；
   锁定（429）在查库前抛出，**不**写审计。`GET /api/v1/system/audit-logs` 支持可选 `logType=login|operation`
   （不传返回全量，非法值 400）；前端「登录日志」页固定传 `login`、「操作审计」页固定传 `operation`
-  （均裸 `apiGet`，生成类型暂不含该参数）。
+  （均走生成函数 `systemAuditLogsList`，固定传 `logType`）。
   `loginSessions` 表**无写入方、无页面消费**，属历史遗留。
 
 ### 4.4 主键与状态
@@ -294,6 +297,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 **前端**
 
 1. `npm run generate-api` 重新生成客户端（后端需已启动）。
+   生成客户端已覆盖农户自助（`/farmer/plots`、`/farmer/device-controls`）、审计日志 `logType`、
+   开放接口密钥（`/system/open-apis/{id}/key`）；这些路径不要再写裸 `apiGet` / `apiPost`。
 2. 页面直接调用生成函数，或按 4.2 扩展 store + loaders。
 
 ### 5.3 前端适配新接口（当前阶段任务）
@@ -334,7 +339,7 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 
 ## 7. 数据库
 
-- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**37 张表 + 5 张视图**。
+- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**37 张表 + 1 个视图（`vw_parkStat`）**。
 - 初始数据在 `agri_platform.sql` 末尾：`roles`、`role_permissions`、`users`（BCrypt，密码 `12345678`）。
 - 演示数据在 `agri_platform_演示数据.sql`：按外键依赖顺序插入，`INSERT IGNORE` 幂等，结尾回写 `idSequences` 防撞号；
   **生产不要执行**。

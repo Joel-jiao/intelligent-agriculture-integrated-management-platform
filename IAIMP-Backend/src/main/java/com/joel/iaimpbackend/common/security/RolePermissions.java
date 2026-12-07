@@ -30,15 +30,15 @@ public class RolePermissions {
     /** 代码内置兜底表：与 roles / role_permissions 初始数据保持一致 */
     private static final Map<String, Set<String>> DEFAULTS = Map.of(
             "ADMIN", Set.of(
-                    Permissions.DASHBOARD, Permissions.IOT, Permissions.CONTROL, Permissions.FARM,
-                    Permissions.TRACE, Permissions.GIS, Permissions.ALARM, Permissions.REPORT,
+                    Permissions.IOT, Permissions.CONTROL, Permissions.FARM,
+                    Permissions.TRACE, Permissions.ALARM, Permissions.REPORT,
                     Permissions.SCREEN),
             "OPS", Set.of(
                     Permissions.WORKBENCH, Permissions.USERS, Permissions.ROLES,
-                    Permissions.DEVICE_ACCESS, Permissions.DICT, Permissions.LOGS, Permissions.BACKUP,
+                    Permissions.DEVICE_ACCESS, Permissions.DICT, Permissions.LOGS,
                     Permissions.OPENAPI, Permissions.FILES),
             "SUPERVISE", Set.of(
-                    Permissions.SUP_OVERVIEW, Permissions.SUP_QUALITY, Permissions.SUP_TRACE,
+                    Permissions.SUP_OVERVIEW, Permissions.SUP_TRACE,
                     Permissions.SUP_PESTICIDE, Permissions.SUP_WARNING, Permissions.SUP_REPORT),
             "FARMER", Set.of(
                     Permissions.APP_HOME, Permissions.APP_TASKS, Permissions.APP_ENV,

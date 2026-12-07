@@ -1,8 +1,10 @@
 /**
  * 权限模块清单（前端唯一来源）。
  *
- * 后端没有 `GET /system/permissions` 控制器，这里按 `Permissions.java` 的 33 个
+ * 后端没有 `GET /system/permissions` 控制器，这里按 `Permissions.java` 的 28 个
  * 模块键维护分组与中文标签；真正的鉴权仍以后端 `role_permissions` 为准。
+ * 约束：清单中的每个键必须被 `PermissionCatalog` 的至少一条规则引用，否则就是
+ * 「勾选后接口不生效」的死键，不要加入。
  */
 export interface PermissionModuleItem {
   /** 模块键，必须与后端 Permissions.ALL 一致 */
@@ -13,12 +15,10 @@ export interface PermissionModuleItem {
 
 export const PERMISSION_MODULES: PermissionModuleItem[] = [
   // 管理员端
-  { key: 'dashboard', label: '综合数据看板', group: '管理员端' },
   { key: 'iot', label: '物联网监测', group: '管理员端' },
   { key: 'control', label: '远程控制', group: '管理员端' },
   { key: 'farm', label: '农场管理', group: '管理员端' },
   { key: 'trace', label: '溯源管理', group: '管理员端' },
-  { key: 'gis', label: 'GIS 地图', group: '管理员端' },
   { key: 'alarm', label: '告警处理', group: '管理员端' },
   { key: 'report', label: '报表导出', group: '管理员端' },
   { key: 'screen', label: '指挥大屏', group: '管理员端' },
@@ -27,17 +27,14 @@ export const PERMISSION_MODULES: PermissionModuleItem[] = [
   { key: 'workbench', label: '运维工作台', group: '运维端' },
   { key: 'users', label: '用户管理', group: '运维端' },
   { key: 'roles', label: '角色权限', group: '运维端' },
-  { key: 'tenants', label: '租户管理', group: '运维端' },
   { key: 'device-access', label: '设备接入', group: '运维端' },
   { key: 'dict', label: '数据字典', group: '运维端' },
   { key: 'logs', label: '日志审计', group: '运维端' },
-  { key: 'backup', label: '数据备份', group: '运维端' },
   { key: 'openapi', label: '开放接口', group: '运维端' },
   { key: 'files', label: '文件存储', group: '运维端' },
 
   // 监管端
   { key: 'sup-overview', label: '监管总览', group: '监管端' },
-  { key: 'sup-quality', label: '质量安全', group: '监管端' },
   { key: 'sup-trace', label: '溯源查询', group: '监管端' },
   { key: 'sup-pesticide', label: '农药台账', group: '监管端' },
   { key: 'sup-warning', label: '监管预警', group: '监管端' },

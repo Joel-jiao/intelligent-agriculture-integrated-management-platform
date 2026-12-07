@@ -15,13 +15,11 @@ interface ModuleRule {
 
 /** 未列出的路径返回 null，表示「不按模块限制」（如个人中心、登录页、门户选择页） */
 const RULES: ModuleRule[] = [
-  // 管理员端
-  { prefix: '/dashboard', module: 'dashboard' },
+  // 管理员端（看板与 GIS 聚合多模块数据，不做页面级模块限制，数据接口各自鉴权）
   { prefix: '/iot', module: 'iot' },
   { prefix: '/control', module: 'control' },
   { prefix: '/farm', module: 'farm' },
   { prefix: '/trace', module: 'trace' },
-  { prefix: '/gis', module: 'gis' },
   { prefix: '/alarms', module: 'alarm' },
   { prefix: '/reports', module: 'report' },
   { prefix: '/screen', module: 'screen' },
@@ -40,7 +38,7 @@ const RULES: ModuleRule[] = [
 
   // 监管端
   { prefix: '/sup/overview', module: 'sup-overview' },
-  { prefix: '/sup/quality', module: 'sup-quality' },
+  { prefix: '/sup/quality', module: 'sup-pesticide' },
   { prefix: '/sup/trace', module: 'sup-trace' },
   { prefix: '/sup/pesticide', module: 'sup-pesticide' },
   { prefix: '/sup/warnings', module: 'sup-warning' },

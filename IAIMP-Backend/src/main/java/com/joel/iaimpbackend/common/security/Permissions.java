@@ -11,12 +11,10 @@ import java.util.Set;
  */
 public final class Permissions {
 
-    public static final String DASHBOARD = "dashboard";
     public static final String IOT = "iot";
     public static final String CONTROL = "control";
     public static final String FARM = "farm";
     public static final String TRACE = "trace";
-    public static final String GIS = "gis";
     public static final String ALARM = "alarm";
     public static final String REPORT = "report";
     public static final String SCREEN = "screen";
@@ -24,16 +22,13 @@ public final class Permissions {
     public static final String WORKBENCH = "workbench";
     public static final String USERS = "users";
     public static final String ROLES = "roles";
-    public static final String TENANTS = "tenants";
     public static final String DEVICE_ACCESS = "device-access";
     public static final String DICT = "dict";
     public static final String LOGS = "logs";
-    public static final String BACKUP = "backup";
     public static final String OPENAPI = "openapi";
     public static final String FILES = "files";
 
     public static final String SUP_OVERVIEW = "sup-overview";
-    public static final String SUP_QUALITY = "sup-quality";
     public static final String SUP_TRACE = "sup-trace";
     public static final String SUP_PESTICIDE = "sup-pesticide";
     public static final String SUP_WARNING = "sup-warning";
@@ -51,9 +46,9 @@ public final class Permissions {
 
     /** 全部合法模块键，用于启动自检（防止拼写错误导致权限永不命中）。 */
     public static final Set<String> ALL = Set.of(
-            DASHBOARD, IOT, CONTROL, FARM, TRACE, GIS, ALARM, REPORT, SCREEN,
-            WORKBENCH, USERS, ROLES, TENANTS, DEVICE_ACCESS, DICT, LOGS, BACKUP, OPENAPI, FILES,
-            SUP_OVERVIEW, SUP_QUALITY, SUP_TRACE, SUP_PESTICIDE, SUP_WARNING, SUP_REPORT,
+            IOT, CONTROL, FARM, TRACE, ALARM, REPORT, SCREEN,
+            WORKBENCH, USERS, ROLES, DEVICE_ACCESS, DICT, LOGS, OPENAPI, FILES,
+            SUP_OVERVIEW, SUP_TRACE, SUP_PESTICIDE, SUP_WARNING, SUP_REPORT,
             APP_HOME, APP_TASKS, APP_ENV, APP_DEVICE, APP_TRACE, APP_PLOT, APP_MINE,
             H5_TRACE);
 
