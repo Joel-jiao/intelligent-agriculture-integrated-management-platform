@@ -187,6 +187,10 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   公开接口带有效 token 时也会写入 `CurrentUser`，便于按身份做数据隔离。
 - **扫码限流**：`GET /trace/codes/{code}` 按 `IP + code` 计数（`app.trace.rate-limit.*`，默认 60 次 / 60 秒），
   超限 **429**；计数在单实例内存（重启清零、多实例不共享），生产应仅经 nginx 暴露以获取真实 IP。
+- **开放接口 `X-API-Key`**：仅当 `openApis` 登记行**启用**且「方法 + 路径」精确匹配时放行（登记行即授权，
+  该分支**跳过 `PermissionCatalog`**，`portal=openapi` 不受农户数据范围影响）；密钥由服务端 `SecureRandom` 生成，
+  列表 / 详情返回 `******`，真值仅 `GET /system/open-apis/{id}/key`；**无自助轮换 / 无过期 / 明文存库**，
+  演示行 `/open/weather`、`/open/soil` 无对应处理器。
 - 接口侧由 `PermissionCatalog` 判定「(方法, 路径前缀) → 允许模块集合」，**any-of 语义**；**未登记 = 默认 403**（日志 WARN）。
   → **新增接口必须登记规则**，否则前端调用会被拦。
 - 数据隔离：`DataScopeService` 依据 `users.plotScope`（`P-01` / `P-02、P-06` / `全部地块`），只对 `portal == app` 生效；

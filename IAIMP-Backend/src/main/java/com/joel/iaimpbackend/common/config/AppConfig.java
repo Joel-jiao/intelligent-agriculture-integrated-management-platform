@@ -6,6 +6,7 @@ import com.joel.iaimpbackend.common.security.PermissionCatalog;
 import com.joel.iaimpbackend.common.security.RolePermissions;
 import com.joel.iaimpbackend.common.security.TokenRevocationService;
 import com.joel.iaimpbackend.mapper.AuditLogMapper;
+import com.joel.iaimpbackend.mapper.OpenApiMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -69,8 +70,9 @@ public class AppConfig {
                                            PermissionCatalog permissionCatalog,
                                            RolePermissions rolePermissions,
                                            TokenRevocationService tokenRevocationService,
-                                           AuditLogMapper auditLogMapper) {
+                                           AuditLogMapper auditLogMapper,
+                                           OpenApiMapper openApiMapper) {
         return new AuthInterceptor(jwtService, permissionCatalog, rolePermissions,
-                tokenRevocationService, auditLogMapper);
+                tokenRevocationService, auditLogMapper, openApiMapper);
     }
 }

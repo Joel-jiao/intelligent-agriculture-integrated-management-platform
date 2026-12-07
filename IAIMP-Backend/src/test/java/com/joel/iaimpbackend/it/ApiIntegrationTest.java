@@ -555,6 +555,78 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void openApiKeyAuthenticatesOnlyRegisteredEndpoint() throws Exception {
+        String token = login("ops", "ops");
+        MvcResult created = mockMvc.perform(withToken(post("/api/v1/system/open-apis")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"B6验证接口\",\"path\":\"/api/v1/farm/plots\","
+                                + "\"method\":\"GET\",\"target\":\"B6测试\",\"enabled\":true,"
+                                + "\"key\":\"client-supplied-key\"}"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.key").value(org.hamcrest.Matchers.startsWith("ak_")))
+                .andReturn();
+        JsonNode api = json(created).path("data");
+        long id = api.path("id").asLong();
+        String key = api.path("key").asText();
+        assertThat(key).isNotEqualTo("client-supplied-key");
+        try {
+            // 列表与详情返回掩码，专用的密钥接口返回真实值
+            MvcResult listed = mockMvc.perform(withToken(
+                            get("/api/v1/system/open-apis?page=1&size=100"), token))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String listedKey = null;
+            for (JsonNode node : json(listed).path("data").path("records")) {
+                if (node.path("id").asLong() == id) {
+                    listedKey = node.path("key").asText();
+                }
+            }
+            assertThat(listedKey).isEqualTo("******");
+            mockMvc.perform(withToken(get("/api/v1/system/open-apis/" + id), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.key").value("******"));
+            mockMvc.perform(withToken(get("/api/v1/system/open-apis/" + id + "/key"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.key").value(key));
+
+            // 合法 Key（无 JWT）访问已登记的方法与路径
+            mockMvc.perform(get("/api/v1/farm/plots").header("X-API-Key", key))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(200));
+            // 无 Key / 错 Key
+            mockMvc.perform(get("/api/v1/farm/plots"))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(get("/api/v1/farm/plots").header("X-API-Key", "ak_wrong"))
+                    .andExpect(status().isUnauthorized());
+            // 方法不符 / 路径不符
+            mockMvc.perform(post("/api/v1/farm/plots").header("X-API-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(plotBody("B6-非法调用")))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(get("/api/v1/farm/materials").header("X-API-Key", key))
+                    .andExpect(status().isUnauthorized());
+
+            // 请求体里的 key 不生效（服务端维护密钥）
+            mockMvc.perform(withToken(patch("/api/v1/system/open-apis/" + id)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"B6验证接口2\",\"key\":\"client-supplied-key-2\"}"), token))
+                    .andExpect(status().isOk());
+            mockMvc.perform(get("/api/v1/farm/plots").header("X-API-Key", key))
+                    .andExpect(status().isOk());
+
+            // 停用后 Key 立即失效
+            mockMvc.perform(withToken(patch("/api/v1/system/open-apis/" + id)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":false}"), token))
+                    .andExpect(status().isOk());
+            mockMvc.perform(get("/api/v1/farm/plots").header("X-API-Key", key))
+                    .andExpect(status().isUnauthorized());
+        } finally {
+            jdbc.update("DELETE FROM openApis WHERE id = ?", id);
+        }
+    }
+
+    @Test
     void foreignKeyViolationIsMappedToBadRequest() throws Exception {
         String token = login("admin", "admin");
         mockMvc.perform(withToken(post("/api/v1/trace/batches")

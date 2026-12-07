@@ -1,7 +1,10 @@
 package com.joel.iaimpbackend.common.security;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.joel.iaimpbackend.entity.AuditLog;
+import com.joel.iaimpbackend.entity.OpenApi;
 import com.joel.iaimpbackend.mapper.AuditLogMapper;
+import com.joel.iaimpbackend.mapper.OpenApiMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -59,18 +62,21 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final RolePermissions rolePermissions;
     private final TokenRevocationService tokenRevocationService;
     private final AuditLogMapper auditLogMapper;
+    private final OpenApiMapper openApiMapper;
     private final AntPathMatcher matcher = new AntPathMatcher();
 
     public AuthInterceptor(JwtService jwtService,
                            PermissionCatalog permissionCatalog,
                            RolePermissions rolePermissions,
                            TokenRevocationService tokenRevocationService,
-                           AuditLogMapper auditLogMapper) {
+                           AuditLogMapper auditLogMapper,
+                           OpenApiMapper openApiMapper) {
         this.jwtService = jwtService;
         this.permissionCatalog = permissionCatalog;
         this.rolePermissions = rolePermissions;
         this.tokenRevocationService = tokenRevocationService;
         this.auditLogMapper = auditLogMapper;
+        this.openApiMapper = openApiMapper;
     }
 
     @Override
@@ -93,6 +99,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         if (payload == null) {
+            // 无 JWT 时尝试 X-API-Key：仅放行「已登记且启用」的 method + path（登记行即授权）
+            if (authenticateByApiKey(request)) {
+                return true;
+            }
             reject(response, HttpServletResponse.SC_UNAUTHORIZED, "未登录或登录已过期");
             return false;
         }
@@ -188,8 +198,47 @@ public class AuthInterceptor implements HandlerInterceptor {
         return remote == null ? "" : remote;
     }
 
-    private Map<String, Object> verify(HttpServletRequest request) {
-        String auth = request.getHeader("Authorization");
+    /**
+     * X-API-Key 鉴权：仅当登记行启用、方法相等、路径精确匹配时放行。
+     * 登记行本身就是授权，因此该分支跳过模块权限（见 AGENTS §4.3）。
+     */
+    private boolean authenticateByApiKey(HttpServletRequest request) {
+        String key = request.getHeader("X-API-Key");
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        OpenApi api = openApiMapper.selectOne(new LambdaQueryWrapper<OpenApi>()
+                .eq(OpenApi::getKey, key.trim())
+                .last("LIMIT 1"));
+        if (api == null || !Boolean.TRUE.equals(api.getEnabled())) {
+            return false;
+        }
+        if (api.getMethod() == null || !api.getMethod().equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        if (!normalizeRegisteredPath(api.getPath()).equals(request.getRequestURI())) {
+            return false;
+        }
+        CurrentUser.set(new CurrentUser.User("openapi", api.getNo(), api.getName(), "开放接口", "OPENAPI"));
+        return true;
+    }
+
+    /** 登记路径缺少 /api/v1 前缀时自动补齐（兼容早期演示数据 /open/weather） */
+    private static String normalizeRegisteredPath(String path) {
+        if (path == null || path.isBlank()) {
+            return "";
+        }
+        String normalized = path.trim();
+        if (!normalized.startsWith("/")) {
+            normalized = "/" + normalized;
+        }
+        if (!normalized.startsWith("/api/v1/")) {
+            normalized = "/api/v1" + normalized;
+        }
+        return normalized;
+    }
+
+    private Map<String, Object> verify(HttpServletRequest request) {        String auth = request.getHeader("Authorization");
         String token = (auth != null && auth.startsWith("Bearer ")) ? auth.substring(7) : "";
         if (token.isBlank()) {
             return null;

@@ -6,6 +6,7 @@ import AppModal from '@/components/ui/AppModal.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
 import { ENDPOINTS } from '@/api/endpoints'
+import { apiGet } from '@/api/http'
 import { openApis } from '@/api/store'
 import type { OpenApi } from '@/data/types'
 import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
@@ -46,7 +47,7 @@ async function toggleApi(api: OpenApi) {
 }
 
 const editOpen = ref(false)
-const editForm = reactive({ name: '', path: '', target: '', key: '' })
+const editForm = reactive({ name: '', path: '', target: '' })
 const editId = ref<string | null>(null)
 
 function openEdit(api: OpenApi) {
@@ -54,7 +55,6 @@ function openEdit(api: OpenApi) {
   editForm.name = api.name
   editForm.path = api.path
   editForm.target = api.target
-  editForm.key = api.key
   editOpen.value = true
 }
 
@@ -71,8 +71,7 @@ async function saveEdit() {
     target: editForm.target.trim(),
     updatedAt: nowDateTime(),
   }
-  // 密钥由后端维护：留空表示不修改，避免把后端下发的密钥覆盖成空串
-  if (editForm.key.trim()) patch.key = editForm.key.trim()
+  // 密钥由服务端生成与维护，本接口不接收密钥修改
   const ok = await patchRow(ENDPOINTS.openApis, id, patch, [rows.value, openApis], {
     success: `接口「${patch.name}」配置已更新`,
   })
@@ -81,6 +80,8 @@ async function saveEdit() {
 }
 
 const keyTarget = ref<OpenApi | null>(null)
+const keyValue = ref('')
+const keyLoading = ref(false)
 const keyOpen = computed({
   get: () => keyTarget.value !== null,
   set: (value: boolean) => {
@@ -88,8 +89,18 @@ const keyOpen = computed({
   },
 })
 
-function openKey(api: OpenApi) {
+async function openKey(api: OpenApi) {
   keyTarget.value = api
+  keyValue.value = ''
+  keyLoading.value = true
+  try {
+    const data = await apiGet<{ key: string }>(`${ENDPOINTS.openApis}/${api.id}/key`)
+    keyValue.value = data?.key ?? ''
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '访问密钥加载失败')
+  } finally {
+    keyLoading.value = false
+  }
 }
 
 const addOpen = ref(false)
@@ -123,7 +134,7 @@ async function createApi() {
   }
   const local: OpenApi = { id: '', key: '', ...payload }
   const saved = await createRow<OpenApi>(ENDPOINTS.openApis, payload, [rows.value, openApis], {
-    success: `接口「${payload.name}」已创建，默认处于启用状态`,
+    success: `接口「${payload.name}」已创建，请在「密钥」中复制访问密钥`,
     local,
     position: 'append',
   })
@@ -158,7 +169,7 @@ function exportApis() {
 
 <template>
   <div>
-    <PageHeader eyebrow="OPEN API" title="第三方接口管理" description="维护对外接口的启用状态、对接目标与访问密钥，所有调用均需签名校验">
+    <PageHeader eyebrow="OPEN API" title="第三方接口管理" description="维护对外接口的启用状态与对接目标；启用后可携带 X-API-Key 按登记的方法与路径调用">
       <template #actions>
         <button class="btn" type="button" @click="exportApis">导出配置</button>
         <button class="btn btn--primary" type="button" @click="openAdd">新增接口</button>
@@ -245,13 +256,9 @@ function exportApis() {
           <span class="field__label">对接目标</span>
           <input v-model="editForm.target" class="input" />
         </label>
-        <label class="field">
-          <span class="field__label">访问密钥</span>
-          <input v-model="editForm.key" class="input num" />
-        </label>
       </div>
       <div class="notice notice--brand" style="margin-top: 14px">
-        <span>密钥变更后旧密钥将在 5 分钟内失效，请提前通知对接方完成替换。</span>
+        <span>访问密钥由服务端生成与维护，不在此修改；调用方需在「密钥」弹窗中查看。</span>
       </div>
       <template #footer>
         <button class="btn" type="button" @click="editOpen = false">取消</button>
@@ -261,7 +268,7 @@ function exportApis() {
 
     <AppModal v-model="keyOpen" title="查看访问密钥">
       <div class="notice notice--brand">
-        <span>访问密钥由平台后端维护，用于对接方签名校验；如需轮换请联系系统管理员。</span>
+        <span>访问密钥由平台生成，暂不支持自助轮换；如怀疑泄露，请删除该接口后重新创建。</span>
       </div>
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>接口名称</span><b>{{ keyTarget?.name }}</b></div>
@@ -271,8 +278,8 @@ function exportApis() {
       <div class="field" style="margin-top: 14px">
         <span class="field__label">当前密钥</span>
         <div class="row">
-          <input class="input num" :value="keyTarget?.key || '—'" readonly />
-          <button class="btn btn--sm" type="button" @click="copyText(keyTarget?.key ?? '', '访问密钥')">复制密钥</button>
+          <input class="input num" :value="keyLoading ? '加载中…' : keyValue || '—'" readonly />
+          <button class="btn btn--sm" type="button" :disabled="!keyValue" @click="copyText(keyValue, '访问密钥')">复制密钥</button>
         </div>
       </div>
       <template #footer>
@@ -304,7 +311,7 @@ function exportApis() {
         </label>
       </div>
       <div class="notice notice--brand" style="margin-top: 14px">
-        <span>创建后系统自动生成访问密钥，默认启用并按 IP 白名单限制调用来源。</span>
+        <span>创建后由平台自动生成访问密钥并默认启用；路径需填写真实业务接口（如 /api/v1/farm/plots）。</span>
       </div>
       <template #footer>
         <button class="btn" type="button" @click="addOpen = false">取消</button>
