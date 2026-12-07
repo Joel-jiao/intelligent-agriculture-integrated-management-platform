@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -411,6 +412,149 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void traceTimelineAutoWrittenOnAssignInspectionAndRecall() throws Exception {
+        String token = login("admin", "admin");
+        long plotId = createPlot(token, "时间线自动写入地块").path("id").asLong();
+        JsonNode batch = createBatch(token, plotId);
+        long batchId = batch.path("id").asLong();
+        String batchNo = batch.path("batchNo").asText();
+        try {
+            // 赋码：自动写一条「已赋码」
+            mockMvc.perform(withToken(post("/api/v1/trace/codes/assign")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"count\":2}"), token))
+                    .andExpect(status().isOk());
+            assertThat(timelineCount(batchId, "已赋码")).isEqualTo(1);
+            assertThat(timelineDesc(batchId, "已赋码")).contains("2");
+
+            // 再次赋码：节点不重复，累计数更新为 3
+            mockMvc.perform(withToken(post("/api/v1/trace/codes/assign")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"count\":1}"), token))
+                    .andExpect(status().isOk());
+            assertThat(timelineCount(batchId, "已赋码")).isEqualTo(1);
+            assertThat(timelineDesc(batchId, "已赋码")).contains("3");
+
+            // 检测报告：每份报告一条「质量检测」节点
+            MvcResult inspection = mockMvc.perform(withToken(post("/api/v1/trace/inspections")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"crop\":\"番茄\",\"agency\":\"区检测中心\","
+                                    + "\"pesticide\":\"合格\",\"heavyMetal\":\"合格\",\"result\":\"合格\","
+                                    + "\"file\":\"rpt.pdf\"}"), token))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String reportNo = json(inspection).path("data").path("reportNo").asText();
+            assertThat(timelineCount(batchId, "质量检测")).isEqualTo(1);
+            assertThat(timelineDesc(batchId, "质量检测")).contains(reportNo).contains("合格").contains("区检测中心");
+
+            // 召回两次：时间线「已召回」仍只有一条
+            mockMvc.perform(withToken(post("/api/v1/trace/recalls")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"crop\":\"番茄\",\"reason\":\"农残超标\","
+                                    + "\"level\":\"一级\",\"status\":\"通知中\",\"affected\":3}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.no").value(org.hamcrest.Matchers.startsWith("RC-")));
+            mockMvc.perform(withToken(post("/api/v1/trace/recalls")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"crop\":\"番茄\",\"reason\":\"复检异常\","
+                                    + "\"level\":\"二级\",\"status\":\"通知中\",\"affected\":3}"), token))
+                    .andExpect(status().isOk());
+            assertThat(timelineCount(batchId, "已召回")).isEqualTo(1);
+            assertThat(timelineDesc(batchId, "已召回")).contains("农残超标");
+
+            // 公开扫码：三类节点齐全，按 date,id 升序
+            mockMvc.perform(get("/api/v1/trace/codes/" + batchNo + "-0001"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.timeline.length()").value(3))
+                    .andExpect(jsonPath("$.data.timeline[0].title").value("已赋码"))
+                    .andExpect(jsonPath("$.data.timeline[1].title").value("质量检测"))
+                    .andExpect(jsonPath("$.data.timeline[2].title").value("已召回"));
+        } finally {
+            // 级联清理：批次删除会带走 traceCodes / inspections / recalls / traceTimeline
+            jdbc.update("DELETE FROM batches WHERE id = ?", batchId);
+            jdbc.update("DELETE FROM plots WHERE id = ?", plotId);
+        }
+    }
+
+    @Test
+    void alarmCreatesMessagesAndStatusChangesWriteNewOnes() throws Exception {
+        String token = login("admin", "admin");
+        long baseline = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM messages", Long.class);
+        long plotId = createPlot(token, "告警消息地块").path("id").asLong();
+        long alarmId = 0;
+        try {
+            MvcResult created = mockMvc.perform(withToken(post("/api/v1/alarm/alarms")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"level\":\"重要\",\"title\":\"集成测试温度超限\",\"source\":\"环境监测\","
+                                    + "\"plotId\":" + plotId + ",\"status\":\"待确认\","
+                                    + "\"valueNum\":35.2,\"thresholdNum\":32}"), token))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            JsonNode alarm = json(created).path("data");
+            alarmId = alarm.path("id").asLong();
+            assertThat(alarm.path("no").asText()).startsWith("ALM-");
+
+            // 创建告警：自动写 1 条未读消息
+            assertThat(messageCountAfter(baseline)).isEqualTo(1);
+            Map<String, Object> first = firstMessageAfter(baseline);
+            assertThat(first.get("from_account")).isEqualTo("admin");
+            assertThat(first.get("read")).isEqualTo(false);
+            assertThat(first.get("level")).isEqualTo("重要");
+            assertThat((String) first.get("title")).isEqualTo("集成测试温度超限");
+            assertThat((String) first.get("body")).contains(alarm.path("no").asText()).contains("待确认");
+
+            // 状态实际变化：追加 1 条
+            mockMvc.perform(withToken(patch("/api/v1/alarm/alarms/" + alarmId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"处置中\",\"handlerId\":1}"), token))
+                    .andExpect(status().isOk());
+            assertThat(messageCountAfter(baseline)).isEqualTo(2);
+            assertThat(lastMessageBodyAfter(baseline)).contains("待确认").contains("处置中");
+
+            // 同状态重复 PATCH：不新增消息
+            mockMvc.perform(withToken(patch("/api/v1/alarm/alarms/" + alarmId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"处置中\",\"handlerId\":1}"), token))
+                    .andExpect(status().isOk());
+            assertThat(messageCountAfter(baseline)).isEqualTo(2);
+
+            // 归档：再追加 1 条
+            mockMvc.perform(withToken(patch("/api/v1/alarm/alarms/" + alarmId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"已归档\",\"handlerId\":1}"), token))
+                    .andExpect(status().isOk());
+            assertThat(messageCountAfter(baseline)).isEqualTo(3);
+        } finally {
+            if (alarmId > 0) {
+                jdbc.update("DELETE FROM alarms WHERE id = ?", alarmId);
+            }
+            jdbc.update("DELETE FROM messages WHERE id > ?", baseline);
+            jdbc.update("DELETE FROM plots WHERE id = ?", plotId);
+        }
+    }
+
+    @Test
+    void scanRateLimitReturnsTooManyRequests() throws Exception {
+        String ip = "203.0.113.250";
+        String code = "RATE-LIMIT-NOT-EXIST";
+        for (int i = 0; i < 60; i++) {
+            mockMvc.perform(get("/api/v1/trace/codes/" + code)
+                            .header("X-Forwarded-For", ip))
+                    .andExpect(status().isNotFound());
+        }
+        mockMvc.perform(get("/api/v1/trace/codes/" + code)
+                        .header("X-Forwarded-For", ip))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(429))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("频繁")));
+
+        // 换一个 IP 不受影响
+        mockMvc.perform(get("/api/v1/trace/codes/" + code)
+                        .header("X-Forwarded-For", "203.0.113.251"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void foreignKeyViolationIsMappedToBadRequest() throws Exception {
         String token = login("admin", "admin");
         mockMvc.perform(withToken(post("/api/v1/trace/batches")
@@ -675,6 +819,37 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andReturn();
         return json(result).path("data");
+    }
+
+    private int timelineCount(long batchId, String title) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM traceTimeline WHERE batchId = ? AND title = ?",
+                Integer.class, batchId, title);
+        return count == null ? 0 : count;
+    }
+
+    private String timelineDesc(long batchId, String title) {
+        return jdbc.queryForObject(
+                "SELECT `desc` FROM traceTimeline WHERE batchId = ? AND title = ? LIMIT 1",
+                String.class, batchId, title);
+    }
+
+    private int messageCountAfter(long baseline) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM messages WHERE id > ?", Integer.class, baseline);
+        return count == null ? 0 : count;
+    }
+
+    private Map<String, Object> firstMessageAfter(long baseline) {
+        return jdbc.queryForMap(
+                "SELECT `read`, from_account, level, title, body FROM messages "
+                        + "WHERE id > ? ORDER BY id ASC LIMIT 1", baseline);
+    }
+
+    private String lastMessageBodyAfter(long baseline) {
+        return jdbc.queryForObject(
+                "SELECT body FROM messages WHERE id > ? ORDER BY id DESC LIMIT 1",
+                String.class, baseline);
     }
 
     private static String plotBody(String name) {

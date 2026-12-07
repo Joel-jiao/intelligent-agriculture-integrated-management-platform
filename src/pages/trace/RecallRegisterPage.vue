@@ -107,7 +107,7 @@ async function createRecall() {
   }
   try {
     await createResource<RecallRecord>(ENDPOINTS.recalls, payload)
-    await reloadData(['recalls', 'batches'])
+    await reloadData(['recalls', 'batches', 'traceTimeline'])
   } catch (error) {
     toast.error(`召回登记失败：${(error as Error).message}`)
     return

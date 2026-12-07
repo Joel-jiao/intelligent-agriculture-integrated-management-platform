@@ -185,6 +185,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - 公开白名单前后端同步，后端是 `AuthInterceptor.PUBLIC`，**只有 5 条**：
   `POST /auth/login`、`POST /auth/register`、`GET /park/overview`、`GET /system/info`、`GET /trace/codes/{code}`。
   公开接口带有效 token 时也会写入 `CurrentUser`，便于按身份做数据隔离。
+- **扫码限流**：`GET /trace/codes/{code}` 按 `IP + code` 计数（`app.trace.rate-limit.*`，默认 60 次 / 60 秒），
+  超限 **429**；计数在单实例内存（重启清零、多实例不共享），生产应仅经 nginx 暴露以获取真实 IP。
 - 接口侧由 `PermissionCatalog` 判定「(方法, 路径前缀) → 允许模块集合」，**any-of 语义**；**未登记 = 默认 403**（日志 WARN）。
   → **新增接口必须登记规则**，否则前端调用会被拦。
 - 数据隔离：`DataScopeService` 依据 `users.plotScope`（`P-01` / `P-02、P-06` / `全部地块`），只对 `portal == app` 生效；
@@ -222,6 +224,10 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - **召回是级联动作**：`POST /trace/recalls` 同事务把批次置「已召回」、该批次全部单品码置「已作废」。
   不要再在前端手动 PATCH 批次状态。
 - **赋码有两道闸**：批次已召回、或存在 `result=不合格` 的检测报告，都拒绝赋码。
+- **时间线自动写入**：赋码 / 召回 / 检测报告创建会在同事务写 `traceTimeline`（「已赋码」按批次幂等并更新累计数、
+  「已召回」幂等、「质量检测」每份报告一条）；列表与扫码时间线按 `date,id` 升序。手动 `POST /trace/timeline` 仍保留。
+- **告警联动站内消息**：`POST /alarm/alarms` 与状态**实际变化**的 `PATCH` 会在同事务写 `messages`
+  （`fromAccount` 取当前账号、无投递对象、全局可见；同状态 / 只改处置人不重复写）。
 
 ### 4.5 乐观锁与统一响应
 

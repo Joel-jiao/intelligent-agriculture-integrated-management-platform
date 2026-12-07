@@ -6,9 +6,11 @@ import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.entity.Batch;
 import com.joel.iaimpbackend.entity.Recall;
 import com.joel.iaimpbackend.entity.TraceCode;
+import com.joel.iaimpbackend.entity.TraceTimeline;
 import com.joel.iaimpbackend.mapper.BatchMapper;
 import com.joel.iaimpbackend.mapper.RecallMapper;
 import com.joel.iaimpbackend.mapper.TraceCodeMapper;
+import com.joel.iaimpbackend.mapper.TraceTimelineMapper;
 import com.joel.iaimpbackend.support.NaturalKeyGenerator;
 import com.joel.iaimpbackend.support.StateMachine;
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -31,16 +34,18 @@ public class RecallController extends BaseCrudController<Recall> {
     private final RecallMapper mapper;
     private final BatchMapper batchMapper;
     private final TraceCodeMapper traceCodeMapper;
+    private final TraceTimelineMapper timelineMapper;
     private final NaturalKeyGenerator generator;
     private final StateMachine stateMachine;
 
     public RecallController(RecallMapper mapper, BatchMapper batchMapper,
-                            TraceCodeMapper traceCodeMapper, NaturalKeyGenerator generator,
-                            StateMachine stateMachine) {
+                            TraceCodeMapper traceCodeMapper, TraceTimelineMapper timelineMapper,
+                            NaturalKeyGenerator generator, StateMachine stateMachine) {
         super(mapper);
         this.mapper = mapper;
         this.batchMapper = batchMapper;
         this.traceCodeMapper = traceCodeMapper;
+        this.timelineMapper = timelineMapper;
         this.generator = generator;
         this.stateMachine = stateMachine;
     }
@@ -65,6 +70,19 @@ public class RecallController extends BaseCrudController<Recall> {
                     code.setStatus("已作废");
                     traceCodeMapper.updateById(code);
                 }
+            }
+
+            // 自动写时间线：同批次只保留一条「已召回」（重复召回不再追加节点）
+            List<TraceTimeline> nodes = timelineMapper.selectList(new LambdaQueryWrapper<TraceTimeline>()
+                    .eq(TraceTimeline::getBatchId, recall.getBatchId())
+                    .eq(TraceTimeline::getTitle, "已召回"));
+            if (nodes.isEmpty()) {
+                TraceTimeline node = new TraceTimeline();
+                node.setBatchId(recall.getBatchId());
+                node.setDate(LocalDate.now());
+                node.setTitle("已召回");
+                node.setDesc("召回单号 " + recall.getNo() + "：" + recall.getReason());
+                timelineMapper.insert(node);
             }
         }
         return ApiResult.ok(recall);

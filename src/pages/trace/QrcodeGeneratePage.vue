@@ -112,7 +112,7 @@ async function generate() {
       toast.error(`批次状态更新失败：${(error as Error).message}`)
     }
     snapshot.value = { ...batch, status: '已赋码' }
-    await reloadData(['batches'])
+    await reloadData(['batches', 'traceTimeline'])
     toast.success(`批次 ${batch.batchNo} 已生成 ${total} 枚溯源码并入库`)
   } catch (error) {
     progress.value = 0

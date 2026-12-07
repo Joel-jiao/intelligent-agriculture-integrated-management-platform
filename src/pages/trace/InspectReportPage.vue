@@ -107,7 +107,7 @@ async function submitUpload() {
   }
   try {
     await createResource<InspectReport>(ENDPOINTS.inspections, payload)
-    await reloadData(['inspections'])
+    await reloadData(['inspections', 'traceTimeline'])
   } catch (error) {
     toast.error(`报告提交失败：${(error as Error).message}`)
     return
