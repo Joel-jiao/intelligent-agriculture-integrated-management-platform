@@ -83,6 +83,7 @@ export const opsMenu: MenuGroup[] = [
       { label: '系统数据字典', to: '/ops/dict', icon: '典' },
       { label: '第三方接口管理', to: '/ops/openapi', icon: '接' },
       { label: '文件存储管理', to: '/ops/files', icon: '文' },
+      { label: '系统参数', to: '/ops/settings', icon: '参' },
     ],
   },
   {

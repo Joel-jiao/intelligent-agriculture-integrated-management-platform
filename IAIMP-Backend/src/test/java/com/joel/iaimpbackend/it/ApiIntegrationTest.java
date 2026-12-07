@@ -8,7 +8,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -55,6 +57,188 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
         } finally {
             jdbc.update("DELETE FROM `screenConfig` WHERE `id` = 1");
         }
+    }
+
+    @Test
+    void systemSettingsDefaultsAndUpserts() throws Exception {
+        jdbc.update("DELETE FROM `systemSettings` WHERE `id` = 1");
+        // 该接口落 /api/v1/system 的 USERS 兜底规则，只有 OPS 角色可访问
+        String token = login("ops", "ops");
+        try {
+            // 空表：返回默认单例，而不是 null
+            mockMvc.perform(withToken(get("/api/v1/system/settings"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.id").value(1))
+                    .andExpect(jsonPath("$.data.backupEnabled").value(true))
+                    .andExpect(jsonPath("$.data.backupFrequency").value("每日"))
+                    .andExpect(jsonPath("$.data.backupKeep").value(30));
+
+            // 首次 PATCH 自动插入 id=1
+            mockMvc.perform(withToken(patch("/api/v1/system/settings")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"backupEnabled\":false,\"backupFrequency\":\"每周\",\"backupKeep\":7}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.backupEnabled").value(false))
+                    .andExpect(jsonPath("$.data.backupFrequency").value("每周"))
+                    .andExpect(jsonPath("$.data.backupKeep").value(7));
+
+            // 再次读取：保存值生效
+            mockMvc.perform(withToken(get("/api/v1/system/settings"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.backupFrequency").value("每周"))
+                    .andExpect(jsonPath("$.data.backupKeep").value(7));
+
+            // 保存与现值完全相同的三项：仍 200，不能被误判成「尚无配置数据」
+            mockMvc.perform(withToken(patch("/api/v1/system/settings")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"backupEnabled\":false,\"backupFrequency\":\"每周\",\"backupKeep\":7}"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.backupKeep").value(7));
+
+            // 越界 / 空串 / 超长一律 400，不写库
+            for (String bad : new String[]{
+                    "{\"backupKeep\":0}",
+                    "{\"backupKeep\":-1}",
+                    "{\"backupKeep\":366}",
+                    "{\"backupFrequency\":\"  \"}",
+                    "{\"backupFrequency\":\"" + "x".repeat(33) + "\"}"}) {
+                mockMvc.perform(withToken(patch("/api/v1/system/settings")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bad), token))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400));
+            }
+            mockMvc.perform(withToken(get("/api/v1/system/settings"), token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.backupKeep").value(7))
+                    .andExpect(jsonPath("$.data.backupFrequency").value("每周"));
+
+            // 管理员端没有 users 模块：403
+            String admin = login("admin", "admin");
+            mockMvc.perform(withToken(get("/api/v1/system/settings"), admin))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(403));
+        } finally {
+            jdbc.update("DELETE FROM `systemSettings` WHERE `id` = 1");
+        }
+    }
+
+    @Test
+    void auditLogPageFiltersByLogType() throws Exception {
+        String token = login("ops", "ops");
+        jdbc.update("INSERT INTO `auditLogs` (`id`,`logType`,`accountId`,`name`,`action`,`module`,`ip`,`result`,`detail`,`time`) "
+                + "VALUES (900001,'login',1,'李明','登录系统','管理员端','127.0.0.1','成功',NULL,NOW())");
+        jdbc.update("INSERT INTO `auditLogs` (`id`,`logType`,`accountId`,`name`,`action`,`module`,`ip`,`result`,`detail`,`time`) "
+                + "VALUES (900002,'operation',1,'李明','PATCH /api/v1/farm/plots/1','农场管理','127.0.0.1','成功',NULL,NOW())");
+        try {
+            // 不传 logType：行为与现状一致（两类都在）
+            assertThat(auditIds(auditPage(token, null)))
+                    .contains(900001L, 900002L);
+
+            // logType=login：只剩登录类
+            JsonNode loginOnly = auditPage(token, "login");
+            assertThat(auditIds(loginOnly)).contains(900001L).doesNotContain(900002L);
+            assertThat(loginOnly.path("data").path("records"))
+                    .allSatisfy(row -> assertThat(row.path("logType").asText()).isEqualTo("login"));
+
+            // logType=operation：只剩操作类
+            JsonNode operationOnly = auditPage(token, "operation");
+            assertThat(auditIds(operationOnly)).contains(900002L).doesNotContain(900001L);
+            assertThat(operationOnly.path("data").path("records"))
+                    .allSatisfy(row -> assertThat(row.path("logType").asText()).isEqualTo("operation"));
+
+            // 非法值：400，而不是静默返回空列表
+            mockMvc.perform(withToken(get("/api/v1/system/audit-logs").param("logType", "foo"), token))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        } finally {
+            jdbc.update("DELETE FROM `auditLogs` WHERE `id` IN (900001, 900002)");
+        }
+    }
+
+    @Test
+    void failedLoginAttemptsAreAudited() throws Exception {
+        String ops = login("ops", "ops");
+        Long supId = jdbc.queryForObject("SELECT `id` FROM `users` WHERE `account` = 'sup01'", Long.class);
+        long before = jdbc.queryForObject("SELECT COALESCE(MAX(`id`), 0) FROM `auditLogs`", Long.class);
+        try {
+            // ① 密码错误：仍 401，但要留下一条失败审计
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"portal\":\"sup\",\"account\":\"sup01\",\"password\":\"wrong-pass\"}"))
+                    .andExpect(status().isUnauthorized());
+
+            // ② 账号不存在：仍 401，且 accountId 为空、name 为尝试的账号
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"portal\":\"sup\",\"account\":\"nosuchuser\",\"password\":\"whatever\"}"))
+                    .andExpect(status().isUnauthorized());
+
+            // ③ 成功登录：仍只写一条成功审计
+            login("sup", "sup01");
+
+            List<JsonNode> rows = new ArrayList<>();
+            auditPage(ops, "login").path("data").path("records").forEach(rows::add);
+
+            assertThat(rows).anySatisfy(row -> {
+                assertThat(row.path("action").asText()).isEqualTo("密码错误");
+                assertThat(row.path("result").asText()).isEqualTo("失败");
+                assertThat(row.path("accountId").asLong()).isEqualTo(supId);
+            });
+            assertThat(rows).anySatisfy(row -> {
+                assertThat(row.path("action").asText()).isEqualTo("登录失败（账号不存在）");
+                assertThat(row.path("result").asText()).isEqualTo("失败");
+                assertThat(row.path("accountId").isNull()).isTrue();
+                assertThat(row.path("name").asText()).isEqualTo("nosuchuser");
+            });
+            assertThat(rows).anySatisfy(row -> {
+                assertThat(row.path("result").asText()).isEqualTo("成功");
+                assertThat(row.path("accountId").asLong()).isEqualTo(supId);
+            });
+
+            // ④ 锁定（429）不写审计：连续 5 次失败后第 6 次被锁，行数不再增加
+            for (int i = 0; i < 5; i++) {
+                mockMvc.perform(post("/api/v1/auth/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"portal\":\"app\",\"account\":\"lockprobe\",\"password\":\"x\"}"))
+                        .andExpect(status().isUnauthorized());
+            }
+            long afterFailures = auditCount();
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"portal\":\"app\",\"account\":\"lockprobe\",\"password\":\"x\"}"))
+                    .andExpect(status().isTooManyRequests());
+            assertThat(auditCount()).isEqualTo(afterFailures);
+        } finally {
+            jdbc.update("DELETE FROM `auditLogs` WHERE `id` > ?", before);
+        }
+    }
+
+    /**
+     * 拉一页审计日志。
+     *
+     * <p>显式按 UTF-8 解码：响应 `application/json` 不带 charset，基座的 {@code json()} 走
+     * {@code getContentAsString()} 会退化成 ISO-8859-1，中文与字面量比对会失败（数据本身是对的）。
+     */
+    private JsonNode auditPage(String token, String logType) throws Exception {
+        var request = get("/api/v1/system/audit-logs").param("size", "100");
+        if (logType != null) {
+            request.param("logType", logType);
+        }
+        MvcResult result = mockMvc.perform(withToken(request, token))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private List<Long> auditIds(JsonNode page) {
+        List<Long> ids = new ArrayList<>();
+        page.path("data").path("records").forEach(row -> ids.add(row.path("id").asLong()));
+        return ids;
+    }
+
+    private long auditCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM `auditLogs`", Long.class);
     }
 
     @Test

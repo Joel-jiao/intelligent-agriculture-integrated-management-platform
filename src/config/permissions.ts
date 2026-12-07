@@ -34,6 +34,8 @@ const RULES: ModuleRule[] = [
   { prefix: '/ops/dict', module: 'dict' },
   { prefix: '/ops/openapi', module: 'openapi' },
   { prefix: '/ops/files', module: 'files' },
+  // 系统参数读写 /api/v1/system/settings，后端落 /api/v1/system 的 USERS 兜底规则
+  { prefix: '/ops/settings', module: 'users' },
   { prefix: '/ops/logs', module: 'logs' },
 
   // 监管端

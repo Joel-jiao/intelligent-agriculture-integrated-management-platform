@@ -26,6 +26,7 @@ import {
   fetchIrrigationPlots,
   fetchLinkageLogs,
   fetchLinkageStrategies,
+  fetchLoginAuditLogs,
   fetchLoginLogs,
   fetchMaterials,
   fetchMessages,
@@ -49,7 +50,7 @@ import {
   fetchWorkOrderExecutions,
   fetchWorkOrders,
 } from './endpoints'
-import type { LoginSessionRow } from './endpoints'
+import type { LoginAuditRow, LoginSessionRow } from './endpoints'
 import type {
   Alarm,
   Device,
@@ -169,6 +170,8 @@ export const recalls: RecallRecord[] = reactive<RecallRecord[]>([])
 export const users: SysUser[] = reactive<SysUser[]>([])
 export const roles: Role[] = reactive<Role[]>([])
 export const loginLogs: LoginSessionRow[] = reactive<LoginSessionRow[]>([])
+/** 登录审计日志（`GET /system/audit-logs?logType=login`）；与 operationLogs 分开过滤 */
+export const loginAuditLogs: LoginAuditRow[] = reactive<LoginAuditRow[]>([])
 /**
  * 本人用户档案（`GET /system/me`）。
  *
@@ -242,6 +245,7 @@ function clearAll() {
   fillArray(users, [])
   fillArray(roles, [])
   fillArray(loginLogs, [])
+  fillArray(loginAuditLogs, [])
   fillObject(myProfile, null)
   fillArray(operationLogs, [])
   fillArray(openApis, [])
@@ -295,6 +299,7 @@ export type DataKey =
   | 'users'
   | 'roles'
   | 'loginLogs'
+  | 'loginAuditLogs'
   | 'myProfile'
   | 'operationLogs'
   | 'openApis'
@@ -351,6 +356,10 @@ const loaders: Record<DataKey, Loader> = {
   users: { load: fetchUsers, fill: (d) => fillArray(users, d as SysUser[]) },
   roles: { load: fetchRoles, fill: (d) => fillArray(roles, d as Role[]) },
   loginLogs: { load: fetchLoginLogs, fill: (d) => fillArray(loginLogs, d as LoginSessionRow[]) },
+  loginAuditLogs: {
+    load: fetchLoginAuditLogs,
+    fill: (d) => fillArray(loginAuditLogs, d as LoginAuditRow[]),
+  },
   myProfile: { load: fetchMyProfile, fill: (d) => fillObjectIfPresent(myProfile, d as SysUser) },
   operationLogs: { load: fetchOperationLogs, fill: (d) => fillArray(operationLogs, d as LogRecord[]) },
   openApis: { load: fetchOpenApis, fill: (d) => fillArray(openApis, d as OpenApi[]) },

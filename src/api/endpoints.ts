@@ -235,6 +235,40 @@ export interface LoginSessionRow {
   time: string
 }
 
+/** 登录审计行（`GET /system/audit-logs?logType=login`；账号不存在时 accountId 为空串） */
+export interface LoginAuditRow {
+  id: string
+  accountId: string
+  name: string
+  action: string
+  module: string
+  ip: string
+  time: string
+  result: '成功' | '失败'
+}
+
+/**
+ * 登录审计日志：固定按 `logType=login` 过滤。
+ *
+ * 生成客户端的 `SystemAuditLogsListData.query` 只声明 page / size（B10 重生成前不含 logType），
+ * 这里用裸 `apiGet` 传参，不为单个查询参数重跑 `generate-api`。
+ */
+export const fetchLoginAuditLogs = async (): Promise<LoginAuditRow[]> => {
+  const rows = await fetchAllPages<Record<string, unknown>>((query) =>
+    apiGet<PageLike<Record<string, unknown>>>('/system/audit-logs', { ...query, logType: 'login' }),
+  )
+  return rows.map((row) => ({
+    id: String(row.id ?? ''),
+    accountId: row.accountId === null || row.accountId === undefined ? '' : String(row.accountId),
+    name: String(row.name ?? ''),
+    action: String(row.action ?? ''),
+    module: String(row.module ?? ''),
+    ip: String(row.ip ?? ''),
+    time: String(row.time ?? ''),
+    result: row.result === '失败' ? '失败' : '成功',
+  }))
+}
+
 export const fetchOperationLogs = async (): Promise<LogRecord[]> => {
   const rows = await fetchAllPages<Record<string, unknown>>((query) =>
     callApi<PageLike<Record<string, unknown>>>(systemAuditLogsList({ query }), '/system/audit-logs'),

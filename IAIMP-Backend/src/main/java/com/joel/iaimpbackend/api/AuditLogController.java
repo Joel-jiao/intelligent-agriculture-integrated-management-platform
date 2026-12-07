@@ -21,6 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "审计日志（只读）")
 public class AuditLogController {
 
+    /** 与 auditLogs.logType 的 CHECK 约束保持一致 */
+    private static final String LOGIN = "login";
+    private static final String OPERATION = "operation";
+
     private final AuditLogMapper mapper;
 
     public AuditLogController(AuditLogMapper mapper) {
@@ -28,12 +32,19 @@ public class AuditLogController {
     }
 
     @GetMapping
-    @Operation(summary = "分页列表")
+    @Operation(summary = "分页列表", description = "logType 可选：login / operation；不传返回全量")
     public ApiResult<PageResult<AuditLog>> page(@RequestParam(defaultValue = "1") long page,
-                                                @RequestParam(defaultValue = "10") long size) {
+                                                @RequestParam(defaultValue = "10") long size,
+                                                @RequestParam(required = false) String logType) {
+        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>().orderByDesc("time");
+        if (logType != null && !logType.isBlank()) {
+            if (!LOGIN.equals(logType) && !OPERATION.equals(logType)) {
+                throw ApiException.badRequest("logType 只支持 login / operation");
+            }
+            query.eq("logType", logType);
+        }
         IPage<AuditLog> p = mapper.selectPage(
-                new Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 100)),
-                new QueryWrapper<AuditLog>().orderByDesc("time"));
+                new Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 100)), query);
         return ApiResult.ok(PageResult.of(p));
     }
 

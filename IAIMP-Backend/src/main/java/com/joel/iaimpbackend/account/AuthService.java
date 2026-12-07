@@ -12,7 +12,6 @@ import com.joel.iaimpbackend.common.security.TokenRevocationService;
 import com.joel.iaimpbackend.entity.AuditLog;
 import com.joel.iaimpbackend.entity.Role;
 import com.joel.iaimpbackend.entity.User;
-import com.joel.iaimpbackend.mapper.AuditLogMapper;
 import com.joel.iaimpbackend.mapper.RoleMapper;
 import com.joel.iaimpbackend.mapper.UserMapper;
 import org.slf4j.Logger;
@@ -61,7 +60,7 @@ public class AuthService {
 
     private final UserMapper userMapper;
     private final RoleMapper roleMapper;
-    private final AuditLogMapper auditLogMapper;
+    private final LoginAuditWriter loginAuditWriter;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final RolePermissions rolePermissions;
@@ -77,14 +76,14 @@ public class AuthService {
 
     public AuthService(UserMapper userMapper,
                        RoleMapper roleMapper,
-                       AuditLogMapper auditLogMapper,
+                       LoginAuditWriter loginAuditWriter,
                        PasswordEncoder passwordEncoder,
                        JwtService jwtService,
                        RolePermissions rolePermissions,
                        TokenRevocationService tokenRevocationService) {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
-        this.auditLogMapper = auditLogMapper;
+        this.loginAuditWriter = loginAuditWriter;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.rolePermissions = rolePermissions;
@@ -105,6 +104,9 @@ public class AuthService {
                 || !passwordEncoder.matches(password == null ? "" : password, entry.getPassword())) {
             if (entry != null) {
                 appendLoginLog(entry, "密码错误", "失败", ip);
+            } else {
+                // 账号不存在：没有 users 行，accountId 留空、name 记尝试的账号
+                appendLoginLog(null, account, portal, "登录失败（账号不存在）", "失败", ip);
             }
             recordFailure(key);
             throw ApiException.unauthorized("账号或密码错误");
@@ -329,17 +331,27 @@ public class AuthService {
     }
 
     private void appendLoginLog(User entry, String action, String result, String ip) {
+        appendLoginLog(entry.getId(), entry.getName(), entry.getPortal(), action, result, ip);
+    }
+
+    /**
+     * 写一条登录审计（独立事务，失败不阻塞登录）。
+     *
+     * <p>{@code accountId} 为 null 表示账号不存在；此时 {@code name} 记尝试的账号串。
+     */
+    private void appendLoginLog(Long accountId, String name, String portal, String action,
+                                String result, String ip) {
         try {
             AuditLog log = new AuditLog();
             log.setLogType("login");
-            log.setAccountId(entry.getId());
-            log.setName(entry.getName());
+            log.setAccountId(accountId);
+            log.setName(name);
             log.setAction(action);
-            log.setModule(PORTAL_NAMES.getOrDefault(entry.getPortal(), entry.getPortal()));
+            log.setModule(PORTAL_NAMES.getOrDefault(portal, portal));
             log.setIp(ip == null || ip.isBlank() ? "127.0.0.1" : ip);
             log.setTime(LocalDateTime.now());
             log.setResult(result);
-            auditLogMapper.insert(log);
+            loginAuditWriter.write(log);
         } catch (Exception ignored) {
             // 登录日志写入失败不阻塞登录流程
         }

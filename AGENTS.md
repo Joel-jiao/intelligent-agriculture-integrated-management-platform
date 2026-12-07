@@ -203,6 +203,12 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   实体字段用 `support.StrictIntegerDeserializer` 拒绝小数 / 字符串（否则 Jackson 会把 `12.5` 截断成 `12`）。
   已签发的令牌不受影响。
 - 登录失败 5 次锁定 10 分钟；登录 / 写操作审计落 `auditLogs`。
+  **登录审计必须独立事务提交**：`AuthService.login` 是 `@Transactional`，失败分支抛 `ApiException` 会让外层事务回滚，
+  写在同一事务里的失败记录会被一并撤销 —— 因此统一走 `account.LoginAuditWriter`（`Propagation.REQUIRES_NEW`）。
+  密码错误（`action=密码错误`）与账号不存在（`action=登录失败（账号不存在）`，`accountId` 为空、`name` 记尝试的账号）都会落库；
+  锁定（429）在查库前抛出，**不**写审计。`GET /api/v1/system/audit-logs` 支持可选 `logType=login|operation`
+  （不传返回全量，非法值 400）；前端「登录日志」页固定传 `login`（裸 `apiGet`，生成类型暂不含该参数）。
+  `loginSessions` 表**无写入方、无页面消费**，属历史遗留。
 
 ### 4.4 主键与状态
 
@@ -305,6 +311,11 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 - **分页**：`PageResult` 由分页插件产出；列表接口统一 `page` / `size` 参数。
 - **JSON 列**：实体字段用 `JacksonTypeHandler`；日期格式统一由 `JacksonConfig` 输出 `yyyy-MM-dd HH:mm:ss`。
 - **单例 / 聚合**：`park` 概览、`systemSettings`、`screenConfig` 用固定 `id` 读写；公开概览聚合来自视图。
+  **新增单例接口必须自带「空表默认值 + upsert」**（`GET` 不返回 null、`PATCH` 在 `updateById == 0` 时 `insert`，
+  并捕获 `DuplicateKeyException` 回退更新），否则空库下写入会 404 —— `SystemSettingsController` 与
+  `ScreenConfigController` 都是这个形状。`systemSettings` 只登记备份策略（开关 / 频率 / 保留份数），
+  **后端没有任何定时任务消费它**，真实备份由 `scripts/backup.sh` + cron 执行且脚本不读库；
+  页面文案不得暗示平台会按该配置自动备份。
 - **SQL 安全**：表名、列名只能来自实体/Mapper 常量或控制器字面量，**绝不能**来自请求参数。
 - 表结构由 `sql/` 脚本管理，项目不引入 Flyway；改表后维护脚本并人工 ALTER 存量库。
 
