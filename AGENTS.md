@@ -242,7 +242,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - `PATCH` 请求体带 `version` → 追加 `WHERE version = ?`；不匹配时 **`assertUpdated` 返回 409**（行不存在才 404）。
   判定依据是列类型，不是列名（`sysInfo.version VARCHAR` 是展示字段）。
 - 所有接口返回 `ApiResult{code,message,data}`，`code` 与 HTTP 状态码同值；列表为 `PageResult{records,total,current,size,pages}`。
-- 校验失败 400、唯一键 409、外键/CHECK 400、未登录 401、越权 403、乐观锁冲突 409、兜底 500。
+- 校验失败 400、唯一键 409、外键/CHECK 400、未登录 401、越权 403、无匹配 handler 404、乐观锁冲突 409、兜底 500。
 
 ### 4.6 多门户
 

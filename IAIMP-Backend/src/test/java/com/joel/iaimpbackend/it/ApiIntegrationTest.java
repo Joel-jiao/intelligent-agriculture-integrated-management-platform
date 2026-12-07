@@ -918,6 +918,25 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
                         + "WHERE id > ? ORDER BY id ASC LIMIT 1", baseline);
     }
 
+    @Test
+    void unmatchedPathReturns404WhileApiPathsKeepAuthSemantics() throws Exception {
+        // 未匹配的非 /api/v1 路径：资源映射兜底 404
+        mockMvc.perform(get("/no-such-page"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+
+        // /api/v1 未匹配路径先经鉴权拦截：无令牌 401
+        mockMvc.perform(get("/api/v1/no-such-endpoint"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+
+        // 有令牌但路径未登记 → 403（不泄露路径是否存在）
+        String token = login("admin", "admin");
+        mockMvc.perform(withToken(get("/api/v1/no-such-endpoint"), token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
     private String lastMessageBodyAfter(long baseline) {
         return jdbc.queryForObject(
                 "SELECT body FROM messages WHERE id > ? ORDER BY id DESC LIMIT 1",
