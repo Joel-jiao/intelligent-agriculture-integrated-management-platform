@@ -871,6 +871,49 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    @Test
+    void checkConstraintViolationReturns400WithoutSqlDetails() throws Exception {
+        String token = login("admin", "admin");
+        long plotId = createPlot(token, "B13约束地块").path("id").asLong();
+
+        MvcResult workOrderResult = mockMvc.perform(withToken(post("/api/v1/farm/work-orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"B13约束工单\",\"plotId\":" + plotId
+                                + ",\"crop\":\"番茄\",\"type\":\"施肥\",\"assigneeId\":1,"
+                                + "\"phone\":\"13800000000\",\"status\":\"待接单\",\"priority\":\"中\"}"), token))
+                .andExpect(status().isOk())
+                .andReturn();
+        long workOrderId = json(workOrderResult).path("data").path("id").asLong();
+
+        MvcResult result = mockMvc.perform(withToken(post("/api/v1/farm/work-order-executions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"workOrderId\":" + workOrderId + ",\"type\":\"工时\"}"), token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(body)
+                .doesNotContain("ck_wex_type")
+                .doesNotContain("workOrderExecutions")
+                .doesNotContain("Check constraint")
+                .doesNotContain("INSERT");
+    }
+
+    @Test
+    void foreignKeyViolationReturns400() throws Exception {
+        String token = login("admin", "admin");
+
+        mockMvc.perform(withToken(post("/api/v1/farm/work-orders")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"B13外键工单\",\"plotId\":999999999,\"crop\":\"番茄\","
+                                + "\"type\":\"施肥\",\"assigneeId\":1,\"phone\":\"13800000000\","
+                                + "\"status\":\"待接单\",\"priority\":\"中\"}"), token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("存在关联数据，无法执行该操作"));
+    }
+
     private JsonNode createPlot(String token, String name) throws Exception {
         MvcResult result = mockMvc.perform(withToken(post("/api/v1/farm/plots")
                         .contentType(MediaType.APPLICATION_JSON)

@@ -8,6 +8,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.validation.BindException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -18,6 +19,9 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.sql.SQLException;
+import java.util.Locale;
+
 /**
  * 全局异常处理：统一返回 {@link ApiResult}（{@code code} 与 HTTP 状态码同值），
  * 绝不泄露堆栈与内部细节。
@@ -26,6 +30,8 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private static final int MYSQL_CHECK_CONSTRAINT_VIOLATED = 3819;
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiResult<Void>> handleApi(ApiException ex) {
@@ -87,6 +93,37 @@ public class GlobalExceptionHandler {
             message = "存在关联数据，无法执行该操作";
         }
         return ResponseEntity.badRequest().body(ApiResult.fail(400, message));
+    }
+
+    @ExceptionHandler(UncategorizedSQLException.class)
+    public ResponseEntity<ApiResult<Void>> handleUncategorized(UncategorizedSQLException ex) {
+        String raw = ex.getMostSpecificCause().getMessage();
+        if (raw != null && raw.contains("Duplicate entry")) {
+            return handleDuplicate(new DuplicateKeyException(raw, ex));
+        }
+        if (raw != null && raw.contains("foreign key")) {
+            log.warn("数据约束冲突：{}", raw);
+            return ResponseEntity.badRequest().body(ApiResult.fail(400, "存在关联数据，无法执行该操作"));
+        }
+        if (isCheckConstraintViolation(ex)) {
+            log.warn("数据约束冲突：{}", raw);
+            return ResponseEntity.badRequest().body(ApiResult.fail(400, "数据不满足约束条件，请检查输入"));
+        }
+        log.error("Uncategorized database exception", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResult.fail(500, "服务器内部错误"));
+    }
+
+    private static boolean isCheckConstraintViolation(UncategorizedSQLException ex) {
+        Throwable cause = ex.getMostSpecificCause();
+        if (cause instanceof SQLException sqlException) {
+            if (sqlException.getErrorCode() == MYSQL_CHECK_CONSTRAINT_VIOLATED) {
+                return true;
+            }
+            String message = sqlException.getMessage();
+            return message != null && message.toLowerCase(Locale.ROOT).contains("check constraint");
+        }
+        return false;
     }
 
     @ExceptionHandler(Exception.class)
