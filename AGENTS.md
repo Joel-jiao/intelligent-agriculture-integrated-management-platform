@@ -221,7 +221,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   **退出登录**：前端 `useAuth.logout` 仅在「本次退出会清空令牌」时调用 `POST /auth/logout`（3 秒超时、失败静默），
   服务端按 `jti` 吊销当前令牌并写一条 `logType=login` / `action=退出登录` 审计（`accountId` 按 `portal+account` 回查）；
   `forceLogout`（401 / 改密）不调用；`/api/v1/auth/` 不产生 `operation` 行。
-  `loginSessions` 表**无写入方、无页面消费**，属历史遗留。
+  `loginSessions` 表**无写入方、无页面消费**，属历史遗留；`/system/login-sessions` 与 `audit-logs` 同挂 `logs`
+  （并保留 `workbench` 引用，避免该权限键失去唯一规则）。
 
 ### 4.4 主键与状态
 

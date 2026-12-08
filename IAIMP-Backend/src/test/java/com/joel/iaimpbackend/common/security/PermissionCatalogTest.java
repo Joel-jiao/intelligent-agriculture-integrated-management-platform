@@ -108,4 +108,18 @@ class PermissionCatalogTest {
         assertTrue(catalog.required("GET", "/api/v1/system/export-records").orElseThrow()
                 .contains(Permissions.REPORT));
     }
+
+    @Test
+    void loginSessionsAllowsLogsAndKeepsWorkbenchReferenced() {
+        // 登录日志页实际读 audit-logs：只有 logs 的角色也必须能调用 login-sessions
+        Optional<Set<String>> loginSessions = catalog.required("GET", "/api/v1/system/login-sessions");
+        assertTrue(loginSessions.isPresent());
+        assertTrue(loginSessions.orElseThrow().contains(Permissions.LOGS));
+        // WORKBENCH 仅剩这一条规则引用，不能移除（AGENTS §4.3）
+        assertTrue(loginSessions.orElseThrow().contains(Permissions.WORKBENCH));
+
+        Optional<Set<String>> auditLogs = catalog.required("GET", "/api/v1/system/audit-logs");
+        assertTrue(auditLogs.isPresent());
+        assertTrue(auditLogs.orElseThrow().contains(Permissions.LOGS));
+    }
 }

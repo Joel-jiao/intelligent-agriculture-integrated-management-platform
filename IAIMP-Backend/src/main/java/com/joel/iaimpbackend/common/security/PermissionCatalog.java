@@ -76,7 +76,9 @@ public class PermissionCatalog {
 
             // 系统
             new Rule("*", "/api/v1/system/audit-logs", Set.of(LOGS)),
-            new Rule("*", "/api/v1/system/login-sessions", Set.of(WORKBENCH)),
+            // 登录日志页实际读 audit-logs（LOGS）；login-sessions 为历史只读接口，
+            // 同时保留 WORKBENCH 以免该权限键在规则表中失去唯一引用（AGENTS §4.3）
+            new Rule("*", "/api/v1/system/login-sessions", Set.of(LOGS, WORKBENCH)),
             new Rule("*", "/api/v1/system/users", Set.of(USERS)),
             new Rule("*", "/api/v1/system/roles", Set.of(ROLES)),
             new Rule("*", "/api/v1/system/dict-types", Set.of(DICT)),
