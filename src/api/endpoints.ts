@@ -284,10 +284,10 @@ export const fetchOperationLogs = async (): Promise<LogRecord[]> => {
       '/system/audit-logs',
     ),
   )
-  // AuditLog 只有 name（无 account）：账号列复用操作人姓名
+  // 后端已按 accountId 回填 account；历史行可能只有 accountId 或都为空
   return rows.map((row) => ({
     id: String(row.id ?? ''),
-    account: String(row.name ?? ''),
+    account: String(row.account ?? row.accountId ?? '—'),
     name: String(row.name ?? ''),
     action: String(row.action ?? ''),
     module: String(row.module ?? ''),

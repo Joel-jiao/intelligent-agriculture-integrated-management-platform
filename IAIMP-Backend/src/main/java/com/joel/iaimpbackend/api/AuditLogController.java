@@ -7,7 +7,9 @@ import com.joel.iaimpbackend.common.exception.ApiException;
 import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.common.result.PageResult;
 import com.joel.iaimpbackend.entity.AuditLog;
+import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.AuditLogMapper;
+import com.joel.iaimpbackend.mapper.UserMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +17,12 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/system/audit-logs")
@@ -26,9 +34,11 @@ public class AuditLogController {
     private static final String OPERATION = "operation";
 
     private final AuditLogMapper mapper;
+    private final UserMapper userMapper;
 
-    public AuditLogController(AuditLogMapper mapper) {
+    public AuditLogController(AuditLogMapper mapper, UserMapper userMapper) {
         this.mapper = mapper;
+        this.userMapper = userMapper;
     }
 
     @GetMapping
@@ -45,6 +55,7 @@ public class AuditLogController {
         }
         IPage<AuditLog> p = mapper.selectPage(
                 new Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 100)), query);
+        fillAccounts(p.getRecords());
         return ApiResult.ok(PageResult.of(p));
     }
 
@@ -55,6 +66,21 @@ public class AuditLogController {
         if (entity == null) {
             throw ApiException.notFound("记录不存在");
         }
+        fillAccounts(List.of(entity));
         return ApiResult.ok(entity);
+    }
+
+    /** 只读回填 account：一次批量查 users，历史空 accountId 保持 null。 */
+    private void fillAccounts(List<AuditLog> rows) {
+        Set<Long> ids = rows.stream()
+                .map(AuditLog::getAccountId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return;
+        }
+        Map<Long, String> accounts = userMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(User::getId, User::getAccount));
+        rows.forEach(row -> row.setAccount(accounts.get(row.getAccountId())));
     }
 }

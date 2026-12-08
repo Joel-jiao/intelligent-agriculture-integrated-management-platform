@@ -1030,4 +1030,38 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
         }
     }
 
+    @Test
+    void operationAuditCapturesAccountIdAndAccount() throws Exception {
+        String admin = login("admin", "admin");
+        Long adminId = jdbc.queryForObject(
+                "SELECT `id` FROM `users` WHERE `portal` = 'admin' AND `account` = 'admin'", Long.class);
+        long before = jdbc.queryForObject("SELECT COALESCE(MAX(`id`), 0) FROM `auditLogs`", Long.class);
+        try {
+            // 一次写操作：审计行应带 accountId
+            mockMvc.perform(withToken(patch("/api/v1/system/me")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"department\":\"信息中心\"}"), admin))
+                    .andExpect(status().isOk());
+
+            Long auditedId = jdbc.queryForObject(
+                    "SELECT `id` FROM `auditLogs` WHERE `action` = 'PATCH /api/v1/system/me' "
+                            + "AND `id` > ? ORDER BY `id` DESC LIMIT 1", Long.class, before);
+            assertThat(auditedId).isNotNull();
+            Long accountId = jdbc.queryForObject(
+                    "SELECT `accountId` FROM `auditLogs` WHERE `id` = ?", Long.class, auditedId);
+            assertThat(accountId).isEqualTo(adminId);
+
+            // 读取侧回填 account（ADMIN 无 LOGS 权限，用 ops 查询）
+            String ops = login("ops", "ops");
+            List<JsonNode> rows = new ArrayList<>();
+            auditPage(ops, "operation").path("data").path("records").forEach(rows::add);
+            assertThat(rows).anySatisfy(row -> {
+                assertThat(row.path("id").asLong()).isEqualTo(auditedId);
+                assertThat(row.path("account").asText()).isEqualTo("admin");
+                assertThat(row.path("name").asText()).isEqualTo("李明");
+            });
+        } finally {
+            jdbc.update("DELETE FROM `auditLogs` WHERE `id` > ?", before);
+        }
+    }
 }

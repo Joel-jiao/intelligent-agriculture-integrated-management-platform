@@ -3,8 +3,10 @@ package com.joel.iaimpbackend.common.security;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.joel.iaimpbackend.entity.AuditLog;
 import com.joel.iaimpbackend.entity.OpenApi;
+import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.AuditLogMapper;
 import com.joel.iaimpbackend.mapper.OpenApiMapper;
+import com.joel.iaimpbackend.mapper.UserMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -63,6 +65,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final TokenRevocationService tokenRevocationService;
     private final AuditLogMapper auditLogMapper;
     private final OpenApiMapper openApiMapper;
+    private final UserMapper userMapper;
     private final AntPathMatcher matcher = new AntPathMatcher();
 
     public AuthInterceptor(JwtService jwtService,
@@ -70,13 +73,15 @@ public class AuthInterceptor implements HandlerInterceptor {
                            RolePermissions rolePermissions,
                            TokenRevocationService tokenRevocationService,
                            AuditLogMapper auditLogMapper,
-                           OpenApiMapper openApiMapper) {
+                           OpenApiMapper openApiMapper,
+                           UserMapper userMapper) {
         this.jwtService = jwtService;
         this.permissionCatalog = permissionCatalog;
         this.rolePermissions = rolePermissions;
         this.tokenRevocationService = tokenRevocationService;
         this.auditLogMapper = auditLogMapper;
         this.openApiMapper = openApiMapper;
+        this.userMapper = userMapper;
     }
 
     @Override
@@ -166,6 +171,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         AuditLog entry = new AuditLog();
         entry.setLogType("operation");
+        entry.setAccountId(resolveAccountId(user));
         entry.setName(user.name() == null ? user.account() : user.name());
         entry.setAction(request.getMethod().toUpperCase() + " " + path);
         entry.setModule(moduleNameOf(path));
@@ -174,6 +180,19 @@ public class AuthInterceptor implements HandlerInterceptor {
         entry.setResult(response.getStatus() < 400 ? "成功" : "失败");
         entry.setDetail(truncate(request.getQueryString(), 255));
         auditLogMapper.insert(entry);
+    }
+
+    /** 审计行补操作人 id：按 portal + account 回查，失败不阻断审计写入。 */
+    private Long resolveAccountId(CurrentUser.User user) {
+        try {
+            User entry = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                    .eq(User::getPortal, user.portal())
+                    .eq(User::getAccount, user.account()));
+            return entry == null ? null : entry.getId();
+        } catch (Exception e) {
+            log.warn("审计账号回查失败：{} — {}", user.account(), e.getMessage());
+            return null;
+        }
     }
 
     private static String moduleNameOf(String path) {

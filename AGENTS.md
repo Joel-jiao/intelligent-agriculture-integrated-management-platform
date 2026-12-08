@@ -223,6 +223,8 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   `forceLogout`（401 / 改密）不调用；`/api/v1/auth/` 不产生 `operation` 行。
   `loginSessions` 表**无写入方、无页面消费**，属历史遗留；`/system/login-sessions` 与 `audit-logs` 同挂 `logs`
   （并保留 `workbench` 引用，避免该权限键失去唯一规则）。
+  **操作审计**：`appendAudit` 按 `portal + account` 回查 `users.id` 写 `accountId`；`/api/v1/auth/*` 仍不写 operation 行
+  （登出只写 `login` 审计，改密 / 注册当前无审计记录）；历史 operation 行 `accountId` 为空，前端「账号」列显示 `—`。
 
 ### 4.4 主键与状态
 
