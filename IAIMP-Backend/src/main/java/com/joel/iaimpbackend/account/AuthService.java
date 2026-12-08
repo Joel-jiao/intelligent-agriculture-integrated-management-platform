@@ -285,15 +285,35 @@ public class AuthService {
         tokenRevocationService.revokeAccount(user.account());
     }
 
-    public void logout(String token) {
+    public void logout(String token, String ip) {
         if (token == null || token.isBlank()) {
             return;
         }
         Map<String, Object> payload = jwtService.verify(token);
-        if (payload != null) {
-            Object jti = payload.get("jti");
-            tokenRevocationService.revokeJti(jti == null ? null : jti.toString());
+        if (payload == null) {
+            return;
         }
+        Object jti = payload.get("jti");
+        tokenRevocationService.revokeJti(jti == null ? null : jti.toString());
+        appendLogoutLog(CurrentUser.get(), ip);
+    }
+
+    /** 退出审计：与登录行同构（logType=login），accountId 按 portal + account 回查。 */
+    private void appendLogoutLog(CurrentUser.User user, String ip) {
+        if (user == null || user.portal() == null || user.account() == null) {
+            return;
+        }
+        Long accountId = null;
+        try {
+            User entry = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                    .eq(User::getPortal, user.portal())
+                    .eq(User::getAccount, user.account()));
+            accountId = entry == null ? null : entry.getId();
+        } catch (Exception ignored) {
+            // 查不到用户不影响登出
+        }
+        String name = user.name() == null || user.name().isBlank() ? user.account() : user.name();
+        appendLoginLog(accountId, name, user.portal(), "退出登录", "成功", ip);
     }
 
     private void assertNotLocked(String key) {

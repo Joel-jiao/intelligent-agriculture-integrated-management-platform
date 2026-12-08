@@ -991,4 +991,43 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
                 + "\"greenhouse\":\"1号温室\",\"stage\":\"苗期\",\"soil\":\"壤土\","
                 + "\"manager\":\"李明\",\"status\":\"正常\",\"color\":\"#22c55e\"}";
     }
+
+    @Test
+    void logoutRevokesTokenAndWritesLoginAudit() throws Exception {
+        String admin = login("admin", "admin");
+        Long adminId = jdbc.queryForObject(
+                "SELECT `id` FROM `users` WHERE `portal` = 'admin' AND `account` = 'admin'", Long.class);
+        long before = jdbc.queryForObject("SELECT COALESCE(MAX(`id`), 0) FROM `auditLogs`", Long.class);
+        try {
+            // 登出：吊销当前 jti，返回裸 {ok:true}
+            mockMvc.perform(withToken(post("/api/v1/auth/logout"), admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.ok").value(true));
+
+            // 旧令牌立即失效
+            mockMvc.perform(withToken(get("/api/v1/system/me"), admin))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(401));
+
+            // 写一条 login 审计，形状与登录行一致
+            String ops = login("ops", "ops");
+            List<JsonNode> rows = new ArrayList<>();
+            auditPage(ops, "login").path("data").path("records").forEach(rows::add);
+            assertThat(rows).anySatisfy(row -> {
+                assertThat(row.path("action").asText()).isEqualTo("退出登录");
+                assertThat(row.path("result").asText()).isEqualTo("成功");
+                assertThat(row.path("accountId").asLong()).isEqualTo(adminId);
+                assertThat(row.path("module").asText()).isEqualTo("管理员端");
+            });
+
+            // 拦截器跳过 /api/v1/auth/：登出不产生 operation 行
+            Integer operationRows = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM `auditLogs` WHERE `logType` = 'operation' "
+                            + "AND `action` = 'POST /api/v1/auth/logout'", Integer.class);
+            assertThat(operationRows).isZero();
+        } finally {
+            jdbc.update("DELETE FROM `auditLogs` WHERE `id` > ?", before);
+        }
+    }
+
 }

@@ -124,8 +124,8 @@ const pageTitle = computed(() => String(route.meta.title ?? '工作台'))
 const portalLabel = computed(() => portalNames[props.portal])
 const flush = computed(() => route.meta.flush === true)
 
-function doLogout() {
-  logout(props.portal)
+async function doLogout() {
+  await logout(props.portal)
   router.push(loginPaths[props.portal] ?? '/login')
 }
 </script>

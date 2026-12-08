@@ -218,6 +218,9 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
   锁定（429）在查库前抛出，**不**写审计。`GET /api/v1/system/audit-logs` 支持可选 `logType=login|operation`
   （不传返回全量，非法值 400）；前端「登录日志」页固定传 `login`、「操作审计」页固定传 `operation`
   （均走生成函数 `systemAuditLogsList`，固定传 `logType`）。
+  **退出登录**：前端 `useAuth.logout` 仅在「本次退出会清空令牌」时调用 `POST /auth/logout`（3 秒超时、失败静默），
+  服务端按 `jti` 吊销当前令牌并写一条 `logType=login` / `action=退出登录` 审计（`accountId` 按 `portal+account` 回查）；
+  `forceLogout`（401 / 改密）不调用；`/api/v1/auth/` 不产生 `operation` 行。
   `loginSessions` 表**无写入方、无页面消费**，属历史遗留。
 
 ### 4.4 主键与状态

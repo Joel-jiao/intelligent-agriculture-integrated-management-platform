@@ -59,7 +59,7 @@ public class AuthController {
     @PostMapping("/logout")
     @Operation(summary = "登出", description = "作废当前令牌（其他会话不受影响）")
     public Map<String, Boolean> logout(HttpServletRequest request) {
-        authService.logout(bearerToken(request));
+        authService.logout(bearerToken(request), clientIp(request));
         return Map.of("ok", true);
     }
 

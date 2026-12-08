@@ -1,5 +1,6 @@
 import { reactive, computed, ref } from 'vue'
 import { apiPost, ApiError } from '@/api/http'
+import { authLogoutCreate } from '@/api/generated'
 
 export type Portal = 'admin' | 'ops' | 'sup' | 'app'
 
@@ -130,7 +131,28 @@ export function useAuth() {
     }
   }
 
-  function logout(portal: Portal) {
+  /**
+   * 退出某个门户。
+   *
+   * 所有门户共用一个令牌，因此只有「本次退出会清空令牌」时才通知服务端吊销；
+   * 服务端失败（网络 / 超时 / 已失效）不阻塞本地登出。
+   */
+  async function logout(portal: Portal) {
+    const hasOtherSession = Object.keys(sessions).some(
+      (key) => key !== portal && Boolean(sessions[key as Portal]),
+    )
+    if (!hasOtherSession && token.value !== '') {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 3000)
+      try {
+        // Bearer 由生成客户端在请求时解析，必须等请求结束再清 localStorage
+        await authLogoutCreate({ signal: controller.signal })
+      } catch {
+        // 服务端吊销失败不阻塞本地登出
+      } finally {
+        window.clearTimeout(timer)
+      }
+    }
     delete sessions[portal]
     persist()
     // 所有业务端都退出后，清空访问令牌

@@ -35,9 +35,9 @@ const accountOpen = ref(false)
 const aboutOpen = ref(false)
 const logoutOpen = ref(false)
 
-function confirmLogout() {
+async function confirmLogout() {
   logoutOpen.value = false
-  auth.logout('app')
+  await auth.logout('app')
   toast.info('已退出农户移动端')
   router.push('/app/login')
 }

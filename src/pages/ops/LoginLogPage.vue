@@ -36,7 +36,10 @@ const filtered = computed(() => {
   })
 })
 
-const todayLogs = computed(() => rows.value.filter((item) => item.time.startsWith(todayKey)))
+// 「今日登录」口径只统计登录动作；退出登录计入总记录，不抬高登录数
+const todayLogs = computed(() =>
+  rows.value.filter((item) => item.time.startsWith(todayKey) && item.action !== '退出登录'),
+)
 const todaySuccess = computed(() => todayLogs.value.filter((item) => item.result === '成功').length)
 const todayFail = computed(() => todayLogs.value.filter((item) => item.result === '失败').length)
 
@@ -87,7 +90,7 @@ function exportLogs() {
     <PageHeader
       eyebrow="LOGIN AUDIT"
       title="登录日志"
-      description="记录各业务端的登录成功与失败尝试（含账号不存在的尝试），用于账号安全排查与合规审计；退出未记录"
+      description="记录各业务端的登录成功、失败尝试（含账号不存在的尝试）与退出登录，用于账号安全排查与合规审计"
     >
       <template #actions>
         <button class="btn" type="button" @click="refresh">刷新日志</button>
