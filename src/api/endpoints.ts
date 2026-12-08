@@ -20,6 +20,9 @@ import {
   farmPlotsList,
   farmWorkOrderExecutionsCreate,
   farmWorkOrderExecutionsList,
+  farmWorkOrderPhotosCreate,
+  farmWorkOrderPhotosDelete,
+  farmWorkOrderPhotosList,
   farmWorkOrdersList,
   farmerDeviceCommandsCreate,
   farmerDeviceCommandsList,
@@ -82,6 +85,7 @@ import type {
   WaterElectric,
   WorkOrder,
   WorkOrderExecution,
+  WorkOrderPhoto,
 } from '@/data/types'
 
 /** 集合型资源：列表接口地址 */
@@ -181,6 +185,26 @@ export const fetchWorkOrderExecutions = () =>
       '/farm/work-order-executions',
     ),
   )
+
+export const fetchWorkOrderPhotos = () =>
+  fetchAllPages<WorkOrderPhoto>((query) =>
+    callApi<PageLike<WorkOrderPhoto>>(farmWorkOrderPhotosList({ query }), '/farm/work-order-photos'),
+  )
+
+/** 上传工单现场照片（multipart：file + workOrderId；后端仅接受 image/*） */
+export const uploadWorkOrderPhoto = (workOrderId: string, file: File) =>
+  callApi<WorkOrderPhoto>(
+    farmWorkOrderPhotosCreate({ body: { file }, query: { workOrderId: Number(workOrderId) } }),
+    '/farm/work-order-photos',
+  ).then((row) => normalizeRow<WorkOrderPhoto>(row))
+
+/** 删除照片（照片行 + files 行 + 磁盘文件；仅 FARM） */
+export const deleteWorkOrderPhoto = (id: string) =>
+  apiDelete<void>(`/farm/work-order-photos/${encodeURIComponent(id)}`)
+
+/** 照片内容（图片 inline；fetch + Bearer 返回 Blob） */
+export const workOrderPhotoBlob = (id: string) =>
+  fetchBlob(`/farm/work-order-photos/${encodeURIComponent(id)}/content`)
 
 export const fetchDevices = () =>
   fetchAllPages<Device>((query) =>

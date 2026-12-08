@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { createWorkOrderExecution, ENDPOINTS } from '@/api/endpoints'
+import { createWorkOrderExecution, ENDPOINTS, uploadWorkOrderPhoto, workOrderPhotoBlob } from '@/api/endpoints'
 import {
   findPlot,
   materials,
@@ -12,9 +12,10 @@ import {
   plotName,
   reloadData,
   workOrderExecutions,
+  workOrderPhotos,
   workOrders,
 } from '@/api/store'
-import type { WorkOrder } from '@/data/types'
+import type { WorkOrder, WorkOrderPhoto } from '@/data/types'
 import { nowDateTime, today } from '@/utils/format'
 import { haversine, polygonCentroid } from '@/utils/geo'
 
@@ -177,34 +178,85 @@ async function handleCheckin() {
   }
 }
 
-interface PhotoItem {
-  id: number
-  name: string
+/** 本工单的现场照片（服务端数据，二进制落 files 表 + 本地磁盘） */
+const orderPhotos = computed(() =>
+  workOrderPhotos.filter((item) => item.workOrderId === routeId.value),
+)
+
+const uploadingPhoto = ref(false)
+
+/** 缩略图 Blob URL 缓存（按照片 id）；照片移出列表 / 卸载时 revoke */
+const photoUrls = reactive<Record<string, string>>({})
+const failedPhotos = reactive<Record<string, boolean>>({})
+
+async function ensurePhotoUrl(photo: WorkOrderPhoto) {
+  if (photoUrls[photo.id] || failedPhotos[photo.id]) return
+  try {
+    const blob = await workOrderPhotoBlob(photo.id)
+    photoUrls[photo.id] = URL.createObjectURL(blob)
+  } catch {
+    failedPhotos[photo.id] = true
+  }
 }
 
-/** 照片无对象存储：仅本地记录文件名，不假装上传成功 */
-const photos = ref<PhotoItem[]>([])
-let photoSeq = 0
+watch(
+  () => orderPhotos.value.map((item) => item.id).join(','),
+  () => {
+    const ids = new Set(orderPhotos.value.map((item) => item.id))
+    for (const [key, url] of Object.entries(photoUrls)) {
+      if (!ids.has(key)) {
+        URL.revokeObjectURL(url)
+        delete photoUrls[key]
+        delete failedPhotos[key]
+      }
+    }
+    for (const photo of orderPhotos.value) void ensurePhotoUrl(photo)
+  },
+  { immediate: true },
+)
 
-function onPhotoChange(event: Event) {
+onBeforeUnmount(() => {
+  for (const url of Object.values(photoUrls)) URL.revokeObjectURL(url)
+})
+
+/**
+ * 真实上传现场照片：multipart 提交到 /farm/work-order-photos（仅 image/*）。
+ * 多选时逐张上传，单张失败不影响其它；已成功的保留并刷新列表。
+ */
+async function onPhotoChange(event: Event) {
   const input = event.target as HTMLInputElement
-  const files = input.files
-  if (!files || files.length === 0) return
-  let added = 0
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i]
-    if (!file) continue
-    photoSeq += 1
-    photos.value.push({ id: photoSeq, name: file.name })
-    added += 1
+  const picked = Array.from(input.files ?? [])
+  if (picked.length === 0 || !order.value) return
+  if (order.value.status !== '进行中') {
+    toast.warn('工单当前状态不可上传照片')
+    input.value = ''
+    return
   }
-  if (added > 0) toast.info(`已记录 ${added} 个文件名（照片暂未上传服务端）`)
+  uploadingPhoto.value = true
+  let ok = 0
+  for (const file of picked) {
+    try {
+      await uploadWorkOrderPhoto(order.value.id, file)
+      ok += 1
+    } catch (error) {
+      toast.error(`「${file.name}」上传失败：${(error as Error).message || '接口异常'}`)
+    }
+  }
+  if (ok > 0) {
+    await reloadData(['workOrderPhotos'])
+    toast.success(`已上传 ${ok} 张现场照片`)
+  }
+  uploadingPhoto.value = false
   input.value = ''
 }
 
 async function submitAcceptance() {
   const current = order.value
   if (!current) return
+  if (orderPhotos.value.length === 0) {
+    toast.warn('提交验收前需至少上传 1 张现场照片')
+    return
+  }
   await patchRow(
     ENDPOINTS.workOrders,
     current.id,
@@ -222,7 +274,7 @@ interface StepItem {
 const steps: StepItem[] = [
   { title: '接单确认', desc: '确认作业要求并领取任务' },
   { title: 'GPS 打卡', desc: '到达地块完成定位打卡' },
-  { title: '上传照片', desc: '记录现场作业过程照片（暂存本地）' },
+  { title: '上传照片', desc: '上传现场照片作为验收依据' },
   { title: '提交结果', desc: '完成作业后提交验收' },
   { title: '验收完成', desc: '园区管理员验收归档' },
 ]
@@ -230,7 +282,7 @@ const steps: StepItem[] = [
 const stepStates = computed(() => [
   Boolean(order.value && order.value.status !== '待接单'),
   Boolean(checkin.value),
-  photos.value.length > 0,
+  orderPhotos.value.length > 0,
   order.value?.status === '待验收' || order.value?.status === '已完成',
   order.value?.status === '已完成',
 ])
@@ -304,7 +356,7 @@ function executionDesc(row: {
         </div>
         <div class="mobile-card">
           <p class="requirement">{{ order.requirement }}</p>
-          <p class="requirement-note">现场照片仅本地留存（暂未上传服务端）。</p>
+          <p class="requirement-note">现场照片将上传至服务端，作为验收依据。</p>
         </div>
       </section>
 
@@ -353,21 +405,40 @@ function executionDesc(row: {
       <section class="mobile-section">
         <div class="mobile-section__head">
           <h3>现场照片</h3>
-          <span class="tag tag--outline">{{ photos.length }} 张</span>
+          <span class="tag tag--outline">{{ orderPhotos.length }} 张</span>
         </div>
         <div class="mobile-card">
-          <label class="mobile-upload upload-box">
-            <input class="upload-input" type="file" accept="image/*" multiple @change="onPhotoChange" />
-            <span>{{ photos.length > 0 ? '点击继续添加现场照片' : '点击选择现场照片，支持多选' }}</span>
+          <label v-if="order.status === '进行中'" class="mobile-upload upload-box">
+            <input
+              class="upload-input"
+              type="file"
+              accept="image/*"
+              multiple
+              :disabled="uploadingPhoto"
+              @change="onPhotoChange"
+            />
+            <span>{{ uploadingPhoto ? '上传中…' : orderPhotos.length > 0 ? '点击继续添加现场照片' : '点击选择现场照片，支持多选' }}</span>
           </label>
-          <div v-if="photos.length > 0" class="photo-list">
-            <div v-for="photo in photos" :key="photo.id" class="mobile-list-item photo-row">
-              <span class="mobile-icon">图</span>
-              <span class="photo-name">{{ photo.name }}</span>
-              <StatusTag text="本地记录" tone="info" />
+          <div v-if="orderPhotos.length > 0" class="photo-list">
+            <div v-for="(photo, index) in orderPhotos" :key="photo.id" class="mobile-list-item photo-row">
+              <img
+                v-if="photoUrls[photo.id]"
+                :src="photoUrls[photo.id]"
+                class="photo-thumb"
+                alt="现场照片"
+              />
+              <span v-else class="mobile-icon">图</span>
+              <div class="photo-meta">
+                <span class="photo-name">现场照片 {{ index + 1 }}</span>
+                <small class="photo-sub font-num">{{ photo.createdAt ?? '—' }} · {{ photo.uploader }}</small>
+              </div>
+              <StatusTag text="已上传" tone="ok" />
             </div>
           </div>
-          <p v-else class="upload-hint">照片仅保存在本机，暂未上传服务端。</p>
+          <p v-else-if="order.status === '进行中'" class="upload-hint">
+            暂无现场照片，作业完成后请上传，作为验收依据。
+          </p>
+          <p v-else class="upload-hint">本工单暂无现场照片记录。</p>
         </div>
       </section>
 
@@ -462,10 +533,17 @@ function executionDesc(row: {
                   : '到达地块后点击打卡，系统将记录定位与时间'
               }}
             </p>
-            <button class="mobile-btn mobile-btn--full" type="button" @click="submitAcceptance">
+            <button
+              class="mobile-btn mobile-btn--full"
+              type="button"
+              :disabled="uploadingPhoto"
+              @click="submitAcceptance"
+            >
               提交验收
             </button>
-            <p class="action-hint">现场照片仅本地留存，未上传服务端</p>
+            <p class="action-hint">
+              {{ orderPhotos.length > 0 ? `已上传 ${orderPhotos.length} 张现场照片，可提交验收` : '提交验收前需至少上传 1 张现场照片' }}
+            </p>
           </template>
 
           <div v-if="order.status === '待验收'" class="status-note">
@@ -652,6 +730,31 @@ function executionDesc(row: {
   color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.photo-row {
+  gap: 9px;
+}
+
+.photo-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+}
+
+.photo-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.photo-sub {
+  font-size: 10px;
+  color: var(--faint);
 }
 
 .upload-hint {

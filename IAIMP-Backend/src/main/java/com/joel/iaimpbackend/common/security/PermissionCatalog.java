@@ -44,6 +44,10 @@ public class PermissionCatalog {
             new Rule("GET", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
             new Rule("POST", "/api/v1/farm/work-order-executions", Set.of(FARM, APP_TASKS)),
             new Rule("*", "/api/v1/farm/work-order-executions", Set.of(FARM)),
+            // 工单现场照片：农户可传可看（含 content 预览），删除仅农场管理员
+            new Rule("GET", "/api/v1/farm/work-order-photos", Set.of(FARM, APP_TASKS)),
+            new Rule("POST", "/api/v1/farm/work-order-photos", Set.of(FARM, APP_TASKS)),
+            new Rule("*", "/api/v1/farm/work-order-photos", Set.of(FARM)),
             new Rule("*", "/api/v1/farm", Set.of(FARM)),
             new Rule("POST", "/api/v1/farmer/trace-submissions", Set.of(APP_TRACE, TRACE)),
             new Rule("*", "/api/v1/farmer/device-controls", Set.of(APP_DEVICE, CONTROL)),

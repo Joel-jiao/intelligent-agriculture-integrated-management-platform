@@ -56,6 +56,18 @@ class PermissionCatalogTest {
     }
 
     @Test
+    void appWorkOrderPhotosUploadAndPreviewButNotDelete() {
+        assertTrue(catalog.required("GET", "/api/v1/farm/work-order-photos").orElseThrow()
+                .contains(Permissions.APP_TASKS));
+        assertTrue(catalog.required("POST", "/api/v1/farm/work-order-photos").orElseThrow()
+                .contains(Permissions.APP_TASKS));
+        assertTrue(catalog.required("GET", "/api/v1/farm/work-order-photos/1/content").orElseThrow()
+                .contains(Permissions.APP_TASKS));
+        assertFalse(catalog.required("DELETE", "/api/v1/farm/work-order-photos").orElseThrow()
+                .contains(Permissions.APP_TASKS));
+    }
+
+    @Test
     void appDevicesAndEnvReadingsAreReadOnly() {
         assertTrue(catalog.required("GET", "/api/v1/iot/devices").orElseThrow()
                 .contains(Permissions.APP_DEVICE));

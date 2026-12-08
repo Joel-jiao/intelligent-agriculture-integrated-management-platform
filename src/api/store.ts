@@ -48,6 +48,7 @@ import {
   fetchVideoReplays,
   fetchWaterElectric,
   fetchWorkOrderExecutions,
+  fetchWorkOrderPhotos,
   fetchWorkOrders,
 } from './endpoints'
 import type { LoginAuditRow, LoginSessionRow } from './endpoints'
@@ -78,6 +79,7 @@ import type {
   WaterElectric,
   WorkOrder,
   WorkOrderExecution,
+  WorkOrderPhoto,
 } from '@/data/types'
 
 export type BackendStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -192,6 +194,8 @@ export const farmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
 export const myFarmerPlots: FarmerPlot[] = reactive<FarmerPlot[]>([])
 /** 工单执行记录（GPS 打卡等；按 workOrderId 过滤） */
 export const workOrderExecutions: WorkOrderExecution[] = reactive<WorkOrderExecution[]>([])
+/** 工单现场照片（二进制落 files；按 workOrderId 过滤） */
+export const workOrderPhotos: WorkOrderPhoto[] = reactive<WorkOrderPhoto[]>([])
 export const dictTypes: DictType[] = reactive<DictType[]>([])
 
 /* ---------- 页面级明细记录：结构由使用页面声明，数据同样只来自后端 ---------- */
@@ -257,6 +261,7 @@ function clearAll() {
   fillArray(farmerPlots, [])
   fillArray(myFarmerPlots, [])
   fillArray(workOrderExecutions, [])
+  fillArray(workOrderPhotos, [])
   fillArray(dictTypes, [])
   fillArray(envLabels, [])
   fillArray(controlLogs, [])
@@ -311,6 +316,7 @@ export type DataKey =
   | 'farmerPlots'
   | 'myFarmerPlots'
   | 'workOrderExecutions'
+  | 'workOrderPhotos'
   | 'dictTypes'
   | 'controlLogs'
   | 'linkageStrategies'
@@ -381,6 +387,10 @@ const loaders: Record<DataKey, Loader> = {
   workOrderExecutions: {
     load: fetchWorkOrderExecutions,
     fill: (d) => fillArray(workOrderExecutions, d as WorkOrderExecution[]),
+  },
+  workOrderPhotos: {
+    load: fetchWorkOrderPhotos,
+    fill: (d) => fillArray(workOrderPhotos, d as WorkOrderPhoto[]),
   },
   dictTypes: { load: fetchDictTypes, fill: (d) => fillArray(dictTypes, d as DictType[]) },
 

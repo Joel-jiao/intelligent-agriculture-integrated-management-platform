@@ -6,7 +6,9 @@ import com.joel.iaimpbackend.common.result.ApiResult;
 import com.joel.iaimpbackend.common.result.PageResult;
 import com.joel.iaimpbackend.common.security.DataScopeService;
 import com.joel.iaimpbackend.entity.WorkOrder;
+import com.joel.iaimpbackend.entity.WorkOrderPhoto;
 import com.joel.iaimpbackend.mapper.WorkOrderMapper;
+import com.joel.iaimpbackend.mapper.WorkOrderPhotoMapper;
 import com.joel.iaimpbackend.support.NaturalKeyGenerator;
 import com.joel.iaimpbackend.support.StateMachine;
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,14 +30,17 @@ import java.util.Set;
 public class WorkOrderController extends BaseCrudController<WorkOrder> {
 
     private final WorkOrderMapper mapper;
+    private final WorkOrderPhotoMapper photoMapper;
     private final NaturalKeyGenerator generator;
     private final StateMachine stateMachine;
     private final DataScopeService dataScope;
 
-    public WorkOrderController(WorkOrderMapper mapper, NaturalKeyGenerator generator,
+    public WorkOrderController(WorkOrderMapper mapper, WorkOrderPhotoMapper photoMapper,
+                               NaturalKeyGenerator generator,
                                StateMachine stateMachine, DataScopeService dataScope) {
         super(mapper);
         this.mapper = mapper;
+        this.photoMapper = photoMapper;
         this.generator = generator;
         this.stateMachine = stateMachine;
         this.dataScope = dataScope;
@@ -83,6 +88,11 @@ public class WorkOrderController extends BaseCrudController<WorkOrder> {
         dataScope.assertPlotAllowed(existing.getPlotId());
         if (order.getStatus() != null) {
             stateMachine.assertTransition("workOrders", existing.getStatus(), order.getStatus());
+            // 提交验收门禁：必须至少上传 1 张现场照片（页面文案已承诺）
+            if ("待验收".equals(order.getStatus()) && photoMapper.selectCount(
+                    new LambdaQueryWrapper<WorkOrderPhoto>().eq(WorkOrderPhoto::getWorkOrderId, id)) == 0) {
+                throw ApiException.badRequest("提交验收前需至少上传 1 张现场照片");
+            }
         }
         order.setId(id);
         assertUpdated(mapper.updateById(order), id);

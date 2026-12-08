@@ -731,6 +731,19 @@ CREATE TABLE IF NOT EXISTS `files` (
     CONSTRAINT `ck_file_type` CHECK (`type` IN ('图片','文档','视频'))
 ) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '文件存储（删 size 展示串，留 sizeMB）';
 
+CREATE TABLE IF NOT EXISTS `workOrderPhotos` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `workOrderId` BIGINT UNSIGNED NOT NULL COMMENT '工单（workOrders.id）',
+    `fileId` BIGINT UNSIGNED NOT NULL COMMENT '文件（files.id，二进制与元数据在该表）',
+    `uploader` VARCHAR(64) NOT NULL COMMENT '上传人（姓名快照，取当前登录用户）',
+    `createdAt` DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+    PRIMARY KEY (`id`),
+    KEY `idx_wop_order` (`workOrderId`),
+    KEY `idx_wop_file` (`fileId`),
+    CONSTRAINT `fk_wop_order` FOREIGN KEY (`workOrderId`) REFERENCES `workOrders` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `fk_wop_file` FOREIGN KEY (`fileId`) REFERENCES `files` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '工单现场照片（二进制落 files + 本地磁盘，删除时两行同删）';
+
 CREATE TABLE IF NOT EXISTS `exportRecords` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
     `name` VARCHAR(128) NOT NULL COMMENT '文件名',

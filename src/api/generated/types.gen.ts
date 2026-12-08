@@ -675,6 +675,32 @@ export type ApiResultWorkOrder = {
     data?: WorkOrder;
 };
 
+/**
+ * 统一响应
+ */
+export type ApiResultWorkOrderPhoto = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: WorkOrderPhoto;
+};
+
+/**
+ * 业务数据
+ */
+export type WorkOrderPhoto = {
+    id?: number;
+    workOrderId?: number;
+    fileId?: number;
+    uploader?: string;
+    createdAt?: string;
+};
+
 export type WorkOrderExecution = {
     id?: number;
     workOrderId?: number;
@@ -2071,6 +2097,47 @@ export type PageResultWorkOrder = {
 /**
  * 统一响应
  */
+export type ApiResultPageResultWorkOrderPhoto = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: PageResultWorkOrderPhoto;
+};
+
+/**
+ * 分页结果
+ */
+export type PageResultWorkOrderPhoto = {
+    /**
+     * 当前页记录
+     */
+    records?: Array<WorkOrderPhoto>;
+    /**
+     * 总记录数
+     */
+    total?: number;
+    /**
+     * 当前页码（从 1 开始）
+     */
+    current?: number;
+    /**
+     * 每页大小
+     */
+    size?: number;
+    /**
+     * 总页数
+     */
+    pages?: number;
+};
+
+/**
+ * 统一响应
+ */
 export type ApiResultPageResultWorkOrderExecution = {
     /**
      * 状态码，200 表示成功
@@ -3249,6 +3316,46 @@ export type FarmWorkOrdersCreateResponses = {
 };
 
 export type FarmWorkOrdersCreateResponse = FarmWorkOrdersCreateResponses[keyof FarmWorkOrdersCreateResponses];
+
+export type FarmWorkOrderPhotosListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+        workOrderId?: number;
+    };
+    url: '/api/v1/farm/work-order-photos';
+};
+
+export type FarmWorkOrderPhotosListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultWorkOrderPhoto;
+};
+
+export type FarmWorkOrderPhotosListResponse = FarmWorkOrderPhotosListResponses[keyof FarmWorkOrderPhotosListResponses];
+
+export type FarmWorkOrderPhotosCreateData = {
+    body?: {
+        file: Blob | File;
+    };
+    path?: never;
+    query: {
+        workOrderId: number;
+    };
+    url: '/api/v1/farm/work-order-photos';
+};
+
+export type FarmWorkOrderPhotosCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultWorkOrderPhoto;
+};
+
+export type FarmWorkOrderPhotosCreateResponse = FarmWorkOrderPhotosCreateResponses[keyof FarmWorkOrderPhotosCreateResponses];
 
 export type FarmWorkOrderExecutionsListData = {
     body?: never;
@@ -5671,6 +5778,24 @@ export type FarmerDeviceCommandsGetResponses = {
 
 export type FarmerDeviceCommandsGetResponse = FarmerDeviceCommandsGetResponses[keyof FarmerDeviceCommandsGetResponses];
 
+export type FarmWorkOrderPhotosContentGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/farm/work-order-photos/{id}/content';
+};
+
+export type FarmWorkOrderPhotosContentGetResponses = {
+    /**
+     * OK
+     */
+    200: Blob | File;
+};
+
+export type FarmWorkOrderPhotosContentGetResponse = FarmWorkOrderPhotosContentGetResponses[keyof FarmWorkOrderPhotosContentGetResponses];
+
 export type ControlDeviceCommandsGetData = {
     body?: never;
     path: {
@@ -5688,3 +5813,21 @@ export type ControlDeviceCommandsGetResponses = {
 };
 
 export type ControlDeviceCommandsGetResponse = ControlDeviceCommandsGetResponses[keyof ControlDeviceCommandsGetResponses];
+
+export type FarmWorkOrderPhotosDeleteData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/farm/work-order-photos/{id}';
+};
+
+export type FarmWorkOrderPhotosDeleteResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultVoid;
+};
+
+export type FarmWorkOrderPhotosDeleteResponse = FarmWorkOrderPhotosDeleteResponses[keyof FarmWorkOrderPhotosDeleteResponses];

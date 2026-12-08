@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { ENDPOINTS } from '@/api/endpoints'
-import { findPlot, plotName, workOrderExecutions, workOrders as seedWorkOrders } from '@/api/store'
-import type { WorkOrder } from '@/data/types'
+import { deleteWorkOrderPhoto, ENDPOINTS, workOrderPhotoBlob } from '@/api/endpoints'
+import {
+  findPlot,
+  plotName,
+  reloadData,
+  workOrderExecutions,
+  workOrderPhotos,
+  workOrders as seedWorkOrders,
+} from '@/api/store'
+import type { WorkOrder, WorkOrderPhoto } from '@/data/types'
 
 const toast = useToast()
 const route = useRoute()
@@ -126,13 +133,61 @@ function usageValue(row: { hours?: number; amount?: number; amountUnit?: string 
   return parts.join(' · ') || '—'
 }
 
-interface PhotoItem {
-  id: number
-  name: string
+/** 本工单的现场照片（服务端数据，二进制落 files 表） */
+const orderPhotos = computed(() =>
+  workOrderPhotos.filter((item) => item.workOrderId === routeId.value),
+)
+
+const deletingPhotoId = ref('')
+
+/** 缩略图 Blob URL 缓存（按照片 id）；照片移出列表 / 卸载时 revoke */
+const photoUrls = reactive<Record<string, string>>({})
+const failedPhotos = reactive<Record<string, boolean>>({})
+
+async function ensurePhotoUrl(photo: WorkOrderPhoto) {
+  if (photoUrls[photo.id] || failedPhotos[photo.id]) return
+  try {
+    const blob = await workOrderPhotoBlob(photo.id)
+    photoUrls[photo.id] = URL.createObjectURL(blob)
+  } catch {
+    failedPhotos[photo.id] = true
+  }
 }
 
-const photos = ref<PhotoItem[]>([])
-let photoSeq = 0
+watch(
+  () => orderPhotos.value.map((item) => item.id).join(','),
+  () => {
+    const ids = new Set(orderPhotos.value.map((item) => item.id))
+    for (const [key, url] of Object.entries(photoUrls)) {
+      if (!ids.has(key)) {
+        URL.revokeObjectURL(url)
+        delete photoUrls[key]
+        delete failedPhotos[key]
+      }
+    }
+    for (const photo of orderPhotos.value) void ensurePhotoUrl(photo)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  for (const url of Object.values(photoUrls)) URL.revokeObjectURL(url)
+})
+
+/** 删除照片：照片行 + files 行 + 磁盘文件同时移除（仅 FARM 权限） */
+async function removePhoto(photo: WorkOrderPhoto) {
+  if (deletingPhotoId.value) return
+  deletingPhotoId.value = photo.id
+  try {
+    await deleteWorkOrderPhoto(photo.id)
+    await reloadData(['workOrderPhotos'])
+    toast.success('现场照片已删除')
+  } catch (error) {
+    toast.error(`删除失败：${(error as Error).message || '接口异常'}`)
+  } finally {
+    deletingPhotoId.value = ''
+  }
+}
 
 async function acceptOrder() {
   const target = order.value
@@ -180,24 +235,6 @@ async function approve() {
     [orderList, seedWorkOrders],
     { success: '验收通过，工单已归档' },
   )
-}
-
-function onPhotoChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = input.files
-  if (!files || files.length === 0) return
-  for (let i = 0; i < files.length; i += 1) {
-    const file = files[i]
-    if (!file) continue
-    photoSeq += 1
-    photos.value.push({ id: photoSeq, name: file.name })
-  }
-  toast.success(`已添加 ${files.length} 张现场照片`)
-  input.value = ''
-}
-
-function removePhoto(id: number) {
-  photos.value = photos.value.filter((item) => item.id !== id)
 }
 </script>
 
@@ -369,25 +406,36 @@ function removePhoto(id: number) {
 
           <section class="card">
             <div class="card__head">
-              <div class="card__title">现场照片 <span class="card__sub">{{ photos.length }} 张</span></div>
-              <label class="btn btn--sm" style="position: relative; overflow: hidden">
-                选择照片
-                <input type="file" accept="image/*" multiple style="position: absolute; inset: 0; opacity: 0; cursor: pointer" @change="onPhotoChange" />
-              </label>
+              <div class="card__title">现场照片 <span class="card__sub">{{ orderPhotos.length }} 张</span></div>
             </div>
             <div class="card__body">
-              <div v-if="photos.length === 0" class="empty" style="padding: 24px">
+              <div v-if="orderPhotos.length === 0" class="empty" style="padding: 24px">
                 <span class="empty__mark">图</span>
-                尚未上传现场照片
+                尚未上传现场照片（由执行农户上传）
               </div>
               <div v-else class="photo-grid">
-                <div v-for="photo in photos" :key="photo.id" class="photo-thumb">
-                  <span class="photo-thumb__mark">IMG</span>
-                  <span class="photo-thumb__name" :title="photo.name">{{ photo.name }}</span>
-                  <button class="photo-thumb__del" type="button" @click="removePhoto(photo.id)">×</button>
+                <div v-for="(photo, index) in orderPhotos" :key="photo.id" class="photo-thumb">
+                  <img
+                    v-if="photoUrls[photo.id]"
+                    :src="photoUrls[photo.id]"
+                    alt="现场照片"
+                    class="photo-thumb__img"
+                  />
+                  <span v-else class="photo-thumb__mark">IMG</span>
+                  <span class="photo-thumb__name">照片 {{ index + 1 }} · {{ photo.uploader }}</span>
+                  <button
+                    class="photo-thumb__del"
+                    type="button"
+                    :disabled="deletingPhotoId === photo.id"
+                    @click="removePhoto(photo)"
+                  >
+                    ×
+                  </button>
                 </div>
               </div>
-              <div class="notice" style="margin-top: 10px">照片仅演示文件名记录，提交验收时将与工单一并归档。</div>
+              <div class="notice" style="margin-top: 10px">
+                照片由执行农户上传至服务端；提交验收需至少 1 张，删除会同时移除文件记录。
+              </div>
             </div>
           </section>
         </div>
@@ -406,6 +454,13 @@ function removePhoto(id: number) {
 </template>
 
 <style scoped>
+.photo-thumb__img {
+  width: 100%;
+  height: 74px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
 .usage-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

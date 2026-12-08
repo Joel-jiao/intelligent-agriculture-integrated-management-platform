@@ -166,6 +166,18 @@ export interface WorkOrderExecution {
   createdAt?: string
 }
 
+/** 工单现场照片（二进制落 files 表 + 本地磁盘，本行只挂工单关联） */
+export interface WorkOrderPhoto {
+  id: string
+  /** 工单（workOrders.id） */
+  workOrderId: string
+  /** 文件（files.id，二进制与元数据在该表） */
+  fileId: string
+  /** 上传人（姓名快照，来自 files.uploader） */
+  uploader: string
+  createdAt?: string
+}
+
 export interface Material {
   id: string
   /** 乐观锁版本号（后端 16 张有更新接口的表返回；只读表无此字段） */

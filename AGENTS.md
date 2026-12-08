@@ -52,7 +52,7 @@
 | 前端 | Vue 3.5（`<script setup>`）、TypeScript 6、Vite 8、Vue Router 4、Ant Design Vue 4、dayjs；Hey API 生成接口客户端 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC、MyBatis-Plus 3.5.7、Knife4j 4.5 |
 | 实时 | Eclipse Paho MQTT 1.2.5（订阅 `devices.topic`）+ Spring MVC `SseEmitter`（`GET /api/v1/iot/env-stream`） |
-| 数据库 | MySQL 8.0（库 `agri_platform`，**39 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
+| 数据库 | MySQL 8.0（库 `agri_platform`，**40 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
 | 鉴权 | 手写 HS256 JWT（`exp` 为**毫秒**），`Authorization: Bearer <token>` |
 
 ---
@@ -95,7 +95,7 @@ docker compose up -d --build                 # 前端 nginx + 后端 + MySQL 一
 ### 数据库
 
 ```bash
-# 唯一建表脚本：agri_platform.sql（39 表 + 1 视图 + 初始角色/权限/账号，密码 12345678）
+# 唯一建表脚本：agri_platform.sql（40 表 + 1 视图 + 初始角色/权限/账号，密码 12345678）
 mysql --default-character-set=utf8mb4 -u root -p < "IAIMP-Backend/sql/agri_platform.sql"
 # 可选：业务演示数据（地块/工单/设备/批次等），生产不要执行
 mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/sql/agri_platform_演示数据.sql"
@@ -140,12 +140,12 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 ├── Dockerfile / docker-compose.yml
 └── IAIMP-Backend/
     ├── Dockerfile
-    ├── sql/                   # agri_platform.sql（39 表 + 1 视图 + 初始账号）
+    ├── sql/                   # agri_platform.sql（40 表 + 1 视图 + 初始账号）
     │                          # agri_platform_演示数据.sql（可选业务演示数据）
     └── src/main/java/com/joel/iaimpbackend/
         ├── account/           # 登录、注册、改密（查 users / roles）
         ├── api/               # 各领域控制器（Farm/Iot/Control/Trace/System/Open/…）
-        ├── entity/            # 39 个 MyBatis-Plus 实体（@TableName 与表名一致）
+        ├── entity/            # 40 个 MyBatis-Plus 实体（@TableName 与表名一致）
         ├── mapper/            # BaseMapper 子接口 + ParkStatMapper（视图只读）
         ├── common/
         │   ├── config/        # MyBatis-Plus 分页/乐观锁、Jackson、CORS、Knife4j、拦截器注册
@@ -322,6 +322,20 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - 演示数据 2 条 `files` 行没有对应二进制，下载 404 属预期；Docker 卷与 `scripts/backup.sh` 的 `UPLOAD_DIR`
   必须同批维护。本地盘不共享：多实例部署需共享卷或换对象存储，否则跨实例下载 404。
 
+### 4.12 工单现场照片
+
+- 照片 = `workOrderPhotos` 关联行（workOrderId + fileId + uploader 快照）+ `files` 行 + 本地磁盘文件，
+  三者一体；**删除照片**（`DELETE /api/v1/farm/work-order-photos/{id}`，仅 FARM）同事务删两行、尽力删文件。
+- 接口形状与 work-order-executions 一致：`GET/POST /api/v1/farm/work-order-photos` → `FARM, APP_TASKS`，
+  其余 `FARM`；`GET /{id}/content` 服务端按照片 → files → `FileStorageService.resolve` 流式转发（图片 inline），
+  **不放开** `/system/files/*` 给农户。所有读写都按 工单 → plotId 做数据范围校验。
+- `POST` 仅接受 `image/*`（其余 400）；二进制走共用 `FileUploadService`（发号 `F-`、落盘、插 files 行、失败删文件），
+  `/system/files/upload` 与照片上传共用该服务，改上传口径两处同步。
+- **验收门禁**：`PATCH /farm/work-orders/{id}` 状态流转到 `待验收` 时校验照片数 ≥ 1（否则 400「提交验收前需至少上传 1 张现场照片」）；
+  接单 / 进行中 / 验收通过不受影响。前端提交按钮同步拦截。
+- 管理端详情页只预览/删除照片（不上传）；上传是执行农户的动作。工单删除级联只删照片行（FK CASCADE），
+  `files` 行与磁盘文件会残留（运维可在文件存储页手动清理）——页面不得宣称「随工单一并删除」。
+
 ---
 
 ## 5. 常见改造路径
@@ -391,7 +405,7 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 
 ## 7. 数据库
 
-- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**39 张表 + 1 个视图（`vw_parkStat`）**。
+- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**40 张表 + 1 个视图（`vw_parkStat`）**。
 - 初始数据在 `agri_platform.sql` 末尾：`roles`、`role_permissions`、`users`（BCrypt，密码 `12345678`）。
 - 演示数据在 `agri_platform_演示数据.sql`：按外键依赖顺序插入，`INSERT IGNORE` 幂等，结尾回写 `idSequences` 防撞号；
   **生产不要执行**。
