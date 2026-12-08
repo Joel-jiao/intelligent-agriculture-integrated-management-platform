@@ -374,6 +374,33 @@ CREATE TABLE IF NOT EXISTS `deviceControlLogs` (
     CONSTRAINT `fk_dcl_device` FOREIGN KEY (`deviceId`) REFERENCES `devices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备控制与操作日志';
 
+-- 设备控制命令：待下发 → 已下发 → 成功/失败/超时。
+-- 与 deviceControlLogs 解耦：日志只在终态补写一条（result 仅 成功/失败），
+-- 命令生命周期（含已下发/超时）由本表承载；不存 payload 大字段（动作仅启停）。
+CREATE TABLE IF NOT EXISTS `deviceCommands` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '命令ID',
+    `no` VARCHAR(64) NOT NULL COMMENT '命令编号（业务自然键，CMD-yyyyMMdd-0001）',
+    `deviceId` BIGINT UNSIGNED NOT NULL COMMENT '目标设备（devices.id）',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块快照（plots.id）',
+    `action` VARCHAR(16) NOT NULL COMMENT '动作：启动/停止',
+    `status` VARCHAR(16) NOT NULL COMMENT '状态：待下发/已下发/成功/失败/超时',
+    `operator` VARCHAR(32) NULL COMMENT '操作人（姓名快照）',
+    `requestedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '请求时间',
+    `dispatchedAt` DATETIME NULL COMMENT '下发时间',
+    `finishedAt` DATETIME NULL COMMENT '终态时间',
+    `resultMessage` VARCHAR(255) NULL COMMENT '结果说明 / 失败原因',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_dc_no` (`no`),
+    KEY `idx_dc_device` (`deviceId`),
+    KEY `idx_dc_status` (`status`),
+    KEY `idx_dc_requested` (`requestedAt`),
+    CONSTRAINT `ck_dc_action` CHECK (`action` IN ('启动','停止')),
+    CONSTRAINT `ck_dc_status` CHECK (`status` IN ('待下发','已下发','成功','失败','超时')),
+    CONSTRAINT `fk_dc_device` FOREIGN KEY (`deviceId`) REFERENCES `devices` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `fk_dc_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '设备控制命令（下发/回执/超时生命周期）';
+
 CREATE TABLE IF NOT EXISTS `linkageStrategies` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
     `no` VARCHAR(64) NOT NULL COMMENT '策略编号（业务自然键，原 LS-01）',
@@ -471,6 +498,32 @@ CREATE TABLE IF NOT EXISTS `messages` (
     KEY `idx_msg_time` (`time`),
     CONSTRAINT `ck_msg_level` CHECK (`level` IN ('紧急','重要','一般'))
 ) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内消息（from→from_account）';
+
+CREATE TABLE IF NOT EXISTS `alarmRules` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',
+    `no` VARCHAR(64) NOT NULL COMMENT '规则编号（业务自然键，AR-NN）',
+    `name` VARCHAR(64) NOT NULL COMMENT '规则名称',
+    `plotId` BIGINT UNSIGNED NOT NULL COMMENT '地块（plots.id）',
+    `metric` VARCHAR(32) NOT NULL COMMENT '指标：temperature/humidity/soilTemperature/soilMoisture/co2/light/ph/waterTemperature',
+    `operator` VARCHAR(4) NOT NULL COMMENT '比较符：> / >= / < / <=',
+    `thresholdNum` DECIMAL(14,3) NOT NULL COMMENT '阈值',
+    `level` VARCHAR(16) NOT NULL COMMENT '级别：紧急/重要/一般',
+    `title` VARCHAR(128) NULL COMMENT '告警标题（空则按指标与阈值自动生成）',
+    `enabled` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+    `cooldownMinutes` INT NOT NULL DEFAULT 60 COMMENT '去重冷却（分钟）',
+    `lastTriggered` DATETIME NULL COMMENT '最近触发时间（调度器维护）',
+    `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_ar_no` (`no`),
+    KEY `idx_ar_plot` (`plotId`),
+    KEY `idx_ar_enabled` (`enabled`),
+    CONSTRAINT `ck_ar_level` CHECK (`level` IN ('紧急', '重要', '一般')),
+    CONSTRAINT `ck_ar_metric` CHECK (`metric` IN ('temperature', 'humidity', 'soilTemperature',
+        'soilMoisture', 'co2', 'light', 'ph', 'waterTemperature')),
+    CONSTRAINT `ck_ar_operator` CHECK (`operator` IN ('>', '>=', '<', '<=')),
+    CONSTRAINT `ck_ar_cooldown` CHECK (`cooldownMinutes` > 0),
+    CONSTRAINT `fk_ar_plot` FOREIGN KEY (`plotId`) REFERENCES `plots` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '告警规则（引擎按地块+指标+阈值扫描 envReadings）';
 
 -- =====================================================================
 -- 九、产品溯源

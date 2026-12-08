@@ -21,7 +21,7 @@
 | 溯源 H5 `/trace/h5/:code` | 消费者 | 微信扫码免登录查看产地、批次、农事时间线、检测报告 |
 | 业务端总览 `/portals` | 所有人 | 各门户入口导航（免登录） |
 
-规模化数据：**61 个 Vue 页面组件**、**163 个 REST 操作**、**37 张表 + 1 个视图（`vw_parkStat`）**（`roles` / `role_permissions` / `users` + 业务表 + `idSequences` / `auditLogs` 等基础设施表）。
+规模化数据：**61 个 Vue 页面组件**、**REST 操作以 `/v3/api-docs` 为准**、**39 张表 + 1 个视图（`vw_parkStat`）**（`roles` / `role_permissions` / `users` + 业务表 + `idSequences` / `auditLogs` 等基础设施表）。
 
 ---
 
@@ -36,8 +36,9 @@
 | 状态 | 轻量自建仓库：`reactive` 容器 + 统一加载，无 Pinia/Vuex |
 | 图表 / 地图 | 自绘 SVG 组件（LineChart / BarChart / DonutChart / GisMap），不引入图表库 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC |
+| 实时 | Eclipse Paho MQTT + SSE（`GET /api/v1/iot/env-stream`，默认关闭需 broker） |
 | 持久化 | MyBatis-Plus 3.5.7（实体 / Mapper，分页 + 乐观锁插件） |
-| 数据库 | MySQL 8.0（`utf8mb4`）：37 张表 + 1 个视图（`vw_parkStat`） |
+| 数据库 | MySQL 8.0（`utf8mb4`）：39 张表 + 1 个视图（`vw_parkStat`） |
 | 认证 | 手写 HS256 JWT，`Authorization: Bearer <token>`，有效期 12 小时 |
 | 接口文档 | Knife4j 4.5 / OpenAPI 3；前端客户端由 Hey API 生成 |
 
@@ -57,13 +58,13 @@
 ┌───────────────────────────▼────────────────────────────────────┐
 │  Spring Boot (3001)                                            │
 │  ├─ AuthInterceptor  白名单 + JWT + PermissionCatalog 模块鉴权  │
-│  ├─ api/*Controller  37 张表对应的领域控制器，共 163 个操作      │
+│  ├─ api/*Controller  39 张表对应的领域控制器（操作见 api-docs）  │
 │  ├─ entity / mapper  MyBatis-Plus 实体与 Mapper（分页/乐观锁）  │
 │  └─ support          NaturalKeyGenerator 发号 / StateMachine   │
 └───────────────────────────┬────────────────────────────────────┘
                             │ JDBC
                   ┌────────────────────────────┐
-                  │  MySQL 8 · agri_platform   │   37 张表 + 1 个视图（`vw_parkStat`）
+                  │  MySQL 8 · agri_platform   │   39 张表 + 1 个视图（`vw_parkStat`）
                   └────────────────────────────┘
 ```
 
@@ -88,7 +89,7 @@ intelligent-agriculture-integrated-management-platform/
 │   ├── utils/format.ts 格式化与 CSV 导出
 │   └── assets/theme.css 设计系统（CSS 变量 + 明暗主题）
 ├── IAIMP-Backend/
-│   ├── sql/            agri_platform.sql（37 表 + 1 视图 + 初始账号）/ agri_platform_演示数据.sql
+│   ├── sql/            agri_platform.sql（39 表 + 1 视图 + 初始账号）/ agri_platform_演示数据.sql
 │   ├── src/main/java/com/joel/iaimpbackend/
 │   │   ├── account/    登录、注册、改密（查 users / roles）
 │   │   ├── api/        各领域控制器（地块/工单/溯源/控制/系统/概览…）
@@ -120,7 +121,7 @@ intelligent-agriculture-integrated-management-platform/
 ```bash
 cd IAIMP-Backend
 
-# 1) 建库 + 37 张表 + 1 个视图（`vw_parkStat`）+ 初始角色/账号（密码统一 12345678）
+# 1) 建库 + 39 张表 + 1 个视图（`vw_parkStat`）+ 初始角色/账号（密码统一 12345678）
 mysql --default-character-set=utf8mb4 -u root -p < "sql/agri_platform.sql"
 
 # 2) 可选：导入业务演示数据（地块/工单/设备/批次/溯源码等）
@@ -160,6 +161,24 @@ cd IAIMP-Backend
 ```
 
 > 集成测试会重建独立库 `agri_platform_it` 并执行建表脚本，不会触碰开发库 `agri_platform`。
+
+### 3.1 实时环境采集（可选）
+
+后端默认 `MQTT_ENABLED=false`，不连 broker 也能正常启动。需要演示实时数据时：
+
+```bash
+# 方式一：只起内置 mosquitto（开发配置见 deploy/mosquitto.conf）
+docker compose up -d mosquitto
+
+# 方式二：使用外部 broker，启动后端前覆盖地址
+#   MQTT_ENABLED=true MQTT_URL=tcp://127.0.0.1:1883
+#   需要演示数据再加 MQTT_SIMULATOR_ENABLED=true（生产禁用）
+#   演示设备回执：MQTT_SIMULATOR_AUTO_ACK=true（需同时开启模拟器，生产禁用）
+#   命令超时：COMMAND_TIMEOUT_MS=60000（已下发超过该时长未回执置「超时」）
+```
+
+设备档案的 `topic` 必须与发布主题一致（演示数据为 `iot/temp/1`、`iot/soil/2`…）。
+浏览器订阅 `GET /api/v1/iot/env-stream`，nginx 已为该路径关闭缓冲并放宽读超时。
 
 ### 4. 启动前端
 
@@ -238,6 +257,8 @@ npm run dev
 | `AUTH_ENFORCE_SECRET` | `false` | `true` 时，密钥缺失/过短/仍是公开示例会直接拒绝启动（生产建议开启） |
 | `AUTH_TTL_MS` | `43200000` | 令牌默认有效期（12 小时，毫秒）。用户级 `users.sessionTimeout`（5~43200 分钟）优先；`≤ 0` 时回落此默认值。仅新登录生效 |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 允许的前端来源，逗号分隔 |
+| `STORAGE_ROOT` | `./uploads` | 文件二进制本地存储根目录；Docker 由 compose 固定为 `/app/uploads`（命名卷 `uploads-data`） |
+| `STORAGE_MAX_FILE_MB` | `50` | 单文件大小上限（MB），同时作用于 Spring multipart 与超限提示 |
 
 > 数据库账号已改为环境变量 `${DB_USERNAME:root}` / `${DB_PASSWORD:password}`，换机或上生产时请覆盖。
 
@@ -263,7 +284,7 @@ npm run dev
 - **错误**：`code` 与 HTTP 状态码同值（400/401/403/404/409/500）；唯一键重复 409、外键/CHECK 违规 400、乐观锁版本不匹配 409。
 - **写接口**：`POST` 新增、`PATCH /{id}` 浅合并更新（带 `version` 时校验乐观锁）、`DELETE /{id}` 删除；路径与表名一一对应。
 - **在线调试**：<http://127.0.0.1:3001/doc.html>，先调登录接口拿 token，再在全局参数里填 `Bearer <token>`。
-- **前端客户端**：后端启动后执行 `npm run generate-api`（Hey API），生成 `src/api/generated`（163 个可读命名函数）。
+- **前端客户端**：后端启动后执行 `npm run generate-api`（Hey API），生成 `src/api/generated`（181 个可读命名函数）。
 
 ### 公开白名单（免登录）
 
@@ -300,7 +321,7 @@ cp .env.example .env      # 填入 AUTH_SECRET（>= 32 字符）与 DB_PASSWORD
 docker compose up -d --build
 ```
 
-- **首次账号**：MySQL initdb 执行 `IAIMP-Backend/sql/agri_platform.sql`（37 表 + 1 视图 + 初始角色/账号），
+- **首次账号**：MySQL initdb 执行 `IAIMP-Backend/sql/agri_platform.sql`（39 表 + 1 视图 + 初始角色/账号），
   可直接用 `admin` / `ops` / `sup01` / `wangq` / `guest` / `screen` 登录，密码统一 `12345678`。
   业务演示数据不随容器自动导入，需要时手动执行：
   `docker compose exec -T mysql mysql -uroot -p"$DB_PASSWORD" agri_platform < IAIMP-Backend/sql/agri_platform_演示数据.sql`。
@@ -312,8 +333,14 @@ docker compose up -d --build
   （两项同开同关；关闭后 `/v3/api-docs`、`/doc.html` 与 `/webjars/**` 均返回 404；执行 `npm run generate-api` 前须临时开启）。
 - **建表与升级**：MySQL 容器 initdb 只执行 `sql/agri_platform.sql`（表 + 视图 + 初始账号）；
   `agri_platform_演示数据.sql` 为可选业务数据，按需手动导入。
+- **实时采集**：compose 内置 `mosquitto` 并默认给后端注入 `MQTT_ENABLED=true`；
+  演示数据用 `MQTT_SIMULATOR_ENABLED=true` 开启模拟器（默认关闭）。生产请改 broker 认证、
+  不要对公网暴露 1883，并按需替换 `MQTT_URL`。
   结构变更直接维护该脚本，存量库按新结构人工执行 `ALTER`（项目未引入 Flyway）。
 - **initdb 只对新数据卷生效**：已存在的 `mysql-data` 卷不会重跑脚本；升级时请手动执行脚本或重建卷。
+- **文件二进制**：后端写入命名卷 `uploads-data`（容器内 `/app/uploads`），`docker compose down` 不会丢文件；
+  备份时给 `scripts/backup.sh` 设置 `UPLOAD_DIR`（如 `/opt/iaimp/uploads`）会同时生成 `uploads_*.tar.gz`，
+  并与数据库备份共用 `--prune` 保留策略。多实例部署必须共享该卷，否则会出现「A 上传、B 下载 404」。
 - 前端映射 80 端口，`/api` 由 nginx 反代到后端 3001。
 
 ---
@@ -370,17 +397,17 @@ server {
 
 **当前状态（2026-12-04）**
 
-- 后端已整体迁移到 MyBatis-Plus + 统一响应 + `users` / `roles` / `role_permissions` 权限模型，37 张表均有接口；仅保留 `vw_parkStat` 视图供公开概览使用
+- 后端已整体迁移到 MyBatis-Plus + 统一响应 + `users` / `roles` / `role_permissions` 权限模型，39 张表均有接口；仅保留 `vw_parkStat` 视图供公开概览使用
 - 自然键服务端发号（`NaturalKeyGenerator`）、状态机、乐观锁 409、召回级联、赋码两道闸均已落地
 - Knife4j 文档与 Hey API 客户端生成可用；纯逻辑单测 + 真实 MySQL 集成测试全绿（`./mvnw test`）
 
 **仍待完成**
 
 - **前端页面适配**：新库主键为 BIGINT、响应为 `ApiResult` 包装，现有 Vue 页面需按门户逐页改造（独立任务）
-- **实时能力**：环境数据需时序采集/推送（MQTT / WebSocket），当前为接口拉取
+- **实时能力**：环境数据已支持 MQTT 采集 + SSE 推送（默认关闭，需 broker）；大屏/看板仍为接口拉取
 - **设备下发**：控制只到「平台受理」，缺 MQTT 网关与命令状态机
 - **告警引擎**：阈值规则 + 定时扫描尚未实现
-- **文件二进制**：只落元数据，对象存储（MinIO/OSS）未接入
+- **文件二进制**：本地磁盘存储已接入 —— `POST /api/v1/system/files/upload` 真正落盘，`GET /api/v1/system/files/{id}/content` 鉴权下载，删除为物理删除；Docker 用命名卷 `uploads-data` 持久化，`scripts/backup.sh` 可同步打包上传目录。对象存储（MinIO/OSS）、断点续传、病毒扫描与回收站仍未实现
 - **PDF 导出**：需服务端报表服务
 - **视频**：`VideoStage` 无流媒体源，页面为空态
 

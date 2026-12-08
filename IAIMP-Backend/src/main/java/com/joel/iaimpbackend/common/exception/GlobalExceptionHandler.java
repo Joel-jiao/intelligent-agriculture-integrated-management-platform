@@ -3,6 +3,7 @@ package com.joel.iaimpbackend.common.exception;
 import com.joel.iaimpbackend.common.result.ApiResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -15,7 +16,10 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -32,6 +36,12 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     private static final int MYSQL_CHECK_CONSTRAINT_VIOLATED = 3819;
+
+    private final long maxFileMb;
+
+    public GlobalExceptionHandler(@Value("${app.storage.max-file-mb:50}") long maxFileMb) {
+        this.maxFileMb = maxFileMb;
+    }
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiResult<Void>> handleApi(ApiException ex) {
@@ -72,6 +82,21 @@ public class GlobalExceptionHandler {
     })
     public ResponseEntity<ApiResult<Void>> handleBadRequest(Exception ex) {
         return ResponseEntity.badRequest().body(ApiResult.fail(400, "请求参数不合法"));
+    }
+
+    /** 超过 multipart 限额：必须可读提示，不能落到兜底 500。 */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResult<Void>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        log.warn("上传文件超过大小上限（{}MB）：{}", maxFileMb, ex.getMessage());
+        return ResponseEntity.badRequest()
+                .body(ApiResult.fail(400, "上传文件超过大小上限（" + maxFileMb + "MB）"));
+    }
+
+    /** 其它 multipart 解析失败（缺字段 / 报文损坏）。 */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ApiResult<Void>> handleMultipart(MultipartException ex) {
+        log.warn("上传请求解析失败：{}", ex.getMessage());
+        return ResponseEntity.badRequest().body(ApiResult.fail(400, "上传请求不合法"));
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
@@ -124,6 +149,24 @@ public class GlobalExceptionHandler {
             return message != null && message.toLowerCase(Locale.ROOT).contains("check constraint");
         }
         return false;
+    }
+
+    /** SSE / 异步响应在客户端断开后已不可写，不能再尝试输出 JSON（否则会抛出二次异常）。 */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncNotUsable(AsyncRequestNotUsableException ex) {
+        log.debug("异步响应已不可用（客户端可能已断开）：{}", ex.getMessage());
+    }
+
+    /** 客户端断开时 Tomcat 抛出的 IOException：响应已提交则静默，其余仍按 500 处理。 */
+    @ExceptionHandler(java.io.IOException.class)
+    public ResponseEntity<ApiResult<Void>> handleIo(java.io.IOException ex, jakarta.servlet.http.HttpServletResponse response) {
+        if (response.isCommitted() || String.valueOf(response.getContentType()).contains("text/event-stream")) {
+            log.debug("响应已不可写（客户端可能已断开）：{}", ex.getMessage());
+            return null;
+        }
+        log.error("IO exception", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResult.fail(500, "服务器内部错误"));
     }
 
     @ExceptionHandler(Exception.class)

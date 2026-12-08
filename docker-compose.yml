@@ -32,6 +32,16 @@ services:
       timeout: 5s
       retries: 12
 
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: iaimp-mosquitto
+    restart: unless-stopped
+    # 开发期允许匿名连接；生产请改 deploy/mosquitto.conf 的认证并限制网络来源
+    volumes:
+      - ./deploy/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+
   backend:
     build: ./IAIMP-Backend
     container_name: iaimp-backend
@@ -39,6 +49,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      mosquitto:
+        condition: service_started
     environment:
       SERVER_PORT: 3001
       DB_URL: jdbc:mysql://mysql:3306/agri_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
@@ -52,7 +64,16 @@ services:
       # 接口文档开关：默认开启以保持与本地一致，生产请在 .env 设为 false
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-true}
       KNIFE4J_ENABLED: ${KNIFE4J_ENABLED:-true}
+      # 实时环境采集：容器内默认连接内置 mosquitto；模拟器默认关闭
+      MQTT_ENABLED: "true"
+      MQTT_URL: tcp://mosquitto:1883
+      MQTT_SIMULATOR_ENABLED: ${MQTT_SIMULATOR_ENABLED:-false}
+      # 文件二进制存储：固定挂载命名卷，容器重建不丢文件
+      STORAGE_ROOT: /app/uploads
+      STORAGE_MAX_FILE_MB: ${STORAGE_MAX_FILE_MB:-50}
       TZ: Asia/Shanghai
+    volumes:
+      - uploads-data:/app/uploads
     expose:
       - "3001"
 
@@ -67,3 +88,4 @@ services:
 
 volumes:
   mysql-data:
+  uploads-data:

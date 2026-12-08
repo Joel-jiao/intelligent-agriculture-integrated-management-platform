@@ -179,6 +179,55 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 export const apiGet = <T>(path: string, query?: Record<string, QueryValue>) =>
   request<T>(path, { query })
 
+/**
+ * 二进制下载（文件内容）。
+ *
+ * 不能走 {@link request}：那里强制按 JSON 解析。这里保留 Bearer 与 401 广播，
+ * 非 2xx 时尽量解析后端 `{ code, message }` 文案并抛 {@link ApiError}。
+ */
+export async function fetchBlob(path: string, timeout = DEFAULT_TIMEOUT): Promise<Blob> {
+  const url = buildUrl(path)
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeout)
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: '*/*',
+        ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      },
+    })
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') {
+      throw new ApiError(`接口 ${path} 请求超时（${timeout}ms）`, { url })
+    }
+    throw new ApiError(`无法连接后端服务（${path}）`, { url })
+  } finally {
+    window.clearTimeout(timer)
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
+    }
+    let detail = ''
+    try {
+      const errText = await response.text()
+      detail = errText ? apiErrorMessage(JSON.parse(errText)) : ''
+    } catch {
+      // 响应体不是 JSON 时忽略，回退到通用文案
+    }
+    throw new ApiError(detail || `接口 ${path} 响应异常（HTTP ${response.status}）`, {
+      status: response.status,
+      url,
+    })
+  }
+
+  return response.blob()
+}
+
 export const apiPost = <T>(path: string, body: unknown) =>
   request<T>(path, { method: 'POST', body })
 

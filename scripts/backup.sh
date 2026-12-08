@@ -6,6 +6,8 @@
 # 用法：
 #   DB_USER=root DB_PASS=xxx ./scripts/backup.sh
 #   ./scripts/backup.sh --prune 7        # 备份并清理 7 天前的本地文件
+#   UPLOAD_DIR=/opt/iaimp/uploads DB_PASS=xxx ./scripts/backup.sh
+#                                       # 同时把文件二进制目录打包（不设置则只备份数据库）
 #
 # cron 示例（每天 02:00）：
 #   0 2 * * * cd /opt/iaimp && DB_PASS=xxx ./scripts/backup.sh --prune 30 >> logs/backup.log 2>&1
@@ -18,6 +20,8 @@ DB_NAME="${DB_NAME:-agri_platform}"
 DB_USER="${DB_USER:-root}"
 DB_PASS="${DB_PASS:?请通过环境变量 DB_PASS 提供数据库密码}"
 OUT_DIR="${OUT_DIR:-$(pwd)/backups}"
+# 可选：文件二进制目录（后端 app.storage.root）。为空时行为与旧版一致，只备份数据库。
+UPLOAD_DIR="${UPLOAD_DIR:-}"
 KEEP_DAYS=0
 
 while [[ $# -gt 0 ]]; do
@@ -44,9 +48,21 @@ MYSQL_PWD="$DB_PASS" mysqldump \
 SIZE="$(du -h "$FILE" | cut -f1)"
 echo "[$(date '+%F %T')] 备份完成：${FILE}（${SIZE}）"
 
+if [[ -n "$UPLOAD_DIR" ]]; then
+  if [[ -d "$UPLOAD_DIR" ]]; then
+    UPLOAD_FILE="$OUT_DIR/uploads_${STAMP}.tar.gz"
+    echo "[$(date '+%F %T')] 打包上传文件 ${UPLOAD_DIR} -> ${UPLOAD_FILE}"
+    tar -czf "$UPLOAD_FILE" -C "$(dirname "$UPLOAD_DIR")" "$(basename "$UPLOAD_DIR")"
+    echo "[$(date '+%F %T')] 文件备份完成：${UPLOAD_FILE}（$(du -h "$UPLOAD_FILE" | cut -f1)）"
+  else
+    echo "[$(date '+%F %T')] UPLOAD_DIR 不存在，跳过文件备份：${UPLOAD_DIR}"
+  fi
+fi
+
 if [[ "$KEEP_DAYS" -gt 0 ]]; then
   echo "[$(date '+%F %T')] 清理 ${KEEP_DAYS} 天前的备份"
   find "$OUT_DIR" -name 'agri_*.sql.gz' -type f -mtime "+${KEEP_DAYS}" -print -delete
+  find "$OUT_DIR" -name 'uploads_*.tar.gz' -type f -mtime "+${KEEP_DAYS}" -print -delete
 fi
 
 # 提示：备份记录需在前端「数据库备份恢复」页登记，或调用

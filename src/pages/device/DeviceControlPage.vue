@@ -5,8 +5,9 @@ import StatusTag from '@/components/ui/StatusTag.vue'
 import { useToast } from '@/composables/useToast'
 import { ApiError } from '@/api/http'
 import { devices, plots } from '@/api/store'
-import { createFarmerDeviceControl } from '@/api/endpoints'
+import { createFarmerDeviceCommand } from '@/api/endpoints'
 import type { Device } from '@/data/types'
+import type { DeviceCommand } from '@/api/generated'
 import { nowDateTime } from '@/utils/format'
 
 const toast = useToast()
@@ -77,11 +78,18 @@ const modalText = computed(() => {
   return `确认向「${device.name}」下发${pendingAction.value}指令？`
 })
 
-/** 下发指令：失败按 403 / 404 给出可理解提示，不假装成功 */
-async function sendControl(device: Device, action: ControlAction): Promise<boolean> {
+/**
+ * 下发指令：返回服务端命令（含 已下发/成功/失败/超时），异常返回 null。
+ *
+ * 请求成功但 status=失败 也要按失败提示，不能把「接口 200」当成「设备已执行」。
+ */
+async function sendControl(device: Device, action: ControlAction): Promise<DeviceCommand | null> {
   try {
-    await createFarmerDeviceControl({ deviceId: Number(device.id), action })
-    return true
+    const command = await createFarmerDeviceCommand({ deviceId: Number(device.id), action })
+    if (command.status === '失败') {
+      toast.error(`「${device.name}」${action}未下发：${command.resultMessage ?? '设备或网关未响应'}`)
+    }
+    return command
   } catch (error) {
     const status = error instanceof ApiError ? error.status : null
     if (status === 403) {
@@ -91,8 +99,12 @@ async function sendControl(device: Device, action: ControlAction): Promise<boole
     } else {
       toast.error(`「${device.name}」${action}指令下发失败：${(error as Error).message}`)
     }
-    return false
+    return null
   }
+}
+
+function isDispatched(command: DeviceCommand | null): boolean {
+  return command?.status === '已下发' || command?.status === '成功'
 }
 
 function requestControl(device: Device, action: ControlAction) {
@@ -130,14 +142,14 @@ async function confirmAction() {
     if (targets.length === 0) return
     let ok = 0
     for (const item of targets) {
-      if (await sendControl(item, '停止')) ok += 1
+      if (isDispatched(await sendControl(item, '停止'))) ok += 1
     }
     if (ok === 0) return
     appendRecord(`向 ${ok} 台设备下发停止指令`)
     if (ok < targets.length) {
-      toast.warn(`已受理 ${ok} 台，${targets.length - ok} 台下发失败`)
+      toast.warn(`已下发 ${ok} 台，${targets.length - ok} 台未下发，请查看失败提示`)
     } else {
-      toast.success(`已受理 ${ok} 台停止指令，网关回执待接入`)
+      toast.success(`已下发 ${ok} 台停止指令，等待设备回执`)
     }
     return
   }
@@ -146,9 +158,14 @@ async function confirmAction() {
   const action = pendingAction.value
   modalOpen.value = false
   if (!device) return
-  if (!(await sendControl(device, action))) return
-  appendRecord(`${device.name} ${action}指令已记录`)
-  toast.success('指令已记录，网关回执待接入')
+  const command = await sendControl(device, action)
+  if (!command) return
+  if (!isDispatched(command)) {
+    appendRecord(`${device.name} ${action}失败${command.resultMessage ? `：${command.resultMessage}` : ''}`)
+    return
+  }
+  appendRecord(`${device.name} ${action}${command.status}${command.no ? `（${command.no}）` : ''}`)
+  toast.success(`指令${command.status}，等待设备回执；超时后自动置为超时`)
 }
 </script>
 
@@ -269,7 +286,7 @@ async function confirmAction() {
 
     <AppModal v-model="modalOpen" :title="modalTitle">
       <p class="modal-text">{{ modalText }}</p>
-      <p class="modal-hint">确认后服务端写入一条控制日志，真实网关回执能力待接入。</p>
+      <p class="modal-hint">确认后服务端创建命令并经 MQTT 下发；回执（成功/失败）或超时后写入控制日志。</p>
       <template #footer>
         <button class="mobile-btn mobile-btn--ghost" type="button" @click="modalOpen = false">取消</button>
         <button class="mobile-btn" type="button" @click="confirmAction">确认执行</button>

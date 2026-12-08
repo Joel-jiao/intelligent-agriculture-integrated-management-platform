@@ -37,7 +37,13 @@ public class StateMachine {
             "traceCodes", Map.of(
                     "已赋码", Set.of("已打印", "已作废"),
                     "已打印", Set.of("已作废"),
-                    "已作废", Set.of()));
+                    "已作废", Set.of()),
+            "deviceCommands", Map.of(
+                    "待下发", Set.of("已下发", "失败"),
+                    "已下发", Set.of("成功", "失败", "超时"),
+                    "成功", Set.of(),
+                    "失败", Set.of(),
+                    "超时", Set.of()));
 
     public void assertTransition(String table, String from, String to) {
         Map<String, Set<String>> transitions = RULES.get(table);

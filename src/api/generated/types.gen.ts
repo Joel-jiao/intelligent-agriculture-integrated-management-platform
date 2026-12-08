@@ -265,17 +265,6 @@ export type ApiResultOpenApi = {
     data?: OpenApi;
 };
 
-export type FileItem = {
-    id?: number;
-    no?: string;
-    name?: string;
-    type?: string;
-    sizeMB?: number;
-    uploader?: string;
-    uploadedAt?: string;
-    url?: string;
-};
-
 /**
  * 统一响应
  */
@@ -289,6 +278,20 @@ export type ApiResultFileItem = {
      */
     message?: string;
     data?: FileItem;
+};
+
+/**
+ * 业务数据
+ */
+export type FileItem = {
+    id?: number;
+    no?: string;
+    name?: string;
+    type?: string;
+    sizeMB?: number;
+    uploader?: string;
+    uploadedAt?: string;
+    url?: string;
 };
 
 export type ExportRecord = {
@@ -601,6 +604,44 @@ export type DeviceControlLog = {
     time?: string;
 };
 
+export type CommandRequest = {
+    deviceId?: number;
+    action?: string;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultDeviceCommand = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: DeviceCommand;
+};
+
+/**
+ * 业务数据
+ */
+export type DeviceCommand = {
+    id?: number;
+    no?: string;
+    deviceId?: number;
+    plotId?: number;
+    action?: string;
+    status?: string;
+    operator?: string;
+    requestedAt?: string;
+    dispatchedAt?: string;
+    finishedAt?: string;
+    resultMessage?: string;
+    version?: number;
+};
+
 export type WorkOrder = {
     id?: number;
     woNo?: string;
@@ -870,6 +911,37 @@ export type SessionUser = {
 export type ChangePasswordRequest = {
     oldPassword?: string;
     newPassword?: string;
+};
+
+export type AlarmRule = {
+    id?: number;
+    no?: string;
+    name?: string;
+    plotId?: number;
+    metric?: string;
+    operator?: string;
+    thresholdNum?: number;
+    level?: string;
+    title?: string;
+    enabled?: boolean;
+    cooldownMinutes?: number;
+    lastTriggered?: string;
+    version?: number;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultAlarmRule = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: AlarmRule;
 };
 
 export type Alarm = {
@@ -1572,6 +1644,7 @@ export type AuditLog = {
     id?: number;
     logType?: string;
     accountId?: number;
+    account?: string;
     name?: string;
     action?: string;
     module?: string;
@@ -1786,6 +1859,10 @@ export type PageResultVideoReplay = {
     pages?: number;
 };
 
+export type SseEmitter = {
+    timeout?: number;
+};
+
 /**
  * 统一响应
  */
@@ -1891,6 +1968,47 @@ export type PageResultFarmerPlot = {
      * 当前页记录
      */
     records?: Array<FarmerPlot>;
+    /**
+     * 总记录数
+     */
+    total?: number;
+    /**
+     * 当前页码（从 1 开始）
+     */
+    current?: number;
+    /**
+     * 每页大小
+     */
+    size?: number;
+    /**
+     * 总页数
+     */
+    pages?: number;
+};
+
+/**
+ * 统一响应
+ */
+export type ApiResultPageResultDeviceCommand = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: PageResultDeviceCommand;
+};
+
+/**
+ * 分页结果
+ */
+export type PageResultDeviceCommand = {
+    /**
+     * 当前页记录
+     */
+    records?: Array<DeviceCommand>;
     /**
      * 总记录数
      */
@@ -2281,6 +2399,47 @@ export type PageResultDeviceControlLog = {
 /**
  * 统一响应
  */
+export type ApiResultPageResultAlarmRule = {
+    /**
+     * 状态码，200 表示成功
+     */
+    code?: number;
+    /**
+     * 提示信息
+     */
+    message?: string;
+    data?: PageResultAlarmRule;
+};
+
+/**
+ * 分页结果
+ */
+export type PageResultAlarmRule = {
+    /**
+     * 当前页记录
+     */
+    records?: Array<AlarmRule>;
+    /**
+     * 总记录数
+     */
+    total?: number;
+    /**
+     * 当前页码（从 1 开始）
+     */
+    current?: number;
+    /**
+     * 每页大小
+     */
+    size?: number;
+    /**
+     * 总页数
+     */
+    pages?: number;
+};
+
+/**
+ * 统一响应
+ */
 export type ApiResultPageResultAlarm = {
     /**
      * 状态码，200 表示成功
@@ -2620,40 +2779,23 @@ export type SystemOpenApisCreateResponses = {
 
 export type SystemOpenApisCreateResponse = SystemOpenApisCreateResponses[keyof SystemOpenApisCreateResponses];
 
-export type SystemFilesListData = {
-    body?: never;
-    path?: never;
-    query?: {
-        page?: number;
-        size?: number;
+export type SystemFilesUploadCreateData = {
+    body?: {
+        file: Blob | File;
     };
-    url: '/api/v1/system/files';
-};
-
-export type SystemFilesListResponses = {
-    /**
-     * OK
-     */
-    200: ApiResultPageResultFileItem;
-};
-
-export type SystemFilesListResponse = SystemFilesListResponses[keyof SystemFilesListResponses];
-
-export type SystemFilesCreateData = {
-    body: FileItem;
     path?: never;
     query?: never;
-    url: '/api/v1/system/files';
+    url: '/api/v1/system/files/upload';
 };
 
-export type SystemFilesCreateResponses = {
+export type SystemFilesUploadCreateResponses = {
     /**
      * OK
      */
     200: ApiResultFileItem;
 };
 
-export type SystemFilesCreateResponse = SystemFilesCreateResponses[keyof SystemFilesCreateResponses];
+export type SystemFilesUploadCreateResponse = SystemFilesUploadCreateResponses[keyof SystemFilesUploadCreateResponses];
 
 export type SystemExportRecordsListData = {
     body?: never;
@@ -3037,6 +3179,42 @@ export type FarmerDeviceControlsCreateResponses = {
 
 export type FarmerDeviceControlsCreateResponse = FarmerDeviceControlsCreateResponses[keyof FarmerDeviceControlsCreateResponses];
 
+export type FarmerDeviceCommandsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+        deviceId?: number;
+    };
+    url: '/api/v1/farmer/device-commands';
+};
+
+export type FarmerDeviceCommandsListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultDeviceCommand;
+};
+
+export type FarmerDeviceCommandsListResponse = FarmerDeviceCommandsListResponses[keyof FarmerDeviceCommandsListResponses];
+
+export type FarmerDeviceCommandsCreateData = {
+    body: CommandRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/farmer/device-commands';
+};
+
+export type FarmerDeviceCommandsCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultDeviceCommand;
+};
+
+export type FarmerDeviceCommandsCreateResponse = FarmerDeviceCommandsCreateResponses[keyof FarmerDeviceCommandsCreateResponses];
+
 export type FarmWorkOrdersListData = {
     body?: never;
     path?: never;
@@ -3407,6 +3585,42 @@ export type ControlDeviceControlLogsCreateResponses = {
 
 export type ControlDeviceControlLogsCreateResponse = ControlDeviceControlLogsCreateResponses[keyof ControlDeviceControlLogsCreateResponses];
 
+export type ControlDeviceCommandsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+        deviceId?: number;
+    };
+    url: '/api/v1/control/device-commands';
+};
+
+export type ControlDeviceCommandsListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultDeviceCommand;
+};
+
+export type ControlDeviceCommandsListResponse = ControlDeviceCommandsListResponses[keyof ControlDeviceCommandsListResponses];
+
+export type ControlDeviceCommandsCreateData = {
+    body: CommandRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/control/device-commands';
+};
+
+export type ControlDeviceCommandsCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultDeviceCommand;
+};
+
+export type ControlDeviceCommandsCreateResponse = ControlDeviceCommandsCreateResponses[keyof ControlDeviceCommandsCreateResponses];
+
 export type AuthRegisterCreateData = {
     body: RegisterRequest;
     path?: never;
@@ -3474,6 +3688,41 @@ export type AuthChangePasswordCreateResponses = {
 };
 
 export type AuthChangePasswordCreateResponse = AuthChangePasswordCreateResponses[keyof AuthChangePasswordCreateResponses];
+
+export type AlarmRulesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+    };
+    url: '/api/v1/alarm/rules';
+};
+
+export type AlarmRulesListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultAlarmRule;
+};
+
+export type AlarmRulesListResponse = AlarmRulesListResponses[keyof AlarmRulesListResponses];
+
+export type AlarmRulesCreateData = {
+    body: AlarmRule;
+    path?: never;
+    query?: never;
+    url: '/api/v1/alarm/rules';
+};
+
+export type AlarmRulesCreateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultAlarmRule;
+};
+
+export type AlarmRulesCreateResponse = AlarmRulesCreateResponses[keyof AlarmRulesCreateResponses];
 
 export type AlarmAlarmsListData = {
     body?: never;
@@ -5118,6 +5367,60 @@ export type ControlDeviceControlLogsUpdateResponses = {
 
 export type ControlDeviceControlLogsUpdateResponse = ControlDeviceControlLogsUpdateResponses[keyof ControlDeviceControlLogsUpdateResponses];
 
+export type AlarmRulesDeleteData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/alarm/rules/{id}';
+};
+
+export type AlarmRulesDeleteResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultVoid;
+};
+
+export type AlarmRulesDeleteResponse = AlarmRulesDeleteResponses[keyof AlarmRulesDeleteResponses];
+
+export type AlarmRulesGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/alarm/rules/{id}';
+};
+
+export type AlarmRulesGetResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultAlarmRule;
+};
+
+export type AlarmRulesGetResponse = AlarmRulesGetResponses[keyof AlarmRulesGetResponses];
+
+export type AlarmRulesUpdateData = {
+    body: AlarmRule;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/alarm/rules/{id}';
+};
+
+export type AlarmRulesUpdateResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultAlarmRule;
+};
+
+export type AlarmRulesUpdateResponse = AlarmRulesUpdateResponses[keyof AlarmRulesUpdateResponses];
+
 export type AlarmAlarmsDeleteData = {
     body?: never;
     path: {
@@ -5243,6 +5546,43 @@ export type SystemInfoListResponses = {
 
 export type SystemInfoListResponse = SystemInfoListResponses[keyof SystemInfoListResponses];
 
+export type SystemFilesListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        page?: number;
+        size?: number;
+    };
+    url: '/api/v1/system/files';
+};
+
+export type SystemFilesListResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultPageResultFileItem;
+};
+
+export type SystemFilesListResponse = SystemFilesListResponses[keyof SystemFilesListResponses];
+
+export type SystemFilesContentGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/system/files/{id}/content';
+};
+
+export type SystemFilesContentGetResponses = {
+    /**
+     * OK
+     */
+    200: Blob | File;
+};
+
+export type SystemFilesContentGetResponse = SystemFilesContentGetResponses[keyof SystemFilesContentGetResponses];
+
 export type SystemAuditLogsListData = {
     body?: never;
     path?: never;
@@ -5296,3 +5636,55 @@ export type ParkOverviewListResponses = {
 };
 
 export type ParkOverviewListResponse = ParkOverviewListResponses[keyof ParkOverviewListResponses];
+
+export type IotEnvStreamListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/iot/env-stream';
+};
+
+export type IotEnvStreamListResponses = {
+    /**
+     * OK
+     */
+    200: SseEmitter;
+};
+
+export type IotEnvStreamListResponse = IotEnvStreamListResponses[keyof IotEnvStreamListResponses];
+
+export type FarmerDeviceCommandsGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/farmer/device-commands/{id}';
+};
+
+export type FarmerDeviceCommandsGetResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultDeviceCommand;
+};
+
+export type FarmerDeviceCommandsGetResponse = FarmerDeviceCommandsGetResponses[keyof FarmerDeviceCommandsGetResponses];
+
+export type ControlDeviceCommandsGetData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/control/device-commands/{id}';
+};
+
+export type ControlDeviceCommandsGetResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultDeviceCommand;
+};
+
+export type ControlDeviceCommandsGetResponse = ControlDeviceCommandsGetResponses[keyof ControlDeviceCommandsGetResponses];

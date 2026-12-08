@@ -12,6 +12,11 @@ spring:
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:password}
   # 表结构由 sql/ 脚本管理（ddl 不自动建表）
+  servlet:
+    multipart:
+      # 与 app.storage.max-file-mb 保持一致：Spring 默认仅 1MB，不改会让稍大文件直接失败
+      max-file-size: ${STORAGE_MAX_FILE_MB:50}MB
+      max-request-size: ${STORAGE_MAX_FILE_MB:50}MB
 
 # MyBatis-Plus 配置
 mybatis-plus:
@@ -49,6 +54,57 @@ app:
       max-requests: ${TRACE_RATE_LIMIT_MAX:60}
       # 窗口长度（秒）
       window-seconds: ${TRACE_RATE_LIMIT_WINDOW:60}
+  alarm:
+    # 告警引擎：按 alarmRules 扫描 envReadings，命中阈值即生成告警并写站内消息。
+    # 单实例内存调度（无分布式锁）：多实例部署会重复扫描；测试基座已关闭。
+    engine:
+      enabled: ${ALARM_ENGINE_ENABLED:true}
+      # 两轮扫描间隔（毫秒）
+      interval-ms: ${ALARM_ENGINE_INTERVAL_MS:60000}
+      # 首次扫描延迟（毫秒），避免启动即扫
+      initial-delay-ms: ${ALARM_ENGINE_INITIAL_DELAY_MS:30000}
+      # 只认最近 N 分钟内的读数（<=0 按 30 处理），防止对陈旧读数反复告警
+      max-age-minutes: ${ALARM_ENGINE_MAX_AGE_MINUTES:30}
+  mqtt:
+    # 实时环境采集：订阅 broker，按 devices.topic 匹配设备后写 envReadings 并推送 SSE。
+    # 默认关闭：未部署 broker 时后端照常启动；多实例会重复入库（单实例假设）。
+    enabled: ${MQTT_ENABLED:false}
+    url: ${MQTT_URL:tcp://127.0.0.1:1883}
+    client-id: ${MQTT_CLIENT_ID:iaimp-backend}
+    username: ${MQTT_USERNAME:}
+    password: ${MQTT_PASSWORD:}
+    # 订阅主题（演示设备 topic 为 iot/temp/1、iot/soil/2…）
+    topic: ${MQTT_TOPIC:iot/#}
+    qos: ${MQTT_QOS:0}
+    # 设备下发：命令主题 iot/cmd/{deviceId}，回执固定 iot/cmd/ack。
+    # 订阅器把这两个前缀从采集链路分流，避免被当成坏读数刷 WARN。
+    command-topic-prefix: ${MQTT_COMMAND_TOPIC_PREFIX:iot/cmd}
+    command-ack-topic: ${MQTT_COMMAND_ACK_TOPIC:iot/cmd/ack}
+    simulator:
+      # 演示用模拟读数：默认关闭；开启后要求 mqtt.enabled=true，否则不运行
+      enabled: ${MQTT_SIMULATOR_ENABLED:false}
+      interval-ms: ${MQTT_SIMULATOR_INTERVAL_MS:10000}
+      # 演示用设备回执：需同时开启 enabled 与 auto-ack；延迟 ack-delay-ms 后回成功，生产禁用
+      auto-ack: ${MQTT_SIMULATOR_AUTO_ACK:false}
+      ack-delay-ms: ${MQTT_SIMULATOR_ACK_DELAY_MS:1500}
+  command:
+    # 设备命令超时兜底：已下发超过 timeout-ms 未回执即置「超时」并补写失败日志。
+    # 单实例内存调度（多实例会重复扫描，乐观锁保证终态只落一次）；集成测试已关闭。
+    timeout-enabled: ${COMMAND_TIMEOUT_ENABLED:true}
+    timeout-ms: ${COMMAND_TIMEOUT_MS:60000}
+    scan-interval-ms: ${COMMAND_SCAN_INTERVAL_MS:30000}
+    scan-initial-delay-ms: ${COMMAND_SCAN_INITIAL_DELAY_MS:15000}
+  sse:
+    # 环境实时推送（SseEmitter）：timeout-ms=0 表示不主动超时，靠心跳保活
+    timeout-ms: ${SSE_TIMEOUT_MS:0}
+    heartbeat-ms: ${SSE_HEARTBEAT_MS:15000}
+    max-connections: ${SSE_MAX_CONNECTIONS:200}
+  storage:
+    # 文件二进制本地存储根目录（相对路径以进程工作目录为基准）。
+    # 生产（Docker）用命名卷挂载到 /app/uploads；多实例部署需共享卷，否则跨实例下载 404。
+    root: ${STORAGE_ROOT:./uploads}
+    # 单文件大小上限（MB），需与 spring.servlet.multipart.max-file-size 一致
+    max-file-mb: ${STORAGE_MAX_FILE_MB:50}
 
 # Knife4j / springdoc 文档配置
 # 生产环境建议 API_DOCS_ENABLED=false、KNIFE4J_ENABLED=false：

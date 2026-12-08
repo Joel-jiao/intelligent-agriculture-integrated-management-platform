@@ -35,6 +35,18 @@ class StateMachineTest {
     }
 
     @Test
+    void deviceCommandsOnlyFollowLifecycle() {
+        assertDoesNotThrow(() -> machine.assertTransition("deviceCommands", "待下发", "已下发"));
+        assertDoesNotThrow(() -> machine.assertTransition("deviceCommands", "待下发", "失败"));
+        assertDoesNotThrow(() -> machine.assertTransition("deviceCommands", "已下发", "成功"));
+        assertDoesNotThrow(() -> machine.assertTransition("deviceCommands", "已下发", "超时"));
+        assertThrows(ApiException.class,
+                () -> machine.assertTransition("deviceCommands", "成功", "失败"));
+        assertThrows(ApiException.class,
+                () -> machine.assertTransition("deviceCommands", "待下发", "成功"));
+    }
+
+    @Test
     void ungovernedTablePasses() {
         assertDoesNotThrow(() -> machine.assertTransition("users", "a", "b"));
     }

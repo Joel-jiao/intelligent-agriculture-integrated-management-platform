@@ -7,16 +7,15 @@ import DonutChart from '@/components/ui/DonutChart.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
-import { useAuth } from '@/composables/useAuth'
 import AppModal from '@/components/ui/AppModal.vue'
-import { ENDPOINTS, createControlLog } from '@/api/endpoints'
+import { ENDPOINTS, createDeviceCommand } from '@/api/endpoints'
 import { devices, plotName, plots, reloadData } from '@/api/store'
 import type { Device } from '@/data/types'
+import type { DeviceCommand } from '@/api/generated'
 import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
 const router = useRouter()
-const { session } = useAuth()
 
 /** 直接引用 store，路由 afterEach 异步填充后页面自动刷新（不要做快照拷贝） */
 const deviceList = computed<Device[]>(() => devices)
@@ -116,31 +115,35 @@ async function refreshStatuses() {
 
 const { removeRow } = useResourceWrite()
 
+/** 本次会话各设备的最近一条命令（状态以服务端返回为准） */
+const lastCommands = ref<Record<string, DeviceCommand>>({})
+const selectedCommand = computed(() =>
+  selectedDevice.value ? lastCommands.value[selectedDevice.value.id] : undefined,
+)
+
 /**
- * 下发启停指令：只写控制日志留痕。
+ * 下发启停指令：创建 deviceCommands 并尝试 MQTT 下发。
  *
- * `devices` 表已删除 `running` 列（运行语义由 status 表达），且平台尚无网关回执，
- * 因此这里不再伪造「运行中/已停止」，只如实记录一条受理日志并提示下发能力待接入。
+ * 请求成功不代表设备已执行：status=失败时要把 resultMessage 如实提示，
+ * 控制日志只在回执/超时后的终态写入。
  */
 async function sendControl(device: Device, action: '启动' | '停止') {
   if (device.status !== '在线') {
     toast.error(`${device.name} 当前${device.status}，指令无法下发`)
     return
   }
-  const operator = session('admin').value?.name ?? '管理员'
   try {
-    await createControlLog({
-      deviceId: Number(device.id),
-      action,
-      result: '成功',
-      operator,
-    })
+    const command = await createDeviceCommand({ deviceId: Number(device.id), action })
+    lastCommands.value = { ...lastCommands.value, [device.id]: command }
+    if (command.status === '失败') {
+      toast.error(`${device.name} 的「${action}」未下发：${command.resultMessage ?? '设备或网关未响应'}`)
+      return
+    }
+    void reloadData(['controlLogs'])
+    toast.success(`${device.name} 的「${action}」指令${command.status ?? '已下发'}，等待设备回执`)
   } catch (error) {
-    toast.error(`指令记录失败：${(error as Error).message}`)
-    return
+    toast.error(`指令下发失败：${(error as Error).message}`)
   }
-  void reloadData(['controlLogs'])
-  toast.success(`${device.name} 的「${action}」指令已记录，网关下发待接入`)
 }
 
 function exportCsv() {
@@ -353,8 +356,12 @@ function batteryText(device: Device): string {
                 </button>
                 <button class="btn" type="button" @click="control(selectedDevice)">进入控制台</button>
               </div>
+              <div v-if="selectedCommand" class="side-panel__note">
+                最近命令：{{ selectedCommand.action }} · {{ selectedCommand.status }}
+                <template v-if="selectedCommand.resultMessage">（{{ selectedCommand.resultMessage }}）</template>
+              </div>
               <div class="side-panel__note">
-                当前仅记录指令受理，真实下发需等待网关接入；操作全程留痕。
+                指令经 MQTT 下发，回执（成功/失败）或超时后才写入控制日志；操作全程留痕。
               </div>
             </div>
           </div>

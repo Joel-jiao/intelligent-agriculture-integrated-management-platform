@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 class GlobalExceptionHandlerTest {
 
-    private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+    private final GlobalExceptionHandler handler = new GlobalExceptionHandler(50);
 
     @Test
     void noHandlerFoundReturns404() {

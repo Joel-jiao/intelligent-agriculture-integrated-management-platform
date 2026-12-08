@@ -51,7 +51,8 @@
 | --- | --- |
 | 前端 | Vue 3.5（`<script setup>`）、TypeScript 6、Vite 8、Vue Router 4、Ant Design Vue 4、dayjs；Hey API 生成接口客户端 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC、MyBatis-Plus 3.5.7、Knife4j 4.5 |
-| 数据库 | MySQL 8.0（库 `agri_platform`，**37 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
+| 实时 | Eclipse Paho MQTT 1.2.5（订阅 `devices.topic`）+ Spring MVC `SseEmitter`（`GET /api/v1/iot/env-stream`） |
+| 数据库 | MySQL 8.0（库 `agri_platform`，**39 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
 | 鉴权 | 手写 HS256 JWT（`exp` 为**毫秒**），`Authorization: Bearer <token>` |
 
 ---
@@ -94,7 +95,7 @@ docker compose up -d --build                 # 前端 nginx + 后端 + MySQL 一
 ### 数据库
 
 ```bash
-# 唯一建表脚本：agri_platform.sql（37 表 + 1 视图 + 初始角色/权限/账号，密码 12345678）
+# 唯一建表脚本：agri_platform.sql（39 表 + 1 视图 + 初始角色/权限/账号，密码 12345678）
 mysql --default-character-set=utf8mb4 -u root -p < "IAIMP-Backend/sql/agri_platform.sql"
 # 可选：业务演示数据（地块/工单/设备/批次等），生产不要执行
 mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/sql/agri_platform_演示数据.sql"
@@ -122,7 +123,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 │   │   ├── endpoints.ts       # 接口清单（旧契约，待按新接口适配）
 │   │   ├── store.ts           # 全局数据仓库：空容器 + ensureLoaded 按需填充
 │   │   ├── hey-api.ts         # Hey API 运行时配置（同源 baseUrl + 自动注入 token）
-│   │   └── generated/         # Hey API 生成产物（163 个可读命名函数，勿手改）
+│   │   └── generated/         # Hey API 生成产物（181 个可读命名函数，勿手改）
 │   ├── router/index.ts        # 全部路由 + 登录门禁 beforeEach
 │   ├── config/menus.ts        # 三个 PC 门户菜单 + 移动端 tab
 │   ├── config/permissions.ts  # 模块键与页面映射
@@ -139,12 +140,12 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 ├── Dockerfile / docker-compose.yml
 └── IAIMP-Backend/
     ├── Dockerfile
-    ├── sql/                   # agri_platform.sql（37 表 + 1 视图 + 初始账号）
+    ├── sql/                   # agri_platform.sql（39 表 + 1 视图 + 初始账号）
     │                          # agri_platform_演示数据.sql（可选业务演示数据）
     └── src/main/java/com/joel/iaimpbackend/
         ├── account/           # 登录、注册、改密（查 users / roles）
         ├── api/               # 各领域控制器（Farm/Iot/Control/Trace/System/Open/…）
-        ├── entity/            # 37 个 MyBatis-Plus 实体（@TableName 与表名一致）
+        ├── entity/            # 39 个 MyBatis-Plus 实体（@TableName 与表名一致）
         ├── mapper/            # BaseMapper 子接口 + ParkStatMapper（视图只读）
         ├── common/
         │   ├── config/        # MyBatis-Plus 分页/乐观锁、Jackson、CORS、Knife4j、拦截器注册
@@ -240,7 +241,13 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - **时间线自动写入**：赋码 / 召回 / 检测报告创建会在同事务写 `traceTimeline`（「已赋码」按批次幂等并更新累计数、
   「已召回」幂等、「质量检测」每份报告一条）；列表与扫码时间线按 `date,id` 升序。手动 `POST /trace/timeline` 仍保留。
 - **告警联动站内消息**：`POST /alarm/alarms` 与状态**实际变化**的 `PATCH` 会在同事务写 `messages`
-  （`fromAccount` 取当前账号、无投递对象、全局可见；同状态 / 只改处置人不重复写）。
+  （`fromAccount` 取当前账号、无投递对象、全局可见；同状态 / 只改处置人不重复写）。写消息统一走
+  `support/AlarmMessageWriter`，手工创建与告警引擎共用同一实现。
+- **告警引擎（定时扫描）**：`alarmRules` 配「地块 + 指标 + 比较符 + 阈值 + 等级 + cooldown」，
+  `support/AlarmEngine` 按 `app.alarm.engine.interval-ms`（默认 60s）读取**最近 `max-age-minutes`**
+  （默认 30min）内的 `envReadings`，命中即生成 `待确认` 告警并写站内消息；去重按规则
+  `lastTriggered + cooldownMinutes`。调度为**单实例内存**（无分布式锁、多实例会重复扫描），
+  `app.alarm.engine.enabled=false` 可整体关闭；**不做采集**（C2）——没有新读数就不会产生告警。
 
 ### 4.5 乐观锁与统一响应
 
@@ -275,6 +282,45 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - 地图唯一入口 `src/components/ui/GisMap.vue`：坐标以 `lng`/`lat`（WGS84）为准，出入口经 `utils/geo.ts`
   做 `wgs84↔gcj02` 转换（高德瓦片为 GCJ-02）。去掉纠偏会整体偏移 100~600 米。
 - 面积/周长统一走 `utils/geo.ts`，不要手写像素比或引入 turf。
+
+### 4.9 实时采集与推送
+
+- **MQTT 采集**：`MqttEnvSubscriber` 订阅 `app.mqtt.topic`（默认 `iot/#`），按 `devices.topic`
+  **精确匹配且必须唯一**定位设备；报文统一走 `EnvIngestService`（HTTP `POST /iot/env-readings` 也复用），
+  8 个指标至少填 1 个，payload >4KB / 坏 JSON / 未知 topic 一律丢弃并 WARN。
+- **SSE 推送**：`GET /api/v1/iot/env-stream`（需 `IOT` 或 `APP_ENV`），订阅时固化 `DataScope` 地块范围；
+  事件 `event: env / id / data` 只推本实例订阅者，心跳 15s。前端用 **fetch 流式读取 + Bearer**
+  （`EventSource` 不能带请求头），不要改成 Cookie / 查询参数令牌。
+- **默认关闭**：`MQTT_ENABLED=false` 时后端不连 broker；模拟器 `MQTT_SIMULATOR_ENABLED=false` 且仅在
+  MQTT 已连接时发布，**生产禁用**。单实例假设：多实例会重复入库、推送不跨实例。
+- **反代要求**：nginx 的 `/api/v1/iot/env-stream` 必须 `proxy_buffering off` + 长 `proxy_read_timeout`，
+  否则事件被攒批或 60s 断开；改 nginx 后要用 `curl -N` 实测 >60s。
+- 采集不更新 `devices.status/lastSeen`，也不即时触发告警（告警仍由 `AlarmEngine` 60s 轮询）。
+
+### 4.10 设备下发（命令）
+
+- **命令主题** `iot/cmd/{deviceId}`（`app.mqtt.command-topic-prefix`），payload `{commandId,no,deviceId,action,issuedAt}`；
+  **回执固定** `iot/cmd/ack`（`app.mqtt.command-ack-topic`），payload `{commandId,result,message}`。命令主题**不得**复用 `devices.topic`（那是遥测主题）。
+- **分流是硬要求**：C2 订阅 `iot/#`，`MqttEnvSubscriber` 必须先把回执主题交给 Spring 事件、把命令前缀直接忽略，否则每条命令都会被 `EnvIngestService` 当坏读数刷 WARN。
+- **状态枚举** `待下发 / 已下发 / 成功 / 失败 / 超时`，已登记 `StateMachine`（`deviceCommands`）。终态不可再变；回执幂等靠状态机 + 乐观锁，不做 ack 去重表。
+- **下发失败不是接口失败**：`POST` 仍返回 200 + `status=失败` + `resultMessage`（broker 未连接属可预期降级），前端必须读 `status` 而不是把 200 当成执行成功。
+- **日志口径**：`deviceControlLogs.result` 只有 成功/失败，仅在命令进入终态时补写一条（超时记失败）；不再「点一下立即写日志」。
+- **不更新** `devices.status/lastSeen`；在线/离线仍属设备管理语义。
+- **单实例假设**：超时扫描与 MQTT 订阅均为进程内；不做重发、批量事务、优先级队列。
+- **演示回执**：`app.mqtt.simulator.auto-ack=true`（且 `simulator.enabled=true`）时命令约 1.5s 自动回成功，默认关闭、生产禁用。
+- 农户端走 `/api/v1/farmer/device-commands`（`APP_DEVICE`，按 `plotScope` 校验与分页）；管理端走 `/api/v1/control/device-commands`（`CONTROL`）。
+
+### 4.11 文件存储（本地磁盘）
+
+- 二进制落在 `app.storage.root`（默认 `./uploads`；Docker 为命名卷 `uploads-data` 挂载的 `/app/uploads`），
+  按 `yyyy/MM/F-xx.ext` 分目录；`files.url` 只存**相对路径**，不是公网 URL，也不做静态目录映射。
+- 上传 `POST /api/v1/system/files/upload`（multipart，字段 `file`，上限 `app.storage.max-file-mb` 默认 50MB，
+  需与 `spring.servlet.multipart.max-file-size` 一致）；原 JSON `POST /system/files` 已删除。
+- 下载 `GET /api/v1/system/files/{id}/content`（`FILES` 权限，必须带 Bearer）。仅 `png/jpeg/webp/gif` 用 `inline`，
+  其余一律 `attachment`，禁止 svg/html 内联；文件名经 `filename*=UTF-8''` 编码并过滤控制字符。
+- 删除是**物理删除**：先删库再尽力删文件（失败仅 WARN，不回滚）；无回收站/软删除，页面文案不得写「可恢复」。
+- 演示数据 2 条 `files` 行没有对应二进制，下载 404 属预期；Docker 卷与 `scripts/backup.sh` 的 `UPLOAD_DIR`
+  必须同批维护。本地盘不共享：多实例部署需共享卷或换对象存储，否则跨实例下载 404。
 
 ---
 
@@ -345,7 +391,7 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 
 ## 7. 数据库
 
-- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**37 张表 + 1 个视图（`vw_parkStat`）**。
+- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**39 张表 + 1 个视图（`vw_parkStat`）**。
 - 初始数据在 `agri_platform.sql` 末尾：`roles`、`role_permissions`、`users`（BCrypt，密码 `12345678`）。
 - 演示数据在 `agri_platform_演示数据.sql`：按外键依赖顺序插入，`INSERT IGNORE` 幂等，结尾回写 `idSequences` 防撞号；
   **生产不要执行**。
@@ -364,8 +410,9 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 5. **数据库账号走 env**：`${DB_USERNAME:root}` / `${DB_PASSWORD:password}`；`AUTH_SECRET` 仍是示例串，
    启动会打 ERROR 级安全告警，生产请设 `AUTH_ENFORCE_SECRET=true`。
 6. **死文件已清理**：旧 `account/Account`、`resource/` 包、11 个旧 Controller 已删除，不要再从旧文档/旧分支找回。
-7. **页面里仍有演示性交互**：`EnvMonitorPage` / `EnvDataPage` / `DashboardPage` 的 `jitter()` 曲线、
-   `OpsWorkbenchPage` 的健康抖动、`CommandScreenPage` 的轮播，等实时能力落地后才替换。
+7. **页面里仍有演示性交互**：`OpsWorkbenchPage` 的健康抖动、`CommandScreenPage` 的轮播。
+   环境页已接 SSE 实时状态与最新读数（C2），但历史曲线仍来自 `envReadings` 拉取，且 `DashboardPage`
+   的环境聚合不走推送。
 8. **没有 ESLint / Prettier**，唯一自动门禁是 `vue-tsc`；交付前务必 `npm run type-check`（必要时 `npm run build`）。
 9. 前端同时存在 `pages/control/DeviceControlPage.vue` 与 `pages/device/DeviceControlPage.vue`、
    `pages/public/LoginPage.vue` 与 `pages/login/LoginPage.vue`——改错文件不会有报错，只会「没生效」。

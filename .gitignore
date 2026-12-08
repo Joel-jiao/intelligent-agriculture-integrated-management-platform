@@ -77,5 +77,8 @@ application-local.properties
 # 本地备份产物（scripts/backup.sh 默认输出目录）
 backups/
 
+# 本地上传文件（后端 app.storage.root 默认 ./uploads）
+uploads/
+
 # Hey API 生成时落盘的 OpenAPI 快照（每次生成重新拉取）
 /.openapi/

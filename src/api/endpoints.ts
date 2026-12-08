@@ -3,11 +3,13 @@
  *
  * 统一以真实后端风格地址声明，接入后端时按实际接口调整本文件即可，页面无需改动。
  */
-import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './http'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, fetchBlob } from './http'
 import { callApi } from './client'
 import { normalizeRow, normalizeRows } from './adapters'
 import {
   alarmAlarmsList,
+  controlDeviceCommandsCreate,
+  controlDeviceCommandsList,
   controlDeviceControlLogsList,
   controlEnergyReadingsList,
   controlIrrigationPlotsList,
@@ -19,7 +21,8 @@ import {
   farmWorkOrderExecutionsCreate,
   farmWorkOrderExecutionsList,
   farmWorkOrdersList,
-  farmerDeviceControlsCreate,
+  farmerDeviceCommandsCreate,
+  farmerDeviceCommandsList,
   farmerPlotsCreate,
   farmerPlotsList,
   farmerPlotsUpdate,
@@ -35,6 +38,7 @@ import {
   systemDictTypesList,
   systemExportRecordsList,
   systemFilesList,
+  systemFilesUploadCreate,
   systemInfoList,
   systemLoginSessionsList,
   systemOpenApisList,
@@ -47,7 +51,7 @@ import {
   traceRecallsList,
   traceTimelineList,
 } from './generated'
-import type { FarmerPlot as FarmerPlotBody } from './generated'
+import type { DeviceCommand, FarmerPlot as FarmerPlotBody } from './generated'
 import type {
   Alarm,
   Device,
@@ -549,7 +553,26 @@ export const fetchTraceByCode = (code: string) =>
 
 /* ---------------- 控制域写操作 ---------------- */
 
-/** 写一条控制日志（下发/停止指令后调用；deviceId 为 devices.id） */
+/**
+ * 管理端创建并下发启停命令（deviceId 为 devices.id）。
+ *
+ * 下发失败不会抛错：服务端返回 200 + status=失败 + resultMessage，
+ * 调用方必须读 status 而不是把「请求成功」当成「指令成功」。
+ */
+export const createDeviceCommand = (payload: { deviceId: number; action: '启动' | '停止' }) =>
+  callApi<DeviceCommand>(
+    controlDeviceCommandsCreate({ body: payload }),
+    '/control/device-commands',
+  )
+
+/** 管理端命令分页（用于展示下发状态） */
+export const fetchDeviceCommands = (query: { page?: number; size?: number; deviceId?: number } = {}) =>
+  callApi<{ records?: DeviceCommand[]; total?: number }>(
+    controlDeviceCommandsList({ query: { page: query.page ?? 1, size: query.size ?? 100, deviceId: query.deviceId } }),
+    '/control/device-commands',
+  )
+
+/** 写一条控制日志（仅历史/运维补录用；普通下发请走 createDeviceCommand） */
 export const createControlLog = (payload: {
   deviceId: number
   action: string
@@ -617,9 +640,22 @@ export const updateFarmerPlot = (id: string, payload: Record<string, unknown>) =
     '/farmer/plots',
   ).then((row) => normalizeRow<FarmerPlot>(row))
 
-/** 农户启停留痕：服务端校验设备所属地块在本人 plotScope 内 */
-export const createFarmerDeviceControl = (payload: { deviceId: number; action: '启动' | '停止' }) =>
-  callApi<unknown>(farmerDeviceControlsCreate({ body: payload }), '/farmer/device-controls')
+/**
+ * 农户创建并下发启停命令：服务端校验设备所属地块在本人 plotScope 内。
+ * 下发失败同样是 200 + status=失败，需读 resultMessage。
+ */
+export const createFarmerDeviceCommand = (payload: { deviceId: number; action: '启动' | '停止' }) =>
+  callApi<DeviceCommand>(
+    farmerDeviceCommandsCreate({ body: payload }),
+    '/farmer/device-commands',
+  )
+
+/** 农户本人地块范围内的命令分页 */
+export const fetchFarmerDeviceCommands = (query: { page?: number; size?: number } = {}) =>
+  callApi<{ records?: DeviceCommand[]; total?: number }>(
+    farmerDeviceCommandsList({ query: { page: query.page ?? 1, size: query.size ?? 100 } }),
+    '/farmer/device-commands',
+  )
 
 /** 写一条工单执行记录（GPS 打卡 / 工时与农资用量） */
 export const createWorkOrderExecution = (payload: {
@@ -733,12 +769,12 @@ export const createExportRecord = (payload: {
   status?: string
 }) => apiPost<unknown>('/system/export-records', payload)
 
-/** 登记文件元数据（二进制由对象存储处理） */
-export const createFileRecord = (payload: {
-  name: string
-  type: string
-  sizeMB: number
-  uploader: string
-  url: string
-  uploadedAt?: string
-}) => apiPost<FileRecord>('/system/files', payload)
+/** 上传文件（multipart 字段 file）：真正落盘 + 落库，返回元数据 */
+export const uploadFile = (file: File) =>
+  callApi<FileRecord>(systemFilesUploadCreate({ body: { file } }), '/system/files/upload').then((row) =>
+    normalizeRow<FileRecord>(row),
+  )
+
+/** 下载/预览文件内容（fetch + Bearer，返回 Blob；401 仍广播过期事件） */
+export const downloadFileBlob = (id: string) =>
+  fetchBlob(`/system/files/${encodeURIComponent(id)}/content`)

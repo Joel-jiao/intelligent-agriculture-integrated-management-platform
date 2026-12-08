@@ -76,9 +76,43 @@ class PermissionCatalogTest {
     }
 
     @Test
+    void envStreamAllowsIotAndAppEnvOnly() {
+        Optional<Set<String>> required = catalog.required("GET", "/api/v1/iot/env-stream");
+        assertTrue(required.isPresent());
+        assertTrue(required.orElseThrow().contains(Permissions.IOT));
+        assertTrue(required.orElseThrow().contains(Permissions.APP_ENV));
+        assertFalse(required.orElseThrow().contains(Permissions.APP_HOME));
+        Optional<Set<String>> post = catalog.required("POST", "/api/v1/iot/env-stream");
+        assertTrue(post.isPresent());
+        assertFalse(post.orElseThrow().contains(Permissions.APP_ENV));
+    }
+
+    @Test
+    void alarmRulesRequireAlarmModuleOnly() {
+        for (String method : new String[]{"GET", "POST", "PATCH", "DELETE"}) {
+            Optional<Set<String>> required = catalog.required(method, "/api/v1/alarm/rules");
+            assertTrue(required.isPresent(), method + " 应命中告警规则");
+            assertTrue(required.orElseThrow().contains(Permissions.ALARM), method + " 应允许 ALARM");
+            assertFalse(required.orElseThrow().contains(Permissions.APP_HOME), method + " 不应允许 APP_HOME");
+            assertFalse(required.orElseThrow().contains(Permissions.APP_TASKS), method + " 不应允许 APP_TASKS");
+        }
+    }
+
+    @Test
     void farmerDeviceControlStillAllowsApp() {
         assertTrue(catalog.required("POST", "/api/v1/farmer/device-controls").orElseThrow()
                 .contains(Permissions.APP_DEVICE));
+    }
+
+    @Test
+    void farmerDeviceCommandsRequireAppDeviceOnly() {
+        for (String method : new String[]{"GET", "POST"}) {
+            Optional<Set<String>> required = catalog.required(method, "/api/v1/farmer/device-commands");
+            assertTrue(required.isPresent(), method + " 应命中农户设备命令规则");
+            assertTrue(required.orElseThrow().contains(Permissions.APP_DEVICE), method + " 应允许 APP_DEVICE");
+            assertFalse(required.orElseThrow().contains(Permissions.APP_ENV), method + " 不应允许 APP_ENV");
+            assertFalse(required.orElseThrow().contains(Permissions.CONTROL), method + " 不应允许 CONTROL");
+        }
     }
 
     @Test

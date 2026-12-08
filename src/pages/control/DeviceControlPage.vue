@@ -6,7 +6,7 @@ import AppModal from '@/components/ui/AppModal.vue'
 import {useToast} from '@/composables/useToast'
 import {useAuth} from '@/composables/useAuth'
 import {controlLogs, devices, plotName, plots, reloadData} from '@/api/store'
-import {createControlLog} from '@/api/endpoints'
+import {createDeviceCommand} from '@/api/endpoints'
 import type {Device} from '@/data/types'
 
 const toast = useToast()
@@ -49,7 +49,6 @@ const operator = computed(() => {
   const u = session('admin').value
   return u ? `${u.name}（${u.role}）` : '管理员'
 })
-const operatorName = computed(() => session('admin').value?.name ?? '管理员')
 
 watch(safetyLock, (value) => {
   if (value) {
@@ -151,11 +150,33 @@ function latestLogOf(device: ControlDevice): ControlLogRow | undefined {
   return sortedLogs.value.find((log) => log.deviceId === device.id)
 }
 
+interface CommandResult {
+  deviceId: string
+  deviceName: string
+  action: ControlAction
+  status: string
+  message?: string
+  no?: string
+}
+
+/** 本次会话的下发结果（命令状态不写入 store，避免旧适配层把 BIGINT 转字符串造成类型假象） */
+const lastResults = ref<CommandResult[]>([])
+
+function commandTone(status: string): 'ok' | 'danger' | 'warn' {
+  if (status === '成功' || status === '已下发') return 'ok'
+  if (status === '失败' || status === '超时') return 'danger'
+  return 'warn'
+}
+
+function latestCommandOf(device: ControlDevice): CommandResult | undefined {
+  return lastResults.value.find((item) => item.deviceId === device.id)
+}
+
 /**
- * 下发控制指令：只写 deviceControlLogs 留痕。
+ * 下发控制指令：逐台创建 deviceCommands 并尝试 MQTT 下发。
  *
- * `devices` 表没有 running 列（运行语义由 status 表达），平台也尚无网关回执，
- * 因此不再 PATCH 设备状态假装「已启动/已停止」。
+ * 请求成功不等于指令成功：服务端可能返回 status=失败（broker 未连接等），
+ * 必须读 status / resultMessage，批量下发要如实汇总部分失败。
  */
 async function confirmControl() {
   const task = pending.value
@@ -166,27 +187,34 @@ async function confirmControl() {
     return
   }
 
-  let succeeded = 0
-  let failed = 0
-
+  const results: CommandResult[] = []
   for (const device of task.devices) {
-    const target = controllables.value.find((item) => item.id === device.id)
-    const result = target && target.status === '在线' ? '成功' : '失败'
     try {
-      await createControlLog({
-        deviceId: Number(device.id),
+      const command = await createDeviceCommand({deviceId: Number(device.id), action: task.action})
+      const status = command.status ?? '未知'
+      results.push({
+        deviceId: device.id,
+        deviceName: device.name,
         action: task.action,
-        result,
-        operator: operatorName.value,
+        status,
+        message: command.resultMessage,
+        no: command.no,
       })
+      if (status === '失败') {
+        toast.error(`「${device.name}」未下发：${command.resultMessage ?? '设备或网关未响应'}`)
+      }
     } catch (error) {
-      toast.error(`「${device.name}」指令记录失败：${(error as Error).message}`)
-      failed += 1
-      continue
+      results.push({
+        deviceId: device.id,
+        deviceName: device.name,
+        action: task.action,
+        status: '失败',
+        message: (error as Error).message,
+      })
+      toast.error(`「${device.name}」指令失败：${(error as Error).message}`)
     }
-    if (result === '成功') succeeded += 1
-    else failed += 1
   }
+  lastResults.value = results
 
   confirmOpen.value = false
   pending.value = null
@@ -196,14 +224,16 @@ async function confirmControl() {
   try {
     await reloadData(['controlLogs'])
   } catch {
-    // 日志列表刷新失败不影响本次指令结果提示
+    // 日志列表刷新失败不影响本次指令结果提示（日志在回执/超时后才产生）
   }
 
-  if (succeeded > 0) {
-    toast.success(`已记录 ${succeeded} 条${task.action}指令，网关下发待接入`)
+  const dispatched = results.filter((item) => item.status === '已下发' || item.status === '成功').length
+  const failed = results.length - dispatched
+  if (dispatched > 0) {
+    toast.success(`${dispatched} 台${task.action}指令已下发，等待设备回执；超时后自动置为超时`)
   }
   if (failed > 0) {
-    toast.error(`${failed} 台设备离线或故障，指令未受理并已记录失败日志`)
+    toast.error(`${failed} 台指令未下发，请在下方「本次下发结果」查看原因`)
   }
 }
 
@@ -257,7 +287,8 @@ async function refreshDevices() {
     </section>
 
     <div class="notice" style="margin-bottom: 14px">
-      当前可控设备 {{ controllables.length }} 台，在线 {{ onlineCount }} 台。指令会写入控制日志，真实下发需等待网关接入。
+      当前可控设备 {{ controllables.length }} 台，在线 {{ onlineCount }} 台。指令经 MQTT 下发到设备，
+      回执（成功/失败）或超时后才会写入控制日志。
     </div>
 
     <div class="toolbar">
@@ -314,9 +345,15 @@ async function refreshDevices() {
             </div>
             <div class="device-card__name">{{ device.name }}</div>
             <div class="row" style="gap: 6px; margin-top: 6px">
-              <i class="dot" :class="latestLogOf(device) ? 'dot--info' : 'dot--mute'"/>
+              <i class="dot" :class="latestCommandOf(device) ? 'dot--info' : latestLogOf(device) ? 'dot--info' : 'dot--mute'"/>
               <span style="font-size: 11.5px; color: var(--muted)">
-                {{ latestLogOf(device) ? `最近指令 ${latestLogOf(device)?.action} · ${latestLogOf(device)?.time?.slice(5, 16)}` : '暂无指令记录' }}
+                <template v-if="latestCommandOf(device)">
+                  本次命令 {{ latestCommandOf(device)?.action }} · {{ latestCommandOf(device)?.status }}
+                </template>
+                <template v-else-if="latestLogOf(device)">
+                  最近指令 {{ latestLogOf(device)?.action }} · {{ latestLogOf(device)?.time?.slice(5, 16) }}
+                </template>
+                <template v-else>暂无指令记录</template>
               </span>
             </div>
             <div class="device-card__meta">
@@ -372,10 +409,42 @@ async function refreshDevices() {
       </div>
     </section>
 
+    <section v-if="lastResults.length > 0" class="card" style="margin-top: 16px">
+      <div class="card__head">
+        <div class="card__title">本次下发结果</div>
+        <span class="tag tag--brand">{{ lastResults.length }} 条</span>
+      </div>
+      <div class="table-wrap" style="border: 0; border-radius: 0 0 14px 14px">
+        <table class="data-table">
+          <thead>
+          <tr>
+            <th>设备</th>
+            <th>命令编号</th>
+            <th>动作</th>
+            <th>状态</th>
+            <th>说明</th>
+          </tr>
+          </thead>
+          <tbody>
+          <tr v-for="item in lastResults" :key="item.deviceId">
+            <td class="cell-strong">{{ item.deviceName }}</td>
+            <td class="num cell-muted">{{ item.no ?? '—' }}</td>
+            <td>{{ item.action }}</td>
+            <td>
+              <StatusTag :text="item.status" :tone="commandTone(item.status)" dot/>
+            </td>
+            <td class="cell-muted">{{ item.message ?? '—' }}</td>
+          </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <AppModal v-model="confirmOpen" title="下发控制指令确认" size="lg">
       <div v-if="pending">
         <div class="notice" :class="pending.action === '停止' ? 'notice--warn' : 'notice--brand'">
-          即将对 {{ pending.devices.length }} 台设备执行「{{ pending.action }}」操作，指令将写入控制日志，网关下发待接入。
+          即将对 {{ pending.devices.length }} 台设备执行「{{ pending.action }}」操作，指令将经 MQTT 下发；
+          请求成功不代表设备已执行，最终状态以回执或超时为准。
         </div>
         <div class="kv kv--3" style="margin-top: 14px">
           <div class="kv__item"><span>操作动作</span><b>{{ pending.action }}</b></div>

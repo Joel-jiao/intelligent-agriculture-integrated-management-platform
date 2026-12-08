@@ -47,6 +47,8 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/farm", Set.of(FARM)),
             new Rule("POST", "/api/v1/farmer/trace-submissions", Set.of(APP_TRACE, TRACE)),
             new Rule("*", "/api/v1/farmer/device-controls", Set.of(APP_DEVICE, CONTROL)),
+            // 农户设备命令：与设备控制同属 APP_DEVICE；必须列在 /api/v1/farmer 宽规则之前
+            new Rule("*", "/api/v1/farmer/device-commands", Set.of(APP_DEVICE)),
             new Rule("*", "/api/v1/farmer", Set.of(FARM, APP_PLOT)),
 
             // 物联网：农户端只读，写操作仅管理员/运维
@@ -54,6 +56,8 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/iot/devices", Set.of(IOT, DEVICE_ACCESS)),
             new Rule("GET", "/api/v1/iot/env-readings", Set.of(IOT, APP_ENV)),
             new Rule("*", "/api/v1/iot/env-readings", Set.of(IOT)),
+            // 环境实时推送：管理端与农户端环境页均可订阅（范围在 Hub 内按 DataScope 过滤）
+            new Rule("GET", "/api/v1/iot/env-stream", Set.of(IOT, APP_ENV)),
             new Rule("*", "/api/v1/iot", Set.of(IOT)),
 
             // 控制
@@ -62,6 +66,9 @@ public class PermissionCatalog {
             // 告警 / 消息：农户端只读告警（首页角标）
             new Rule("GET", "/api/v1/alarm", Set.of(ALARM, APP_HOME, APP_TASKS)),
             new Rule("*", "/api/v1/alarm", Set.of(ALARM)),
+            // 告警规则仅告警模块可见：更长前缀优先，避免落入上面的农户只读规则
+            new Rule("GET", "/api/v1/alarm/rules", Set.of(ALARM)),
+            new Rule("*", "/api/v1/alarm/rules", Set.of(ALARM)),
             new Rule("*", "/api/v1/message", Set.of(ALARM, APP_HOME, APP_MINE)),
 
             // 监管

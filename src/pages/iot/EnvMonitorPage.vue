@@ -5,6 +5,7 @@ import StatCard from '@/components/ui/StatCard.vue'
 import LineChart from '@/components/ui/LineChart.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
+import { useEnvStream } from '@/composables/useEnvStream'
 import { devices, envReadings, plotName, plots, reloadData } from '@/api/store'
 import type { EnvReadingRow } from '@/data/types'
 import { buildCsv, downloadText, formatNumber } from '@/utils/format'
@@ -17,6 +18,15 @@ const rows = computed(() => envReadings as EnvReadingRow[])
 const selectedPlot = ref(plots[0]?.id ?? '')
 const selectedDeviceId = ref('')
 const selectedDate = ref('')
+
+const { envStream, latestOf } = useEnvStream()
+const liveReading = computed(() => latestOf(selectedPlot.value))
+const liveStatusText = computed(() => {
+  if (envStream.status === 'connected') return '已连接'
+  if (envStream.status === 'reconnecting') return '重连中'
+  if (envStream.status === 'forbidden') return '无权限'
+  return '连接中'
+})
 
 function datesOf(plotId: string): string[] {
   const dates = new Set<string>()
@@ -244,6 +254,15 @@ const pageDescription = computed(
       <div class="toolbar__spacer" />
     </div>
 
+    <div class="live-strip">
+      <span class="live-dot" :class="`live-dot--${envStream.status}`" />
+      <span class="live-text">实时：{{ liveStatusText }}</span>
+      <span v-if="liveReading" class="live-text">最新 {{ liveReading.collectedAt }}</span>
+      <span v-if="liveReading" class="live-text">
+        温度 {{ liveReading.temperature ?? '—' }}℃ · 湿度 {{ liveReading.humidity ?? '—' }}%
+      </span>
+    </div>
+
     <div class="stat-grid">
       <StatCard
         v-for="item in currentStats"
@@ -332,5 +351,39 @@ const pageDescription = computed(
 <style scoped>
 .kv + .kv {
   margin-top: 12px;
+}
+
+.live-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.live-dot--connected {
+  background: #22c55e;
+}
+
+.live-dot--connecting,
+.live-dot--reconnecting {
+  background: #eab308;
+}
+
+.live-dot--forbidden {
+  background: #ef4444;
 }
 </style>

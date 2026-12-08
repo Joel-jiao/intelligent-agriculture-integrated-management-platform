@@ -149,6 +149,13 @@ INSERT IGNORE INTO `alarms` (`id`,`no`,`level`,`title`,`source`,`deviceId`,`plot
 (3,'ALM-20261130-01','一般','六号地块光照不足','环境监测',6,6,'2026-11-30 16:00:00','已归档',12000.000,15000.000,1,0);
 
 -- =====================================================================
+-- 十五点五、告警规则（引擎按地块 + 指标 + 阈值扫描 envReadings；plotId→plots.id）
+-- =====================================================================
+INSERT IGNORE INTO `alarmRules` (`id`,`no`,`name`,`plotId`,`metric`,`operator`,`thresholdNum`,`level`,`title`,`enabled`,`cooldownMinutes`,`lastTriggered`,`version`) VALUES
+(1,'AR-01','一号地块高温','1','temperature','>',30.000,'重要','一号地块温度过高',1,60,NULL,0),
+(2,'AR-02','二号地块缺水','2','soilMoisture','<',35.000,'紧急','二号地块土壤湿度过低',1,60,NULL,0);
+
+-- =====================================================================
 -- 十六、站内消息（read 为保留字）
 -- =====================================================================
 INSERT IGNORE INTO `messages` (`id`,`no`,`title`,`body`,`time`,`level`,`read`,`from_account`,`version`) VALUES
@@ -272,6 +279,7 @@ INSERT INTO `idSequences` (`collection`,`nextValue`) VALUES
 ('linkageStrategies.no',2),
 ('irrigationPlots.no',3),
 ('alarms.no',3),
+('alarmRules.no',2),
 ('messages.no',3),
 ('batches.batchNo',3),
 ('inspections.reportNo',2),

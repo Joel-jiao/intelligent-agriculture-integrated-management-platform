@@ -7,6 +7,7 @@ import com.joel.iaimpbackend.common.result.PageResult;
 import com.joel.iaimpbackend.common.security.DataScopeService;
 import com.joel.iaimpbackend.entity.EnvReading;
 import com.joel.iaimpbackend.mapper.EnvReadingMapper;
+import com.joel.iaimpbackend.support.EnvIngestService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,11 +28,14 @@ public class EnvReadingController extends BaseCrudController<EnvReading> {
 
     private final EnvReadingMapper mapper;
     private final DataScopeService dataScope;
+    private final EnvIngestService ingestService;
 
-    public EnvReadingController(EnvReadingMapper mapper, DataScopeService dataScope) {
+    public EnvReadingController(EnvReadingMapper mapper, DataScopeService dataScope,
+                                EnvIngestService ingestService) {
         super(mapper);
         this.mapper = mapper;
         this.dataScope = dataScope;
+        this.ingestService = ingestService;
     }
 
     /** 农户只看本人地块的环境读数（首页曲线与环境页共用） */
@@ -60,8 +64,7 @@ public class EnvReadingController extends BaseCrudController<EnvReading> {
     @PostMapping
     @Operation(summary = "新增环境读数")
     public ApiResult<EnvReading> create(@RequestBody EnvReading entity) {
-        mapper.insert(entity);
-        return ApiResult.ok(entity);
+        return ApiResult.ok(ingestService.create(entity));
     }
 
     @PatchMapping("/{id}")

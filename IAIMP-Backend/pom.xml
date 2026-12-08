@@ -57,6 +57,13 @@
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
 
+        <!-- MQTT 客户端（实时环境采集：订阅 devices.topic） -->
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+            <version>1.2.5</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

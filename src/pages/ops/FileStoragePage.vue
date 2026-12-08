@@ -1,25 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import StatusTag from '@/components/ui/StatusTag.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import DonutChart from '@/components/ui/DonutChart.vue'
 import { useToast } from '@/composables/useToast'
-import { useAuth } from '@/composables/useAuth'
-import { createFileRecord, deleteResource } from '@/api/endpoints'
+import { uploadFile, downloadFileBlob, deleteResource } from '@/api/endpoints'
 import { files, reloadData } from '@/api/store'
 import type { FileRecord } from '@/data/types'
-import { buildCsv, downloadText, nowDateTime } from '@/utils/format'
+import { buildCsv, downloadText } from '@/utils/format'
 
 const toast = useToast()
-const { session } = useAuth()
-const uploaderName = computed(() => session('ops').value?.name ?? '')
 
 const rows = computed(() => files)
 const typeFilter = ref('')
 const keyword = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
 
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -40,50 +38,40 @@ function countOf(type: FileRecord['type']): number {
   return rows.value.filter((item) => item.type === type).length
 }
 
-function detectType(file: File): FileRecord['type'] {
-  if (file.type.startsWith('image/')) return '图片'
-  if (file.type.startsWith('video/')) return '视频'
-  return '文档'
-}
-
-function toSizeMB(bytes: number): number {
-  return Math.round((bytes / 1024 / 1024) * 1000) / 1000
-}
-
 function triggerUpload() {
+  if (uploading.value) return
   fileInput.value?.click()
 }
 
-/**
- * 文件登记。
- *
- * 当前没有对象存储（MinIO/OSS 未接入），所以这里只把**元数据落库**：
- * 文件名、类型、大小、上传人、时间。真正的二进制上传要等批次 C 的对象存储，
- * 页面文案与提示已如实说明，不再假装"已上传至对象存储"。
- */
+/** 真实上传：multipart 提交二进制，后端落盘并返回元数据。 */
 async function onFilePick(event: Event) {
   const target = event.target as HTMLInputElement
   const picked = target.files?.[0]
   if (!picked) return
-  const payload = {
-    name: picked.name,
-    type: detectType(picked),
-    sizeMB: toSizeMB(picked.size),
-    uploader: uploaderName.value || '未登录用户',
-    url: `/files/pending/${encodeURIComponent(picked.name)}`,
-  }
+  uploading.value = true
   try {
-    await createFileRecord(payload)
+    const record = await uploadFile(picked)
     await reloadData(['files'])
-    toast.warn(`文件「${picked.name}」元数据已登记；二进制上传需接入对象存储后启用`)
+    toast.success(`文件「${record.name}」已上传（${record.sizeMB} MB）`)
   } catch (error) {
-    toast.error(`文件登记失败：${(error as Error).message}`)
+    toast.error(`文件上传失败：${(error as Error).message}`)
   } finally {
+    uploading.value = false
     target.value = ''
   }
 }
 
 const previewTarget = ref<FileRecord | null>(null)
+const previewUrl = ref('')
+const previewLoading = ref(false)
+const previewError = ref('')
+
+function releasePreview() {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+  previewError.value = ''
+}
+
 const previewOpen = computed({
   get: () => previewTarget.value !== null,
   set: (value: boolean) => {
@@ -91,15 +79,50 @@ const previewOpen = computed({
   },
 })
 
+/** 图片用 Blob URL 预览；关闭弹窗 / 切换文件时释放，避免内存泄漏。 */
+watch(previewTarget, async (record) => {
+  releasePreview()
+  if (!record || record.type !== '图片') return
+  previewLoading.value = true
+  try {
+    const blob = await downloadFileBlob(record.id)
+    const url = URL.createObjectURL(blob)
+    if (previewTarget.value?.id === record.id) {
+      previewUrl.value = url
+    } else {
+      URL.revokeObjectURL(url)
+    }
+  } catch (error) {
+    previewError.value = (error as Error).message
+  } finally {
+    previewLoading.value = false
+  }
+})
+
+onBeforeUnmount(releasePreview)
+
 function previewHint(record: FileRecord | null): string {
   if (!record) return ''
-  if (record.type === '图片') return '图片预览占位：生产环境将展示缩略图，可点击下载查看原图。'
-  if (record.type === '视频') return '视频需转码为 H.264 后方可在线播放，当前请下载后使用播放器查看。'
-  return '文档在线预览暂不可用，请下载后使用本地阅读器打开。'
+  if (record.type === '图片') return '图片为原始文件预览，可下载保存。'
+  if (record.type === '视频') return '视频请下载后使用播放器查看。'
+  return '文档请下载后使用本地阅读器打开。'
 }
 
-function downloadFile(record: FileRecord) {
-  toast.warn(`文件「${record.name}」的二进制尚未接入对象存储，暂无法下载`)
+async function downloadFile(record: FileRecord) {
+  try {
+    const blob = await downloadFileBlob(record.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = record.name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast.success(`已开始下载「${record.name}」`)
+  } catch (error) {
+    toast.error(`下载失败：${(error as Error).message}`)
+  }
 }
 
 function downloadPreview() {
@@ -126,7 +149,7 @@ async function confirmDelete() {
     return
   }
   deleteTarget.value = null
-  toast.success(`文件「${target.name}」的记录已删除`)
+  toast.success(`文件「${target.name}」已删除`)
 }
 
 function exportFiles() {
@@ -141,7 +164,9 @@ function exportFiles() {
     <PageHeader eyebrow="FILE STORAGE" title="文件存储管理" description="管理检测报告、现场照片与作业视频，监控存储配额与文件生命周期">
       <template #actions>
         <button class="btn" type="button" @click="exportFiles">导出清单</button>
-        <button class="btn btn--primary" type="button" @click="triggerUpload">上传文件</button>
+        <button class="btn btn--primary" type="button" :disabled="uploading" @click="triggerUpload">
+          {{ uploading ? '上传中…' : '上传文件' }}
+        </button>
       </template>
     </PageHeader>
 
@@ -168,7 +193,6 @@ function exportFiles() {
     <section class="card">
       <div class="card__head">
         <div class="card__title">文件列表 <span class="card__sub">{{ filtered.length }} 个文件</span></div>
-        <span class="tag tag--brand">仅登记元数据</span>
       </div>
       <div class="card__body">
         <div class="toolbar">
@@ -187,7 +211,9 @@ function exportFiles() {
           </div>
           <button class="btn btn--sm" type="button" style="margin-top: 18px" @click="typeFilter = ''; keyword = ''">重置</button>
           <div class="toolbar__spacer" />
-          <button class="btn btn--sm" type="button" style="margin-top: 18px" @click="triggerUpload">选择文件上传</button>
+          <button class="btn btn--sm" type="button" style="margin-top: 18px" :disabled="uploading" @click="triggerUpload">
+            {{ uploading ? '上传中…' : '选择文件上传' }}
+          </button>
         </div>
 
         <div class="table-wrap">
@@ -232,9 +258,19 @@ function exportFiles() {
 
     <AppModal v-model="previewOpen" title="文件预览" size="lg">
       <div v-if="previewTarget" class="preview-box">
-        <span class="preview-box__mark">{{ previewTarget.type === '图片' ? '图' : previewTarget.type === '视频' ? '视' : '文' }}</span>
-        <b>{{ previewTarget.name }}</b>
-        <small>{{ previewTarget.sizeMB }} MB · {{ previewTarget.type }} · {{ previewTarget.uploader }}</small>
+        <img
+          v-if="previewTarget.type === '图片' && previewUrl"
+          :src="previewUrl"
+          :alt="previewTarget.name"
+          class="preview-image"
+        />
+        <template v-else>
+          <span class="preview-box__mark">{{ previewTarget.type === '图片' ? '图' : previewTarget.type === '视频' ? '视' : '文' }}</span>
+          <b>{{ previewTarget.name }}</b>
+          <small v-if="previewLoading">图片加载中…</small>
+          <small v-else-if="previewError">预览失败：{{ previewError }}</small>
+          <small v-else>{{ previewTarget.sizeMB }} MB · {{ previewTarget.type }} · {{ previewTarget.uploader }}</small>
+        </template>
       </div>
       <div v-if="previewTarget" class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>文件编号</span><b>{{ previewTarget.id }}</b></div>
@@ -253,7 +289,7 @@ function exportFiles() {
 
     <AppModal v-model="deleteOpen" title="删除文件">
       <div class="notice notice--danger">
-        <span>删除后文件移入回收站，7 天内可恢复；超过保留期将物理删除且不可找回。</span>
+        <span>删除后文件与其记录将被物理删除，不可恢复。</span>
       </div>
       <div class="kv" style="margin-top: 14px">
         <div class="kv__item"><span>文件名</span><b>{{ deleteTarget?.name }}</b></div>
@@ -282,6 +318,13 @@ function exportFiles() {
   border-radius: 12px;
   background: var(--surface-2);
   text-align: center;
+}
+
+.preview-image {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  border-radius: 8px;
 }
 
 .preview-box__mark {

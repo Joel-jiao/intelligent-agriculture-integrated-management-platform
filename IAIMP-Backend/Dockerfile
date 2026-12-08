@@ -15,7 +15,8 @@ WORKDIR /app
 # 非 root 运行
 RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /build/target/*.jar app.jar
-RUN chown -R app:app /app
+# 文件二进制本地存储目录（compose 用命名卷挂载到这里），必须在切换用户前创建并授权
+RUN mkdir -p /app/uploads && chown -R app:app /app
 USER app
 
 EXPOSE 3001
