@@ -71,7 +71,6 @@ function retry() {
   <div class="status-page">
     <div class="status-card">
       <div class="status-card__brand">
-        <span class="status-card__mark">{{ park.shortName.slice(0, 1) }}</span>
         <span>{{ park.name }}</span>
       </div>
 
@@ -132,9 +131,7 @@ function retry() {
   place-items: center;
   min-height: 100vh;
   padding: 32px 16px;
-  background:
-    radial-gradient(800px 400px at 50% 0%, rgba(90, 200, 140, 0.16), transparent 60%),
-    linear-gradient(150deg, #eef6f0, #f6f9f7);
+  background: var(--bg-page);
 }
 
 .status-card {
@@ -142,9 +139,8 @@ function retry() {
   max-width: 460px;
   padding: 30px 28px 22px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--bg-card-solid);
-  box-shadow: 0 22px 60px rgba(24, 68, 44, 0.1);
   text-align: center;
 }
 
@@ -154,18 +150,6 @@ function retry() {
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
-}
-
-.status-card__mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--brand);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
 }
 
 .status-illustration {

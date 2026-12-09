@@ -6,10 +6,7 @@ import { useTheme } from '@/composables/useTheme'
 
 const props = defineProps<{
   portal: Extract<Portal, 'admin' | 'ops' | 'sup'>
-  title: string
-  subtitle: string
   redirect: string
-  features: string[]
 }>()
 
 const router = useRouter()
@@ -91,8 +88,7 @@ async function onFinish() {
     <div class="login-card">
       <section class="login-form">
         <div class="login-form__head">
-          <div class="login-form__mark">农</div>
-          <h1>智慧农业管理平台</h1>
+          <h1>智慧农业平台</h1>
           <p>账号登录 · {{ portalNames[portal] }}</p>
         </div>
 
@@ -154,7 +150,7 @@ async function onFinish() {
       </section>
     </div>
 
-    <div class="login-foot">智慧农业综合管理平台 · 重庆工程学院 计算机科学与技术 24计科2班 · 吴鸿宇</div>
+    <div class="login-foot">智慧农业平台 · 重庆工程学院 计算机科学与技术 24计科2班 · 吴鸿宇</div>
   </div>
 </template>
 

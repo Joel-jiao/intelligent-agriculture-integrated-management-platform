@@ -2,7 +2,6 @@
 import {ref} from 'vue'
 import {useRouter} from 'vue-router'
 import {useAuth} from '@/composables/useAuth'
-import {park} from '@/api/store'
 
 const router = useRouter()
 const {login} = useAuth()
@@ -36,8 +35,7 @@ async function submit() {
 <template>
   <div class="mobile-login">
     <div class="mobile-login__card">
-      <div class="mobile-login__mark">农</div>
-      <h1>{{ park.shortName }}</h1>
+      <h1>智慧农业平台</h1>
       <p>农户移动端 · 农事任务与现场作业</p>
 
       <div v-if="error" class="login-error">{{ error }}</div>
@@ -67,34 +65,6 @@ async function submit() {
   min-height: 100vh;
   padding: 26px 20px;
   background: var(--bg-page);
-  overflow: hidden;
-}
-
-/* 与登录页一致的柔和弥散渐变 */
-.mobile-login::before,
-.mobile-login::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(100px);
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-.mobile-login::before {
-  top: -12%;
-  left: -10%;
-  width: 62vw;
-  height: 62vw;
-  background: rgba(0, 122, 255, 0.26);
-}
-
-.mobile-login::after {
-  right: -14%;
-  bottom: -16%;
-  width: 56vw;
-  height: 56vw;
-  background: rgba(52, 199, 89, 0.16);
 }
 
 .mobile-login__card {
@@ -104,25 +74,9 @@ async function submit() {
   max-width: 360px;
   padding: 30px 24px 24px;
   border: 1px solid var(--border-card);
-  border-radius: 24px;
-  background: var(--bg-card);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--shadow-float);
-}
-
-.mobile-login__mark {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin: 0 auto 12px;
-  border-radius: 16px;
-  background: var(--primary);
-  color: #fff;
-  font-size: 24px;
-  font-weight: 700;
-  box-shadow: 0 10px 22px -10px rgba(0, 122, 255, 0.6);
+  border-radius: var(--radius-card);
+  background: var(--bg-card-solid);
+  box-shadow: none;
 }
 
 .mobile-login__card h1 {

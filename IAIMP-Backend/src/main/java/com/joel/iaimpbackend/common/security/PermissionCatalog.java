@@ -26,7 +26,6 @@ public class PermissionCatalog {
     private static final List<Rule> RAW = List.of(
             // 登录即可
             new Rule("*", "/api/v1/auth", AUTH_ONLY),
-            new Rule("*", "/api/v1/park", AUTH_ONLY),
             new Rule("*", "/api/v1/system/info", AUTH_ONLY),
             new Rule("*", "/api/v1/system/me", AUTH_ONLY),
 

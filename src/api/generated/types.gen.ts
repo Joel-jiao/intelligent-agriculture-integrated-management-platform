@@ -1059,30 +1059,6 @@ export type ApiResultScreenConfig = {
     data?: ScreenConfig;
 };
 
-export type Park = {
-    id?: number;
-    name?: string;
-    shortName?: string;
-    location?: string;
-    area?: number;
-    manager?: string;
-};
-
-/**
- * 统一响应
- */
-export type ApiResultPark = {
-    /**
-     * 状态码，200 表示成功
-     */
-    code?: number;
-    /**
-     * 提示信息
-     */
-    message?: string;
-    data?: Park;
-};
-
 /**
  * 统一响应
  */
@@ -4711,38 +4687,6 @@ export type QualityPesticideLedgerUpdateResponses = {
 };
 
 export type QualityPesticideLedgerUpdateResponse = QualityPesticideLedgerUpdateResponses[keyof QualityPesticideLedgerUpdateResponses];
-
-export type ParkListData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/v1/park';
-};
-
-export type ParkListResponses = {
-    /**
-     * OK
-     */
-    200: ApiResultPark;
-};
-
-export type ParkListResponse = ParkListResponses[keyof ParkListResponses];
-
-export type ParkUpdateData = {
-    body: Park;
-    path?: never;
-    query?: never;
-    url: '/api/v1/park';
-};
-
-export type ParkUpdateResponses = {
-    /**
-     * OK
-     */
-    200: ApiResultPark;
-};
-
-export type ParkUpdateResponse = ParkUpdateResponses[keyof ParkUpdateResponses];
 
 export type MessageMessagesDeleteData = {
     body?: never;

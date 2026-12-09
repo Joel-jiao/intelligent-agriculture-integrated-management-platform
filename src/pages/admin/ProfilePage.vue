@@ -358,8 +358,8 @@ async function changePassword() {
   gap: 15px;
   padding: 18px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(160deg, var(--brand-softer), #fff 78%);
-  border-radius: 14px 14px 0 0;
+  background: var(--bg-card-solid);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 
 .bind-list,

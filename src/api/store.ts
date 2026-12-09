@@ -11,6 +11,7 @@
  * 由全局提示条 / 页面自行呈现错误，而非整站卡在准入层。
  */
 import { computed, reactive } from 'vue'
+import { PARK } from '@/config/park'
 import {
   fetchAlarms,
   fetchBatches,
@@ -100,13 +101,9 @@ export const backend = reactive<{
  * ------------------------------------------------------------------ */
 
 export const park = reactive<ParkInfo>({
-  name: '',
-  shortName: '',
-  location: '',
-  area: 0,
+  ...PARK,
   plots: 0,
   farmers: 0,
-  manager: '',
 })
 
 export const sysInfo = reactive<SysInfo>({
@@ -235,6 +232,15 @@ function fillObjectIfPresent<T extends object>(target: T, source: Partial<T> | n
   if (source && typeof source === 'object') fillObject(target, source)
 }
 
+/**
+ * 只合并后端统计字段，保留 PARK 常量里的名称/地址/面积等静态信息。
+ * 不能用 fillObject：它会先删掉 park 的全部键。
+ */
+function fillParkStat(source: { plots?: unknown; farmers?: unknown } | null | undefined) {
+  park.plots = typeof source?.plots === 'number' ? source.plots : 0
+  park.farmers = typeof source?.farmers === 'number' ? source.farmers : 0
+}
+
 /** 清空所有容器（后端不可用时不留任何残留数据） */
 function clearAll() {
   fillArray(plots, [])
@@ -270,7 +276,7 @@ function clearAll() {
   fillArray(exportRecords, [])
   fillArray(videoReplays, [])
   fillArray(irrigationPlots, [])
-  fillObject(park, null)
+  Object.assign(park, PARK, { plots: 0, farmers: 0 })
   fillObject(sysInfo, null)
   fillObject(screenConfig, null)
   fillObject(systemSettings, null)
@@ -327,7 +333,7 @@ export type DataKey =
 
 const loaders: Record<DataKey, Loader> = {
   /* 单对象 / 聚合型 */
-  park: { load: fetchPark, fill: (d) => fillObjectIfPresent(park, d as ParkInfo) },
+  park: { load: fetchPark, fill: (d) => fillParkStat(d as { plots?: unknown; farmers?: unknown }) },
   sysInfo: { load: fetchSysInfo, fill: (d) => fillObjectIfPresent(sysInfo, d as SysInfo) },
   screenConfig: {
     load: fetchScreenConfig,
@@ -555,7 +561,7 @@ export function loadPublicData(): Promise<void> {
   publicInflight = (async () => {
     try {
       const [parkData, sysInfoData] = await Promise.all([fetchPark(), fetchSysInfo()])
-      fillObjectIfPresent(park, parkData)
+      fillParkStat(parkData)
       fillObjectIfPresent(sysInfo, sysInfoData)
     } catch {
       // 公开数据加载失败不阻塞（未登录用户仅看到空数据兜底）

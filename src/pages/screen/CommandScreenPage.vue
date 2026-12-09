@@ -164,8 +164,8 @@ onBeforeUnmount(() => {
         <span>{{ dateLabel }}</span>
       </div>
       <div class="screen-head__title">
-        <h1>云岭智慧农业指挥中心</h1>
-        <p>YUNLING SMART AGRICULTURE COMMAND CENTER</p>
+        <h1>智慧农业平台 · 指挥中心</h1>
+        <p>SMART AGRICULTURE PLATFORM · COMMAND CENTER</p>
       </div>
       <div class="screen-head__side screen-head__side--right head-right">
         <div class="online-line">
@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
     <footer class="screen-foot">
       <span class="font-num">数据更新于 {{ clock }}</span>
       <span class="focus-tip">轮播中 {{ focusIndex + 1 }}/{{ focusItems.length }} · {{ focusItems[focusIndex] ?? '' }}</span>
-      <span>云岭智慧农业 · 指挥中心大屏 {{ sysInfo.version }}</span>
+      <span>智慧农业平台 · 指挥中心大屏 {{ sysInfo.version }}</span>
     </footer>
   </div>
 </template>

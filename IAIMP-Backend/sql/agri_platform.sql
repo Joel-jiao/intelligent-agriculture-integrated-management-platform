@@ -7,6 +7,7 @@
 --                       业务自然键（account/code/batchNo/reportNo）降级为 UNIQUE。
 --   · 删除冗余列     17 列：展示串双份存储 + 可实时聚合的快照 + singletonFlag 伪列。
 --   · 改视图/删表     7 列：monthlyReport 整表改只读视图 vw_monthlyReport（该视图已于 2026-12-07 移除）。
+--   · 删表            1 表：park（园区静态展示信息迁移到前端 src/config/park.ts，2026-12-09）。
 --   · 改类型          6 列：坐标/用量/周期/阈值由 VARCHAR/INT 改 DECIMAL/DATE。
 --   · 改名            1 列：messages.from（保留字）→ from_account。
 --   · 拆子表          3 列：roles.permissions→role_permissions；
@@ -99,16 +100,6 @@ CREATE TABLE IF NOT EXISTS `users` (
 -- =====================================================================
 -- 二、园区与展示配置（singletonFlag 全部删除，约定单行表 id=1）
 -- =====================================================================
-
-CREATE TABLE IF NOT EXISTS `park` (
-    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `name` VARCHAR(64) NOT NULL COMMENT '园区名称',
-    `shortName` VARCHAR(32) NOT NULL COMMENT '简称',
-    `location` VARCHAR(128) NOT NULL COMMENT '地址',
-    `area` INT NOT NULL DEFAULT 0 COMMENT '园区面积（亩）',
-    `manager` VARCHAR(32) NOT NULL COMMENT '负责人（姓名快照，非规范化关联）',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '园区基础信息（单行表，约定 id=1；删 singletonFlag）';
 
 CREATE TABLE IF NOT EXISTS `systemSettings` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -814,7 +805,8 @@ SET FOREIGN_KEY_CHECKS = 1;
 CREATE OR REPLACE VIEW `vw_parkStat` AS
 SELECT
     (SELECT COUNT(*) FROM `plots`)                         AS `plotCount`,
-    (SELECT COUNT(*) FROM `users` WHERE `status`='启用')   AS `farmerCount`,
+    (SELECT COUNT(*) FROM `users` u JOIN `roles` r ON r.id = u.role_id
+        WHERE u.status='启用' AND r.code='FARMER')         AS `farmerCount`,
     (SELECT COUNT(*) FROM `devices`)                       AS `deviceCount`,
     (SELECT COUNT(*) FROM `devices` WHERE `status`='在线') AS `onlineDeviceCount`;
 
@@ -824,7 +816,7 @@ SELECT
 --   代理主键 id 显式指定，便于子表与外键引用明确。
 -- =====================================================================
 
-INSERT INTO `roles` (`id`, `name`, `code`, `description`) VALUES
+INSERT IGNORE INTO `roles` (`id`, `name`, `code`, `description`) VALUES
 (1, '园区管理员', 'ADMIN', '业务运营、设备控制、工单派发、报表统计'),
 (2, '运维', 'OPS', '底层运维、用户权限、设备接入、日志审计'),
 (3, '农户', 'FARMER', '移动端任务执行、打卡上报、设备控制'),
@@ -832,14 +824,15 @@ INSERT INTO `roles` (`id`, `name`, `code`, `description`) VALUES
 (5, '访客', 'GUEST', '只读查看公开溯源数据'),
 (6, '只读大屏', 'SCREEN', '大屏只读展示，禁止任何写操作');
 
-INSERT INTO `role_permissions` (`role_id`, `permission`) VALUES
+INSERT IGNORE INTO `role_permissions` (`role_id`, `permission`) VALUES
 (1, 'iot'),(1, 'control'),(1, 'farm'),(1, 'trace'),(1, 'alarm'),(1, 'report'),(1, 'screen'),
 (2, 'workbench'),(2, 'users'),(2, 'roles'),(2, 'device-access'),(2, 'dict'),(2, 'logs'),(2, 'openapi'),(2, 'files'),
 (3, 'app-home'),(3, 'app-tasks'),(3, 'app-env'),(3, 'app-device'),(3, 'app-trace'),(3, 'app-plot'),(3, 'app-mine'),
 (4, 'sup-overview'),(4, 'sup-trace'),(4, 'sup-pesticide'),(4, 'sup-warning'),(4, 'sup-report'),
-(5, 'h5-trace');
+(5, 'h5-trace'),
+(6, 'screen'),(6, 'iot'),(6, 'farm'),(6, 'trace'),(6, 'alarm'),(6, 'control');
 
-INSERT INTO `users` (`id`, `account`, `password`, `portal`, `name`, `role_id`, `phone`, `plotScope`, `status`, `lastLogin`, `createdAt`) VALUES
+INSERT IGNORE INTO `users` (`id`, `account`, `password`, `portal`, `name`, `role_id`, `phone`, `plotScope`, `status`, `lastLogin`, `createdAt`) VALUES
 (1, 'admin', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'admin', '李明', 1, '138****0001', '全部地块', '启用', '2026-11-06 09:32', '2026-03-01'),
 (2, 'wangq', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '王强', 3, '139****8832', 'P-01', '启用', '2026-11-06 08:12', '2026-03-12'),
 (3, 'zhaom', '$2a$10$mXsejWwPUqCf/0I/1OHVb.EVwCKKAA/p7a3cYJr00I6lGJRWmTIc2', 'app', '赵敏', 3, '137****4109', 'P-02、P-06', '启用', '2026-11-06 07:48', '2026-03-12'),

@@ -264,7 +264,7 @@ async function submitRecord() {
 }
 
 .scan-card {
-  background: linear-gradient(160deg, var(--brand-softer), #fff 65%);
+  background: var(--bg-card-solid);
 }
 
 .scan-head {

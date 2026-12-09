@@ -7,7 +7,6 @@ interface PortalEntry {
   role: string
   desc: string
   path?: string
-  color: string
   modules: string[]
 }
 
@@ -17,7 +16,6 @@ const entries: PortalEntry[] = [
     role: '园区业务管理员',
     desc: '数据看板、设备控制、农事工单、质量溯源与报表统计',
     path: '/login',
-    color: '#007aff',
     modules: ['物联网监测', '远程控制', '生产管理', '溯源管理', 'GIS 分析'],
   },
   {
@@ -25,7 +23,6 @@ const entries: PortalEntry[] = [
     role: '系统运维人员',
     desc: '用户权限、设备接入、系统参数、日志审计与数据备份',
     path: '/ops/login',
-    color: '#5e5ce6',
     modules: ['用户管理', '角色权限', '设备接入', '日志审计', '备份恢复'],
   },
   {
@@ -33,7 +30,6 @@ const entries: PortalEntry[] = [
     role: '政府农业监管部门',
     desc: '辖区质量安全数据、溯源台账、农药使用记录与监管预警',
     path: '/sup/login',
-    color: '#0a84ff',
     modules: ['质量总览', '溯源查询', '农药台账', '异常预警', '监管报表'],
   },
   {
@@ -41,14 +37,12 @@ const entries: PortalEntry[] = [
     role: '一线生产作业人员',
     desc: '接收农事任务、现场打卡、上传照片、记录工时物料与接收告警',
     path: '/app/login',
-    color: '#34c759',
     modules: ['任务列表', '现场打卡', '环境查看', '设备控制', '扫码录入'],
   },
   {
     name: '溯源 H5',
     role: '普通消费者',
     desc: '微信扫描产品溯源码直接访问，无需登录即可查看产地、农事记录与检测报告',
-    color: '#ff9f0a',
     modules: ['产地信息', '生长过程', '检测报告', '批次档案'],
   },
   {
@@ -56,7 +50,6 @@ const entries: PortalEntry[] = [
     role: '园区管理者',
     desc: '深色可视化大屏，园区态势、环境、设备与告警一屏集中展示',
     path: '/screen',
-    color: '#334155',
     modules: ['综合态势', '环境监测', '设备状态', '告警动态', '进度看板'],
   },
 ]
@@ -66,10 +59,9 @@ const entries: PortalEntry[] = [
   <div class="portals-page">
     <header class="portals-head">
       <div class="portals-head__brand">
-        <div class="portals-head__mark">农</div>
         <div>
-          <strong>{{ park.name }}</strong>
-          <span>INTELLIGENT AGRICULTURE PLATFORM</span>
+          <strong>智慧农业平台</strong>
+          <span>{{ park.name }}</span>
         </div>
       </div>
       <div class="portals-head__meta">
@@ -79,7 +71,7 @@ const entries: PortalEntry[] = [
 
     <main class="portals-main">
       <div class="portals-hero">
-        <h1>智慧农业综合管理平台</h1>
+        <h1>智慧农业平台</h1>
         <div class="portals-hero__stats">
           <div><b>{{ park.area }}</b><span>亩种植面积</span></div>
           <div><b>{{ plots.length }}</b><span>个管理地块</span></div>
@@ -110,7 +102,7 @@ const entries: PortalEntry[] = [
     </main>
 
     <footer class="portals-foot">
-      智慧农业综合管理平台 · 重庆工程学院 人工智能与计算机学院 · 24计科2班 · 吴鸿宇 · 2026.11
+      智慧农业平台 · 重庆工程学院 人工智能与计算机学院 · 24计科2班 · 吴鸿宇 · 2026.11
     </footer>
   </div>
 </template>
@@ -121,34 +113,6 @@ const entries: PortalEntry[] = [
   min-height: 100vh;
   padding: 0 24px;
   background: var(--bg-page);
-  overflow: hidden;
-}
-
-/* 与登录页一致的柔和弥散渐变 */
-.portals-page::before,
-.portals-page::after {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(110px);
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-.portals-page::before {
-  top: -12%;
-  left: -8%;
-  width: 52vw;
-  height: 52vw;
-  background: rgba(0, 122, 255, 0.22);
-}
-
-.portals-page::after {
-  right: -10%;
-  bottom: -16%;
-  width: 46vw;
-  height: 46vw;
-  background: rgba(52, 199, 89, 0.14);
 }
 
 .portals-head {
@@ -167,19 +131,6 @@ const entries: PortalEntry[] = [
   display: flex;
   align-items: center;
   gap: 11px;
-}
-
-.portals-head__mark {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: var(--primary);
-  color: #fff;
-  font-size: 18px;
-  font-weight: 700;
-  box-shadow: 0 8px 18px -8px rgba(0, 122, 255, 0.55);
 }
 
 .portals-head__brand strong {
@@ -262,15 +213,12 @@ const entries: PortalEntry[] = [
   padding: 20px 20px 18px;
   border: 1px solid var(--border-card);
   border-radius: var(--radius-card);
-  background: var(--bg-card);
-  backdrop-filter: blur(14px);
-  transition: 0.22s var(--ease);
+  background: var(--bg-card-solid);
+  transition: border-color 0.22s var(--ease);
 }
 
 .portal-card:hover {
   border-color: var(--primary);
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-float);
 }
 
 .portal-card__top {

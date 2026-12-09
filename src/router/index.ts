@@ -203,8 +203,8 @@ router.afterEach((to) => {
 })
 
 router.afterEach((to) => {
-  const title = typeof to.meta.title === 'string' ? to.meta.title : '智慧农业综合管理平台'
-  document.title = `${title} · 智慧农业综合管理平台`
+  const title = typeof to.meta.title === 'string' ? to.meta.title : '智慧农业平台'
+  document.title = `${title} · 智慧农业平台`
 })
 
 export default router

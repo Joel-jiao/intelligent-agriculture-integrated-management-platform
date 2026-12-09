@@ -31,7 +31,7 @@ public class ScreenAccountInitializer implements ApplicationRunner {
     private static final String ROLE_CODE = "SCREEN";
     private static final String ROLE_NAME = "只读大屏";
     private static final String ACCOUNT = "screen";
-    private static final Set<String> MODULES = Set.of("screen", "iot", "farm", "trace", "alarm");
+    private static final Set<String> MODULES = Set.of("screen", "iot", "farm", "trace", "alarm", "control");
 
     private static final String PASSWORD_ALPHABET =
             "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*";

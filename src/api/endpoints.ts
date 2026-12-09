@@ -413,26 +413,16 @@ export const fetchPesticideLedger = () =>
 /* ---------------- 单对象 / 聚合型资源 ---------------- */
 
 /**
- * 园区概览接口返回 `{ stat, park }`：stat 是视图聚合，park 是园区单例（可能为 null）。
- * UI 的 ParkInfo 是扁平结构，这里做一次性映射，避免每个页面自己猜字段。
+ * 园区概览接口只返回 `{ stat }`（视图聚合）；名称/地址/面积等静态信息
+ * 由 `@/config/park` 的 PARK 常量提供，这里只取实时统计。
  */
-export const fetchPark = async (): Promise<ParkInfo> => {
-  const raw = await callApi<{
-    stat?: Record<string, unknown>
-    park?: Record<string, unknown> | null
-  }>(parkOverviewList(), '/park/overview')
+export const fetchPark = async (): Promise<Pick<ParkInfo, 'plots' | 'farmers'>> => {
+  const raw = await callApi<{ stat?: Record<string, unknown> }>(parkOverviewList(), '/park/overview')
   const stat = raw?.stat ?? {}
-  const entity = raw?.park ?? {}
-  const text = (value: unknown) => (typeof value === 'string' ? value : '')
   const number = (value: unknown) => (typeof value === 'number' ? value : 0)
   return {
-    name: text(entity.name),
-    shortName: text(entity.shortName),
-    location: text(entity.location),
-    area: number(entity.area ?? entity.areaMu),
     plots: number(stat.plotCount),
     farmers: number(stat.farmerCount),
-    manager: text(entity.manager),
   }
 }
 

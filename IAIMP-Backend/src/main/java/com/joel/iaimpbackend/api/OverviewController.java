@@ -1,9 +1,7 @@
 package com.joel.iaimpbackend.api;
 
 import com.joel.iaimpbackend.common.result.ApiResult;
-import com.joel.iaimpbackend.entity.Park;
 import com.joel.iaimpbackend.entity.ParkStat;
-import com.joel.iaimpbackend.mapper.ParkMapper;
 import com.joel.iaimpbackend.mapper.ParkStatMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,25 +17,19 @@ import java.util.Map;
 @Tag(name = "园区概览")
 public class OverviewController {
 
-    private final ParkMapper parkMapper;
     private final ParkStatMapper parkStatMapper;
     private final JdbcTemplate jdbc;
 
-    public OverviewController(ParkMapper parkMapper, ParkStatMapper parkStatMapper, JdbcTemplate jdbc) {
-        this.parkMapper = parkMapper;
+    public OverviewController(ParkStatMapper parkStatMapper, JdbcTemplate jdbc) {
         this.parkStatMapper = parkStatMapper;
         this.jdbc = jdbc;
     }
 
     @GetMapping("/park/overview")
-    @Operation(summary = "园区概览", description = "公开接口：园区信息 + 实时统计")
+    @Operation(summary = "园区概览", description = "公开接口：实时统计（园区静态信息由前端常量提供）")
     public ApiResult<Map<String, Object>> parkOverview() {
-        Park park = parkMapper.selectById(1L);
         ParkStat stat = parkStatMapper.selectOne();
-        Map<String, Object> result = new java.util.HashMap<>();
-        result.put("park", park);
-        result.put("stat", stat);
-        return ApiResult.ok(result);
+        return ApiResult.ok(Map.of("stat", stat));
     }
 
     @GetMapping("/system/info")

@@ -177,7 +177,7 @@ async function confirmLogout() {
   display: flex;
   align-items: center;
   gap: 14px;
-  background: linear-gradient(160deg, var(--brand-softer), #fff 70%);
+  background: var(--bg-card-solid);
 }
 
 .profile-main {

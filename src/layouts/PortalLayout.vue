@@ -30,7 +30,6 @@ const visibleMenu = computed<MenuGroup[]>(() =>
     .filter((group) => group.items.length > 0),
 )
 
-const marks: Record<string, string> = { admin: '农', ops: '运', sup: '监' }
 const loginPaths: Record<string, string> = { admin: '/login', ops: '/ops/login', sup: '/sup/login' }
 const alertPaths: Record<string, string> = { admin: '/alarms', ops: '/ops/logs/operation', sup: '/sup/warnings' }
 const chips = computed<Record<string, string>>(() => {
@@ -135,9 +134,8 @@ async function doLogout() {
     <div v-if="menuOpen" class="sidebar-backdrop" @click="menuOpen = false" />
     <aside class="sidebar" :class="{ 'is-open': menuOpen }">
       <div class="sidebar__brand">
-        <div class="sidebar__mark">{{ marks[portal] }}</div>
         <div class="sidebar__brand-text">
-          <strong>{{ park.shortName }}</strong>
+          <strong>智慧农业平台</strong>
           <span>{{ portalLabel }}</span>
         </div>
       </div>
@@ -197,7 +195,7 @@ async function doLogout() {
           </button>
           <div class="topbar__title-group">
             <div class="breadcrumb">
-              <span>智慧农业</span>
+              <span>智慧农业平台</span>
               <span aria-hidden="true">/</span>
               <b>{{ portalLabel }}</b>
             </div>
@@ -327,7 +325,6 @@ async function doLogout() {
   inset: 0;
   z-index: 45;
   background: rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(2px);
   animation: fade-in 0.2s ease;
 }
 

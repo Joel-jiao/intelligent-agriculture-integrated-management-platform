@@ -159,7 +159,6 @@ function preview() {
           </div>
           <div class="section-list">
             <div v-for="(section, index) in sections" :key="section.id" class="section-row" :class="{ 'is-disabled': !section.enabled }">
-              <span class="section-row__icon">{{ section.icon }}</span>
               <div class="section-row__main">
                 <b>{{ section.name }}</b>
                 <span class="cell-muted">{{ index + 1 }} 号位</span>
@@ -242,18 +241,6 @@ function preview() {
 
 .section-row.is-disabled {
   opacity: 0.55;
-}
-
-.section-row__icon {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: 14px;
-  font-weight: 700;
 }
 
 .section-row__main {

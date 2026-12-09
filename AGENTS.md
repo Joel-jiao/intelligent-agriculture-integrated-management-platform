@@ -43,7 +43,7 @@
 
 ## 1. 项目是什么
 
-**智慧农业综合管理平台（IAIMP）**：面向现代农业园区的综合管理系统。一个 Vue 单页应用内承载 **4 个业务门户**（管理员端 / 运维端 / 监管端 / 农户移动端），外加**指挥中心大屏**、**公开溯源 H5** 和**业务端导航页**；后端为 Spring Boot + MySQL，提供统一 REST 接口。
+**智慧农业平台（IAIMP）**：面向现代农业园区的综合管理系统。一个 Vue 单页应用内承载 **4 个业务门户**（管理员端 / 运维端 / 监管端 / 农户移动端），外加**指挥中心大屏**、**公开溯源 H5** 和**业务端导航页**；后端为 Spring Boot + MySQL，提供统一 REST 接口。
 
 当前阶段（2026-12-04）：后端已基于规范化新库**整体重写**为 MyBatis-Plus，**读/写链路以新接口为准**；前端页面仍按旧契约（裸数组 + 字符串主键）编写，**尚未逐页适配**（见 §8.10）。
 
@@ -53,7 +53,7 @@
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC、MyBatis-Plus 3.5.7、Knife4j 4.5 |
 | 实时 | Eclipse Paho MQTT 1.2.5（订阅 `devices.topic`）+ Spring MVC `SseEmitter`（`GET /api/v1/iot/env-stream`） |
 | 视频流 | MediaMTX（RTSP → WebRTC/WHEP，可选；`deploy/mediamtx.yml`，端口 8889/tcp + 8189/udp） |
-| 数据库 | MySQL 8.0（库 `agri_platform`，**40 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
+| 数据库 | MySQL 8.0（库 `agri_platform`，**39 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
 | 鉴权 | 手写 HS256 JWT（`exp` 为**毫秒**），`Authorization: Bearer <token>` |
 
 ---
@@ -252,7 +252,7 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 
 ### 4.5 乐观锁与统一响应
 
-- 16 张有更新接口的表带 `version INT NOT NULL DEFAULT 0`；实体字段标 `@Version`，分页与乐观锁插件在 `MybatisPlusConfig` 注册。
+- 15 张有更新接口的表带 `version INT NOT NULL DEFAULT 0`；实体字段标 `@Version`，分页与乐观锁插件在 `MybatisPlusConfig` 注册。
 - `PATCH` 请求体带 `version` → 追加 `WHERE version = ?`；不匹配时 **`assertUpdated` 返回 409**（行不存在才 404）。
   判定依据是列类型，不是列名（`sysInfo.version VARCHAR` 是展示字段）。
 - 所有接口返回 `ApiResult{code,message,data}`，`code` 与 HTTP 状态码同值；列表为 `PageResult{records,total,current,size,pages}`。
@@ -434,7 +434,8 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 - **视图只读**：`ParkStatMapper` 只做查询，不提供写方法。
 - **分页**：`PageResult` 由分页插件产出；列表接口统一 `page` / `size` 参数。
 - **JSON 列**：实体字段用 `JacksonTypeHandler`；日期格式统一由 `JacksonConfig` 输出 `yyyy-MM-dd HH:mm:ss`。
-- **单例 / 聚合**：`park` 概览、`systemSettings`、`screenConfig` 用固定 `id` 读写；公开概览聚合来自视图。
+- **单例 / 聚合**：`systemSettings`、`screenConfig` 用固定 `id` 读写；公开概览 `vw_parkStat` 只提供实时统计，
+  园区名称/地址/面积/负责人等静态信息由前端 `src/config/park.ts` 维护（不落库、不调接口）。
   **新增单例接口必须自带「空表默认值 + upsert」**（`GET` 不返回 null、`PATCH` 在 `updateById == 0` 时 `insert`，
   并捕获 `DuplicateKeyException` 回退更新），否则空库下写入会 404 —— `SystemSettingsController` 与
   `ScreenConfigController` 都是这个形状。`systemSettings` 只登记备份策略（开关 / 频率 / 保留份数），
@@ -447,7 +448,7 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 
 ## 7. 数据库
 
-- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**40 张表 + 1 个视图（`vw_parkStat`）**。
+- MySQL 8.0+，库 `agri_platform`，`utf8mb4` / `utf8mb4_unicode_ci`，**39 张表 + 1 个视图（`vw_parkStat`）**。
 - 初始数据在 `agri_platform.sql` 末尾：`roles`、`role_permissions`、`users`（BCrypt，密码 `12345678`）。
 - 演示数据在 `agri_platform_演示数据.sql`：按外键依赖顺序插入，`INSERT IGNORE` 幂等，结尾回写 `idSequences` 防撞号；
   **生产不要执行**。

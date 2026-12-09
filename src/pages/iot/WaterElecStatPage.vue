@@ -249,7 +249,7 @@ function exportCsv() {
 
 <style scoped>
 .progress__bar--info {
-  background: linear-gradient(90deg, var(--info), #6ea3d8);
+  background: var(--info);
 }
 
 .compare-row {

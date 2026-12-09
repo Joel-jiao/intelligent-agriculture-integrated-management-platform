@@ -1,4 +1,4 @@
-# 智慧农业综合管理平台 · 一键启动
+# 智慧农业平台 · 一键启动
 #
 # 使用：
 #   1. 复制 .env.example 为 .env 并填入 AUTH_SECRET / DB_PASSWORD

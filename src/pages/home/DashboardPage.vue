@@ -131,7 +131,7 @@ function exportReport() {
 
 <template>
   <div class="dashboard">
-    <PageHeader title="智慧农业管理平台" :description="`园区环境、设备、告警与农事进度总览 · 数据更新于 ${nowDateTime()}`">
+    <PageHeader title="智慧农业平台" :description="`园区环境、设备、告警与农事进度总览 · 数据更新于 ${nowDateTime()}`">
       <template #actions>
         <button class="btn" type="button" @click="refresh">刷新数据</button>
         <button class="btn btn--primary" type="button" @click="exportReport">导出日报</button>
