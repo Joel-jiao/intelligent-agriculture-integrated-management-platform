@@ -121,7 +121,7 @@ async function onFinish() {
             <a-input
               v-model:value="formState.password"
               type="password"
-              placeholder="请输入密码（不少于 6 位）"
+              placeholder="请输入密码（不少于 8 位）"
               size="large"
               autocomplete="current-password"
             />

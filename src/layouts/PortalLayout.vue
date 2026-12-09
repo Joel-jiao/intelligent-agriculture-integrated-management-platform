@@ -204,7 +204,6 @@ async function doLogout() {
         </div>
 
         <div class="topbar__right">
-          <span class="topbar__chip"><i class="dot dot--ok" />{{ chips[portal] }}</span>
           <RouterLink class="portal-switch" to="/portals">切换业务端</RouterLink>
 
           <button

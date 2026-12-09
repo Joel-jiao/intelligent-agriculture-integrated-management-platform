@@ -70,13 +70,6 @@ const entries: PortalEntry[] = [
     </header>
 
     <main class="portals-main">
-      <div class="portals-hero">
-        <h1>智慧农业平台</h1>
-        <div class="portals-hero__stats">
-          <div><b>{{ park.area }}</b><span>亩种植面积</span></div>
-          <div><b>{{ plots.length }}</b><span>个管理地块</span></div>
-        </div>
-      </div>
 
       <div class="portals-grid">
         <component
