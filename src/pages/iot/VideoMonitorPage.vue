@@ -20,6 +20,17 @@ const hues = [145, 165, 182, 120, 205, 132]
 
 const selectedCamera = computed(() => cameraList.value.find((item) => item.id === selectedId.value) ?? cameraList.value[0])
 
+/** 网格模式最多同时建立 4 路 WebRTC，避免打满摄像头连接数 */
+const gridCameras = computed(() => cameraList.value.slice(0, 4))
+
+/** devices.no 归一化为 MediaMTX 通道名：CAM-01 -> cam01（不能含下划线） */
+function streamPathOf(no?: string | null): string {
+  return (no ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+}
+
 const onlineCount = computed(() => cameraList.value.filter((item) => item.status === '在线').length)
 const offlineCount = computed(() => cameraList.value.filter((item) => item.status !== '在线').length)
 const onlineRate = computed(() =>
@@ -160,9 +171,11 @@ function exportList() {
           <div class="card__body">
             <template v-if="viewMode === 'single'">
               <VideoStage
+                :key="selectedCamera?.id ?? 'none'"
                 :title="selectedCamera?.name ?? '未选择摄像头'"
                 :plot="selectedCamera ? plotName(selectedCamera.plotId) : '—'"
                 :live="selectedCamera?.status === '在线'"
+                :stream-path="streamPathOf(selectedCamera?.no)"
               />
               <div class="row wrap" style="margin-top: 12px">
                 <div class="toolbar__spacer" />
@@ -172,20 +185,26 @@ function exportList() {
                 </span>
               </div>
             </template>
-            <div v-else class="video-grid">
-              <button
-                v-for="camera in cameraList"
-                :key="camera.id"
-                class="video-cell"
-                type="button"
-                @click="selectCamera(camera)"
-              >
-                <VideoStage
-                  :title="camera.name"
-                  :plot="plotName(camera.plotId)"
-                  :live="camera.status === '在线'"
-                />
-              </button>
+            <div v-else>
+              <div class="video-grid">
+                <button
+                  v-for="camera in gridCameras"
+                  :key="camera.id"
+                  class="video-cell"
+                  type="button"
+                  @click="selectCamera(camera)"
+                >
+                  <VideoStage
+                    :title="camera.name"
+                    :plot="plotName(camera.plotId)"
+                    :live="camera.status === '在线'"
+                    :stream-path="streamPathOf(camera.no)"
+                  />
+                </button>
+              </div>
+              <div v-if="cameraList.length > gridCameras.length" class="empty" style="margin-top: 10px">
+                网格最多同时播放 4 路，另有 {{ cameraList.length - gridCameras.length }} 路请在左侧列表选择单画面查看
+              </div>
             </div>
           </div>
         </section>

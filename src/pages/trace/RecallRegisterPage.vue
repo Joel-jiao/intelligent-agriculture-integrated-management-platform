@@ -114,7 +114,7 @@ async function createRecall() {
   }
   createOpen.value = false
   form.reason = ''
-  toast.warn('召回已登记：批次状态已置「已召回」，该批次全部单品码已被服务端级联作废')
+  toast.warn('召回已登记：批次已置「已召回」、单品码已级联作废，并已向相关农户发送站内消息')
 }
 
 async function completeRecall(row: RecallRecord) {
@@ -298,7 +298,7 @@ function exportCsv() {
         </label>
         <div class="field span-2">
           <div class="notice notice--warn">
-            提交后服务端会把该批次置「已召回」并级联作废全部单品码；通知渠道尚未接入，请线下同步销售终端。
+            提交后服务端会把该批次置「已召回」并级联作废全部单品码，同时向批次农户（缺失时按地块范围）发送站内消息；请同步线下销售终端。
           </div>
         </div>
       </div>

@@ -1,0 +1,72 @@
+# MediaMTX 配置（RTSP → WebRTC/WHEP）
+#
+# 用途：把海康摄像头的 RTSP 码流转成浏览器可直接播放的 WebRTC 流。
+# 启动：mediamtx（Windows: .\mediamtx.exe）或 docker compose up -d mediamtx
+#
+# 重要：
+# 1. 必须把摄像头视频编码改为 H.264（H.265 在浏览器 WebRTC 下兼容性很差）。
+# 2. 每个摄像头 path 必须显式 rtspTransport: tcp，避免 UDP 丢包导致花屏/卡顿。
+# 3. 浏览器播放地址：http://<host>:8889/<path>（调试页）或 /webrtc/<path>/whep（前端）。
+# 4. 本文件不写入真实摄像头密码；Docker 部署时用 MEDIAMTX_CAM01_SOURCE 覆盖 source。
+# 5. 不同 MediaMTX 版本的字段可能增减，升级时以官方 mediamtx.yml 模板为准。
+
+logLevel: info
+logDestinations: [stdout]
+
+###############################################
+# RTSP 服务（本机调试 / 推流用）
+###############################################
+rtsp: yes
+rtspAddress: :8554
+# 服务端接受的传输方式；源拉流由每个 path 的 rtspTransport 控制
+rtspTransports: [tcp]
+
+###############################################
+# WebRTC（浏览器主路径）
+###############################################
+webrtc: yes
+webrtcAddress: :8889
+webrtcEncryption: no
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: yes
+# Docker / NAT / 多网卡环境下，填浏览器可达的宿主机局域网 IP，例如：
+# webrtcAdditionalHosts: ['192.168.1.10']
+webrtcAdditionalHosts: []
+
+###############################################
+# HLS（可选兜底，延迟 1~3s，不用于 <1s 验收）
+###############################################
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+
+###############################################
+# 摄像头通道
+# path 与 devices.no 对应：小写、去掉所有非字母数字字符
+#   CAM-01 -> cam01
+# 注意：path 名不能含下划线，否则 MediaMTX 的 MTX_PATHS_* 环境变量无法正确覆盖。
+# 新增摄像头时复制一段并同步修改前端 devices.no。
+###############################################
+paths:
+  cam01:
+    # 海康主码流；密码含 @ : / 等字符时必须 URL 编码
+    # Docker 部署时由 MEDIAMTX_CAM01_SOURCE 覆盖为 MTX_PATHS_CAM01_SOURCE
+    source: rtsp://viewer:change-me@192.168.1.64:554/Streaming/Channels/101
+
+    # 关键：强制 RTSP over TCP，解决 UDP 丢包导致的花屏/卡顿
+    rtspTransport: tcp
+
+    # 验收口径：常驻拉流，保证「点击即出画面」
+    # 多路扩容且摄像头连接数紧张时，可改为 yes（首帧会多 0.5~2s）
+    sourceOnDemand: no
+    sourceOnDemandCloseAfter: 10s
+
+  # 第二个摄像头示例（按需启用）：
+  # cam02:
+  #   source: rtsp://viewer:change-me@192.168.1.65:554/Streaming/Channels/102
+  #   rtspTransport: tcp
+  #   sourceOnDemand: yes
+  #   sourceOnDemandCloseAfter: 10s

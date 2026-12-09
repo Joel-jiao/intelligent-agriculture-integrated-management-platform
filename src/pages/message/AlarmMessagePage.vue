@@ -8,7 +8,7 @@ import { messages } from '@/api/store'
 import type { MessageItem } from '@/data/types'
 import { today } from '@/utils/format'
 
-type TabKey = 'all' | 'unread' | 'alarm'
+type TabKey = 'all' | 'unread' | 'alarm' | 'notice'
 
 const toast = useToast()
 /** 直接由 store 派生；路由 afterEach 异步填充后自动出现 */
@@ -20,20 +20,29 @@ const tabs: Array<{ key: TabKey; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'unread', label: '未读' },
   { key: 'alarm', label: '告警' },
+  { key: 'notice', label: '通知' },
 ]
 
+/** 历史行没有 category，按「告警」展示（B4 语义） */
+function categoryOf(item: MessageItem): string {
+  return item.category ?? '告警'
+}
+
 const unreadCount = computed(() => items.value.filter((item) => !item.read).length)
-const alarmCount = computed(() => items.value.filter((item) => item.level === '紧急' || item.level === '重要').length)
+const alarmCount = computed(() => items.value.filter((item) => categoryOf(item) === '告警').length)
+const noticeCount = computed(() => items.value.length - alarmCount.value)
 
 function tabCount(key: TabKey): number {
   if (key === 'unread') return unreadCount.value
   if (key === 'alarm') return alarmCount.value
+  if (key === 'notice') return noticeCount.value
   return items.value.length
 }
 
 const filteredMessages = computed(() => {
   if (activeTab.value === 'unread') return items.value.filter((item) => !item.read)
-  if (activeTab.value === 'alarm') return items.value.filter((item) => item.level === '紧急' || item.level === '重要')
+  if (activeTab.value === 'alarm') return items.value.filter((item) => categoryOf(item) === '告警')
+  if (activeTab.value === 'notice') return items.value.filter((item) => categoryOf(item) !== '告警')
   return items.value
 })
 
@@ -42,6 +51,13 @@ function levelTone(level: MessageItem['level']): 'danger' | 'warn' | 'info' {
   if (level === '重要') return 'warn'
   return 'info'
 }
+
+const emptyText = computed(() => {
+  if (activeTab.value === 'unread') return '暂无未读消息'
+  if (activeTab.value === 'notice') return '暂无工单 / 召回 / 安全通知'
+  if (activeTab.value === 'alarm') return '暂无告警类消息'
+  return '暂无消息'
+})
 
 const { patchRow } = useResourceWrite()
 
@@ -149,14 +165,14 @@ async function markAllRead() {
         <div class="message-title">{{ item.title }}</div>
         <div v-if="expandedId === item.id" class="message-body">{{ item.body }}</div>
         <div class="message-foot">
-          <span>来源：{{ item.fromAccount ?? item.from ?? '系统' }}</span>
+          <span>{{ categoryOf(item) }} · 来源：{{ item.fromAccount ?? item.from ?? '系统' }}</span>
           <span class="message-toggle">{{ expandedId === item.id ? '收起详情' : '展开详情' }}</span>
         </div>
       </div>
 
       <div v-if="filteredMessages.length === 0" class="mobile-card empty-card">
         <span class="empty-mark">空</span>
-        <p>{{ activeTab === 'unread' ? '暂无未读消息' : '暂无告警类消息' }}</p>
+        <p>{{ emptyText }}</p>
         <button class="mobile-btn mobile-btn--ghost" type="button" @click="activeTab = 'all'">查看全部消息</button>
       </div>
     </div>

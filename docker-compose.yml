@@ -42,6 +42,21 @@ services:
     ports:
       - "1883:1883"
 
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: iaimp-mediamtx
+    restart: unless-stopped
+    # 摄像头源优先从 .env 注入；未配置时使用占位地址（启动后会连接失败，属预期）
+    environment:
+      MTX_PATHS_CAM01_SOURCE: ${MEDIAMTX_CAM01_SOURCE:-rtsp://viewer:change-me@192.168.1.64:554/Streaming/Channels/101}
+    volumes:
+      - ./deploy/mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      - "8554:8554"        # RTSP（调试用，生产可只对内网开放）
+      - "8889:8889"        # WebRTC/WHEP 信令
+      - "8189:8189/udp"    # WebRTC 媒体（必须）
+      - "8888:8888"        # HLS（可选兜底）
+
   backend:
     build: ./IAIMP-Backend
     container_name: iaimp-backend

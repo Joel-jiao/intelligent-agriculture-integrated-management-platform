@@ -37,6 +37,7 @@
 | 图表 / 地图 | 自绘 SVG 组件（LineChart / BarChart / DonutChart / GisMap），不引入图表库 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC |
 | 实时 | Eclipse Paho MQTT + SSE（`GET /api/v1/iot/env-stream`，默认关闭需 broker） |
+| 视频流 | MediaMTX（RTSP → WebRTC/WHEP，可选；需现场摄像头与 H.264 编码） |
 | 持久化 | MyBatis-Plus 3.5.7（实体 / Mapper，分页 + 乐观锁插件） |
 | 数据库 | MySQL 8.0（`utf8mb4`）：40 张表 + 1 个视图（`vw_parkStat`） |
 | 认证 | 手写 HS256 JWT，`Authorization: Bearer <token>`，有效期 12 小时 |
@@ -180,6 +181,41 @@ docker compose up -d mosquitto
 设备档案的 `topic` 必须与发布主题一致（演示数据为 `iot/temp/1`、`iot/soil/2`…）。
 浏览器订阅 `GET /api/v1/iot/env-stream`，nginx 已为该路径关闭缓冲并放宽读超时。
 
+### 3.2 视频监控（MediaMTX，可选）
+
+视频监控页通过 **MediaMTX** 把海康摄像头的 RTSP 流转为浏览器可直接播放的 **WebRTC/WHEP**，不依赖 ActiveX 或播放器插件。
+
+```text
+海康摄像头（RTSP/TCP 554） → MediaMTX（8554 / 8889 / 8189udp） → 浏览器 WebRTC（/webrtc/<path>/whep）
+```
+
+**摄像头侧要求**（必须先做）：
+
+1. 固定 IP、开启 RTSP（默认 554），使用只读账号，不要用 `admin` 长期跑流。
+2. 视频编码改为 **H.264**（1080p / 25fps / CBR 2~4Mbps / I 帧 1~2s），关闭 H.264+、Smart Codec、SVC。
+3. 海康主码流地址通常为 `rtsp://<user>:<password>@<ip>:554/Streaming/Channels/101`，子码流为 `/102`。
+
+**启动 MediaMTX**：
+
+```bash
+# 1) 在 .env 中填写摄像头源（示例占位见 .env.example）
+#    MEDIAMTX_CAM01_SOURCE=rtsp://viewer:password@192.168.1.64:554/Streaming/Channels/101
+# 2) 启动（Docker 方式需先按“Docker 一键部署”创建 .env）
+docker compose up -d mediamtx
+# 3) 调试页：浏览器打开 http://<host>:8889/cam01
+```
+
+> 不使用 Docker 时，可直接下载 MediaMTX 二进制并把 `deploy/mediamtx.yml` 放到同目录运行；
+> Windows 运行 `mediamtx.exe`，Linux 运行 `./mediamtx`。
+
+- 通道名由 `devices.no` 归一化：`CAM-01 → cam01`（小写、去掉所有非字母数字字符，不能含下划线），需与 `deploy/mediamtx.yml` 的 `paths` 一致。
+- `deploy/mediamtx.yml` 已对每个通道强制 `rtspTransport: tcp`，避免 RTSP UDP 丢包导致花屏。
+- 前端开发环境通过 `/webrtc` 代理到 `127.0.0.1:8889`；生产由 nginx 反代到 `mediamtx:8889`。
+- **必须放通 8189/udp**（WebRTC 媒体）；Docker/NAT 下还需在 `mediamtx.yml` 配置 `webrtcAdditionalHosts`。
+- MediaMTX 不原生输出 HTTP-FLV；本项目主路径为 WebRTC。HLS 仅作兜底，延迟 1~3s，不用于 <1s 验收。
+
+无摄像头、未启动 MediaMTX 或编码不是 H.264 时，页面显示「设备离线 / 流媒体未找到通道」等空态，不显示假画面。
+
 ### 4. 启动前端
 
 ```bash
@@ -284,7 +320,7 @@ npm run dev
 - **错误**：`code` 与 HTTP 状态码同值（400/401/403/404/409/500）；唯一键重复 409、外键/CHECK 违规 400、乐观锁版本不匹配 409。
 - **写接口**：`POST` 新增、`PATCH /{id}` 浅合并更新（带 `version` 时校验乐观锁）、`DELETE /{id}` 删除；路径与表名一一对应。
 - **在线调试**：<http://127.0.0.1:3001/doc.html>，先调登录接口拿 token，再在全局参数里填 `Bearer <token>`。
-- **前端客户端**：后端启动后执行 `npm run generate-api`（Hey API），生成 `src/api/generated`（181 个可读命名函数）。
+- **前端客户端**：后端启动后执行 `npm run generate-api`（Hey API），生成 `src/api/generated`（187 个可读命名函数）。
 
 ### 公开白名单（免登录）
 
@@ -341,7 +377,9 @@ docker compose up -d --build
 - **文件二进制**：后端写入命名卷 `uploads-data`（容器内 `/app/uploads`），`docker compose down` 不会丢文件；
   备份时给 `scripts/backup.sh` 设置 `UPLOAD_DIR`（如 `/opt/iaimp/uploads`）会同时生成 `uploads_*.tar.gz`，
   并与数据库备份共用 `--prune` 保留策略。多实例部署必须共享该卷，否则会出现「A 上传、B 下载 404」。
-- 前端映射 80 端口，`/api` 由 nginx 反代到后端 3001。
+- **视频监控**：compose 内含 `mediamtx` 服务（8889/tcp、8189/udp、8554/tcp、8888/tcp）；
+  在 `.env` 配置 `MEDIAMTX_CAM01_SOURCE`，并把摄像头编码改为 H.264。生产不要直接把 8554/8889 暴露到公网。
+- 前端映射 80 端口，`/api` 由 nginx 反代到后端 3001，`/webrtc/` 反代到 mediamtx:8889。
 
 ---
 
@@ -408,8 +446,8 @@ server {
 - **设备下发**：控制只到「平台受理」，缺 MQTT 网关与命令状态机
 - **告警引擎**：阈值规则 + 定时扫描尚未实现
 - **文件二进制**：本地磁盘存储已接入 —— `POST /api/v1/system/files/upload` 真正落盘，`GET /api/v1/system/files/{id}/content` 鉴权下载，删除为物理删除；Docker 用命名卷 `uploads-data` 持久化，`scripts/backup.sh` 可同步打包上传目录。对象存储（MinIO/OSS）、断点续传、病毒扫描与回收站仍未实现
-- **PDF 导出**：需服务端报表服务
-- **视频**：`VideoStage` 无流媒体源，页面为空态
+- **PDF 导出**：服务端 OpenPDF 渲染已接入 —— `POST /api/v1/system/export-pdf`（`REPORT`/`SUP_REPORT`），前端传已聚合表头/行，服务端渲染 A4 横向中文表格并同事务登记导出记录；Noto Sans SC 字体随包（OFL，~17MB），行数上限 2000。PDF 图表渲染、公文式模板与异步导出仍未实现
+- **视频**：已接入 MediaMTX（RTSP → WebRTC/WHEP），需现场配置摄像头 H.264 与 RTSP，并部署 MediaMTX；未配置时页面为空态/错误提示。录像回放、PTZ 仍未实现
 
 ---
 

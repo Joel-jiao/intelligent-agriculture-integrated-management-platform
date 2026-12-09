@@ -373,6 +373,10 @@ export interface MessageItem {
   read: boolean
   /** 来源账号（messages.fromAccount） */
   fromAccount?: string
+  /** 收件账号；null/缺省 = 全局消息 */
+  toAccount?: string | null
+  /** 分类：告警 / 工单 / 召回 / 安全 / 系统；缺省视为告警 */
+  category?: '告警' | '工单' | '召回' | '安全' | '系统' | null
   /** @deprecated 后端无 from 列，改用 fromAccount */
   from: string
 }

@@ -14,6 +14,7 @@ import com.joel.iaimpbackend.entity.Role;
 import com.joel.iaimpbackend.entity.User;
 import com.joel.iaimpbackend.mapper.RoleMapper;
 import com.joel.iaimpbackend.mapper.UserMapper;
+import com.joel.iaimpbackend.support.LoginAlertWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -61,6 +62,7 @@ public class AuthService {
     private final UserMapper userMapper;
     private final RoleMapper roleMapper;
     private final LoginAuditWriter loginAuditWriter;
+    private final LoginAlertWriter loginAlertWriter;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final RolePermissions rolePermissions;
@@ -77,6 +79,7 @@ public class AuthService {
     public AuthService(UserMapper userMapper,
                        RoleMapper roleMapper,
                        LoginAuditWriter loginAuditWriter,
+                       LoginAlertWriter loginAlertWriter,
                        PasswordEncoder passwordEncoder,
                        JwtService jwtService,
                        RolePermissions rolePermissions,
@@ -84,6 +87,7 @@ public class AuthService {
         this.userMapper = userMapper;
         this.roleMapper = roleMapper;
         this.loginAuditWriter = loginAuditWriter;
+        this.loginAlertWriter = loginAlertWriter;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.rolePermissions = rolePermissions;
@@ -121,6 +125,12 @@ public class AuthService {
         long ttlMs = sessionTimeoutMs(entry);
         String token = jwtService.sign(entry.getPortal(), entry.getAccount(),
                 entry.getName(), roleName, roleCode, ttlMs);
+        // 必须在写本次登录审计之前比对上一次成功登录的 IP；失败只 WARN，不影响登录。
+        try {
+            loginAlertWriter.remind(entry.getId(), entry.getAccount(), ip);
+        } catch (Exception ex) {
+            LOGGER.warn("异地登录提醒写入失败（不影响登录）：{}", ex.getMessage());
+        }
         appendLoginLog(entry, "登录系统", "成功", ip);
         List<String> permissions = rolePermissions.ofRoleCode(roleCode).stream().sorted().toList();
         return new LoginResponse(token, new LoginResponse.SessionUser(

@@ -23,6 +23,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:3001',
         changeOrigin: true,
       },
+      // WebRTC/WHEP 信令：去掉 /webrtc 前缀后转发到 MediaMTX
+      '/webrtc': {
+        target: 'http://127.0.0.1:8889',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/webrtc/, ''),
+      },
     },
   },
 })

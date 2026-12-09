@@ -53,6 +53,7 @@ export const adminMenu: MenuGroup[] = [
     items: [
       { label: 'GIS 综合地图', to: '/gis', icon: '图' },
       { label: '告警信息处理', to: '/alarms', icon: '警' },
+      { label: '消息中心', to: '/messages', icon: '信' },
       { label: '综合报表导出', to: '/reports', icon: '报' },
       { label: '指挥中心大屏', to: '/screen', icon: '屏' },
       { label: '大屏展示配置', to: '/screen/config', icon: '配' },
@@ -91,6 +92,7 @@ export const opsMenu: MenuGroup[] = [
     items: [
       { label: '登录日志', to: '/ops/logs/login', icon: '登' },
       { label: '操作审计日志', to: '/ops/logs/operation', icon: '审' },
+      { label: '消息中心', to: '/ops/messages', icon: '信' },
     ],
   },
   {
@@ -116,6 +118,7 @@ export const supMenu: MenuGroup[] = [
     title: '预警与报表',
     items: [
       { label: '监管预警管理', to: '/sup/warnings', icon: '警' },
+      { label: '消息中心', to: '/sup/messages', icon: '信' },
       { label: '监管报表导出', to: '/sup/reports', icon: '报' },
     ],
   },

@@ -7,6 +7,8 @@ import AppModal from '@/components/ui/AppModal.vue'
 import Pager from '@/components/ui/Pager.vue'
 import { useToast } from '@/composables/useToast'
 import { useResourceWrite } from '@/composables/useResourceWrite'
+import { callApi } from '@/api/client'
+import { farmWorkOrdersUrgeAction } from '@/api/generated'
 import { ENDPOINTS } from '@/api/endpoints'
 import { findPlot, plots, workOrders as seedWorkOrders } from '@/api/store'
 import type { WorkOrder } from '@/data/types'
@@ -198,8 +200,25 @@ async function acceptOrder(order: WorkOrder) {
   )
 }
 
-function urgeOrder(order: WorkOrder) {
-  toast.warn(`催办通知通道尚未接入，未向 ${assigneeLabel(order.assigneeId)} 发送提醒（截止 ${order.deadline}）`)
+const urgingId = ref('')
+
+/** 催办：后端向执行人写一条定向站内消息，前端只读返回结果 */
+async function urgeOrder(order: WorkOrder) {
+  if (urgingId.value) return
+  urgingId.value = order.id
+  try {
+    const message = await callApi<{ toAccount?: string }>(
+      farmWorkOrdersUrgeAction({ path: { id: Number(order.id) } }),
+      `${ENDPOINTS.workOrders}/${order.id}/urge`,
+    )
+    toast.success(
+      `已向 ${assigneeLabel(order.assigneeId)} 发送催办消息${message?.toAccount ? `（账号 ${message.toAccount}）` : ''}`,
+    )
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '催办失败，请稍后重试')
+  } finally {
+    urgingId.value = ''
+  }
 }
 
 async function submitOrderForReview(order: WorkOrder) {
@@ -357,7 +376,14 @@ function exportOrders() {
                     <RouterLink class="btn btn--sm" :to="`/farm/work-orders/${order.id}`">详情</RouterLink>
                     <button v-if="order.status === '待接单'" class="btn btn--sm btn--primary" type="button" @click="acceptOrder(order)">接单</button>
                     <template v-if="order.status === '进行中'">
-                      <button class="btn btn--sm" type="button" @click="urgeOrder(order)">催办</button>
+                      <button
+                        class="btn btn--sm"
+                        type="button"
+                        :disabled="urgingId === order.id"
+                        @click="urgeOrder(order)"
+                      >
+                        {{ urgingId === order.id ? '发送中…' : '催办' }}
+                      </button>
                       <button class="btn btn--sm btn--primary" type="button" @click="submitOrderForReview(order)">提交验收</button>
                     </template>
                     <button v-if="order.status === '待验收'" class="btn btn--sm btn--primary" type="button" @click="approveOrder(order)">验收通过</button>

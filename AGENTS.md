@@ -52,6 +52,7 @@
 | 前端 | Vue 3.5（`<script setup>`）、TypeScript 6、Vite 8、Vue Router 4、Ant Design Vue 4、dayjs；Hey API 生成接口客户端 |
 | 后端 | Java 21、Spring Boot 3.3.13、Spring Web MVC、MyBatis-Plus 3.5.7、Knife4j 4.5 |
 | 实时 | Eclipse Paho MQTT 1.2.5（订阅 `devices.topic`）+ Spring MVC `SseEmitter`（`GET /api/v1/iot/env-stream`） |
+| 视频流 | MediaMTX（RTSP → WebRTC/WHEP，可选；`deploy/mediamtx.yml`，端口 8889/tcp + 8189/udp） |
 | 数据库 | MySQL 8.0（库 `agri_platform`，**40 张表 + 1 个视图（`vw_parkStat`）**，utf8mb4） |
 | 鉴权 | 手写 HS256 JWT（`exp` 为**毫秒**），`Authorization: Bearer <token>` |
 
@@ -336,6 +337,47 @@ mysql --default-character-set=utf8mb4 -u root -p agri_platform < "IAIMP-Backend/
 - 管理端详情页只预览/删除照片（不上传）；上传是执行农户的动作。工单删除级联只删照片行（FK CASCADE），
   `files` 行与磁盘文件会残留（运维可在文件存储页手动清理）——页面不得宣称「随工单一并删除」。
 
+### 4.13 PDF 报表导出
+
+- `POST /api/v1/system/export-pdf`（`REPORT` / `SUP_REPORT`，any-of）：**通用「数据集 → PDF」端点**——前端传
+  已聚合的 `title / subtitle / headers / rows / filename`，后端 OpenPDF 只做渲染 + 同事务登记
+  `exportRecords`（operator 取 CurrentUser、status='已完成'），**不在后端重写任何报表查询**。
+- 字体随包：`resources/fonts/NotoSansSC-Regular.ttf`（SIL OFL，~17MB，TrueType）。OpenPDF（iText 2.x 分支）
+  **读不了 CFF 轮廓的 OTF**，必须 TTF；`PdfFontService` 用 `IDENTITY_H + EMBEDDED` 加载并缓存，漏参数中文全空白。
+- `rows` 上限 **2000**（超出 400「请改用 Excel 导出」）；列数上限 20，参差行按表头截断/补空；空 rows 出「无数据」行。
+- `ExportRecordController.create` **不透传请求体的 status / operator / time**（服务端补齐）：
+  `status` 列有 CHECK（待处理/进行中/已完成/失败），历史前端传 `成功` 会 500——前端登记只传 name/format/rows。
+- 前端下载走 `postBlob`（POST + JSON → Blob，`fetchBlob` 只支持 GET）+ `saveBlob`（`<a download>`，revoke）；
+  PDF 渲染在服务端，前端不再重复登记（ReportExportPage 的本地记录列表仅展示）。
+- 后端渲染异常由 `GlobalExceptionHandler` 兜底 500，不写「失败」登记行。
+
+---
+
+### 4.14 站内消息与通知
+
+- 写入统一走 `support/NotificationWriter`：`toAccount=null` 表示**全局消息**（B4 告警语义，仅农户端可见），非空表示**仅该账号可见**（`users.account` 全局唯一）；`category` 取 `告警/工单/召回/安全/系统`，为空的历史行按「告警」展示。
+- 三个发送端：
+  1. **催办** `POST /api/v1/farm/work-orders/{id}/urge`（仅 `FARM`）：状态须为 `待接单/进行中/待验收`，执行人须存在且启用；
+  2. **召回**：`RecallController.create` 同事务写，接收人优先 `batches.farmerId`，为空时按 `plotScope` 反查农户；等级 `一级→紧急`、`二级→重要`；找不到接收人不报错；
+  3. **异地登录**：`AuthService.login` 成功后比较「当前 IP」与「上一次成功登录审计的 IP」，不同则写一条 `category=安全` 消息。必须走 `support/LoginAlertWriter`（`REQUIRES_NEW`）且在写本次登录审计**之前**调用；失败只 WARN，绝不影响登录。只比 IP，XFF 可伪造 / NAT 会误报，仅作提醒。
+- 可见性在 `MessageController` 行级过滤：定向消息仅收件账号；全局消息仅 `portal=app`。`GET / PATCH /api/v1/message` 登录即可（PATCH 只允许改 `read`），`POST / DELETE` 仍需 `ALARM`。
+- `messages.read` 仍是**整行共享**：全局消息任一农户点开即全员已读（B4 遗留），定向消息不受影响。
+- **不做**短信 / 邮件 / 推送 / 模板配置；`notifySms / notifyWeekly / notifyAlarm` 仍只记录偏好。
+
+---
+
+### 4.15 视频流播放（MediaMTX）
+
+- **链路固定**：海康摄像头（RTSP）→ MediaMTX → 浏览器 **WebRTC/WHEP**；Spring Boot 不参与媒体转发，不新增后端流接口。
+- **MediaMTX 不原生输出 HTTP-FLV**：主路径只用 WebRTC；HTTP-FLV 需 SRS/nginx-rtmp/FFmpeg 网关，延迟 1~3s，不作为 <1s 验收路径。
+- **通道命名**：`devices.no` 归一化（小写、去掉所有非字母数字字符，如 `CAM-01 → cam01`，**不能含下划线**），必须与 `deploy/mediamtx.yml` 的 `paths` 一致；**不新增 `devices.streamPath` 列**。
+- **RTSP 必须走 TCP**：每个 path 显式 `rtspTransport: tcp`，否则 UDP 丢包会花屏/卡顿；摄像头编码必须是 **H.264**，H.265 在浏览器 WebRTC 下兼容性很差。
+- **端口**：WHEP 信令 `8889/tcp`，媒体 `8189/udp`（必须放通）；Docker/NAT 下配置 `webrtcAdditionalHosts`；生产 HTTPS 页面必须同源反代 WHEP，避免混合内容。
+- **前端**：`VideoStage.vue` 用原生 `RTCPeerConnection` + WHEP，不引入播放器库；`<video autoplay muted playsinline>`；切换/卸载必须关闭 PeerConnection。
+- **网格上限**：同屏最多 4 路 WebRTC；预览优先子码流；无摄像头/未启动 MediaMTX 时显示明确空态或错误，**禁止假画面**。
+- **部署**：`deploy/mediamtx.yml` + docker compose `mediamtx` 服务；摄像头密码走环境变量（`MEDIAMTX_CAM01_SOURCE`），仓库只留占位符。
+- **单实例假设**：MediaMTX 与前端连接均为单实例/进程内语义；多实例扩容需另行设计共享媒体与 ICE 方案。
+
 ---
 
 ## 5. 常见改造路径
@@ -451,6 +493,7 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 - [ ] 新增 AntD 组件已写入 `main.ts`
 - [ ] 明暗主题切换后新页面文字/背景仍可读
 - [ ] 地图相关改动经过 `toDisplay` / `fromDisplay`（WGS84 ↔ GCJ-02）
+- [ ] 视频流改动已验证摄像头 H.264、RTSP over TCP、8189/udp；未配置时页面为空态而非假画面
 - [ ] 提交信息用中文短句（与仓库现有风格一致）
 
 ---
@@ -464,3 +507,4 @@ const { data } = await farmPlotsList({ query: { page: 1, size: 10 } })
 - 不改「实体 `@TableName` ↔ 物理表名」的对应关系。
 - 不把用户输入拼进 SQL 标识符。
 - 不擅自替换鉴权实现（毫秒 `exp` 是前后端契约）。
+- 不把摄像头 RTSP 地址 / 密码下发给浏览器，也不把真实凭据写入仓库。

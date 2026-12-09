@@ -534,6 +534,141 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void urgeAndRecallWriteTargetedMessagesWithRowLevelVisibility() throws Exception {
+        String admin = login("admin", "admin");
+        long baseline = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM messages", Long.class);
+        long plotId = createPlot(admin, "通知渠道地块").path("id").asLong();
+        long workOrderId = 0;
+        long batchId = 0;
+        try {
+            MvcResult created = mockMvc.perform(withToken(post("/api/v1/farm/work-orders")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"title\":\"催办测试工单\",\"plotId\":" + plotId
+                                    + ",\"crop\":\"番茄\",\"type\":\"植保作业\",\"assigneeId\":2,"
+                                    + "\"phone\":\"13800000000\",\"deadline\":\"2026-12-15 18:00:00\","
+                                    + "\"status\":\"待接单\",\"priority\":\"中\"}"), admin))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            workOrderId = json(created).path("data").path("id").asLong();
+
+            // 催办：定向给执行人（users.id=2 → wangq）
+            MvcResult urged = mockMvc.perform(withToken(
+                            post("/api/v1/farm/work-orders/" + workOrderId + "/urge"), admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.toAccount").value("wangq"))
+                    .andExpect(jsonPath("$.data.category").value("工单"))
+                    .andExpect(jsonPath("$.data.level").value("重要"))
+                    .andExpect(jsonPath("$.data.title")
+                            .value(org.hamcrest.Matchers.containsString("工单催办")))
+                    .andReturn();
+            long urgeMessageId = json(urged).path("data").path("id").asLong();
+
+            // 已完成工单不可催办
+            jdbc.update("UPDATE workOrders SET status = '已完成' WHERE id = ?", workOrderId);
+            mockMvc.perform(withToken(post("/api/v1/farm/work-orders/" + workOrderId + "/urge"), admin))
+                    .andExpect(status().isBadRequest());
+            jdbc.update("UPDATE workOrders SET status = '待接单' WHERE id = ?", workOrderId);
+
+            // 召回：批次 farmerId=3（zhaom），一级 → 紧急
+            MvcResult batchCreated = mockMvc.perform(withToken(post("/api/v1/trace/batches")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"plotId\":" + plotId + ",\"crop\":\"番茄\",\"variety\":\"粉果\","
+                                    + "\"grade\":\"一级\",\"weight\":100,\"weightUnit\":\"kg\","
+                                    + "\"warehouseStatus\":\"待入库\",\"status\":\"待赋码\",\"farmerId\":3}"), admin))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            batchId = json(batchCreated).path("data").path("id").asLong();
+            String batchNo = json(batchCreated).path("data").path("batchNo").asText();
+            mockMvc.perform(withToken(post("/api/v1/trace/recalls")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"batchId\":" + batchId + ",\"crop\":\"番茄\",\"reason\":\"农残超标\","
+                                    + "\"level\":\"一级\",\"status\":\"通知中\",\"affected\":100}"), admin))
+                    .andExpect(status().isOk());
+
+            Map<String, Object> recallRow = jdbc.queryForMap(
+                    "SELECT id, `toAccount`, `category`, `level`, `title` FROM messages"
+                            + " WHERE id > ? ORDER BY id DESC LIMIT 1", baseline);
+            long recallMessageId = ((Number) recallRow.get("id")).longValue();
+            assertThat(recallRow.get("toAccount")).isEqualTo("zhaom");
+            assertThat(recallRow.get("category")).isEqualTo("召回");
+            assertThat(recallRow.get("level")).isEqualTo("紧急");
+            assertThat((String) recallRow.get("title")).contains(batchNo);
+
+            // 行级可见性：只有收件人可读 / 可标记已读
+            String wangq = login("app", "wangq");
+            String zhaom = login("app", "zhaom");
+            String ops = login("ops", "ops");
+            mockMvc.perform(withToken(get("/api/v1/message/messages/" + urgeMessageId), wangq))
+                    .andExpect(status().isOk());
+            mockMvc.perform(withToken(get("/api/v1/message/messages/" + urgeMessageId), zhaom))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(withToken(get("/api/v1/message/messages/" + recallMessageId), wangq))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(withToken(patch("/api/v1/message/messages/" + urgeMessageId)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"read\":true}"), zhaom))
+                    .andExpect(status().isForbidden());
+
+            // 全局消息（B4 告警）仅农户端可见；PC 端不可读
+            jdbc.update("INSERT INTO messages (no, title, body, time, level, `read`, from_account,"
+                    + " toAccount, category, version) VALUES"
+                    + " ('MSG-C7-GLOBAL', '全局通知', '测试全局消息', NOW(), '重要', 0, 'system',"
+                    + " NULL, '告警', 0)");
+            long globalMessageId = jdbc.queryForObject(
+                    "SELECT id FROM messages WHERE no = 'MSG-C7-GLOBAL'", Long.class);
+            mockMvc.perform(withToken(get("/api/v1/message/messages/" + globalMessageId), wangq))
+                    .andExpect(status().isOk());
+            mockMvc.perform(withToken(get("/api/v1/message/messages/" + globalMessageId), ops))
+                    .andExpect(status().isForbidden());
+
+            // PC 端列表只返回本人定向消息（当前 ops 无）
+            mockMvc.perform(withToken(get("/api/v1/message/messages?page=1&size=100"), ops))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(0));
+        } finally {
+            if (workOrderId > 0) {
+                jdbc.update("DELETE FROM workOrders WHERE id = ?", workOrderId);
+            }
+            if (batchId > 0) {
+                jdbc.update("DELETE FROM batches WHERE id = ?", batchId);
+            }
+            jdbc.update("DELETE FROM messages WHERE id > ?", baseline);
+            jdbc.update("DELETE FROM plots WHERE id = ?", plotId);
+        }
+    }
+
+    @Test
+    void loginFromNewIpWritesSecurityMessage() throws Exception {
+        long messageBaseline = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM messages", Long.class);
+        long auditBaseline = jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM auditLogs", Long.class);
+        try {
+            // 固定一条已知「上次登录 IP」，避免依赖其它用例的登录顺序
+            jdbc.update("INSERT INTO auditLogs (logType, accountId, name, action, module, ip, result, time)"
+                    + " SELECT 'login', id, name, '登录系统', '农户端', '203.0.113.10', '成功', NOW()"
+                    + " FROM users WHERE account = 'wangq'");
+
+            loginWithIp("app", "wangq", "203.0.113.10");
+            assertThat(messageCountAfter(messageBaseline)).isZero();
+
+            loginWithIp("app", "wangq", "203.0.113.11");
+            assertThat(messageCountAfter(messageBaseline)).isEqualTo(1);
+            Map<String, Object> row = jdbc.queryForMap(
+                    "SELECT `toAccount`, `category`, `level`, `title` FROM messages"
+                            + " WHERE id > ? ORDER BY id ASC LIMIT 1", messageBaseline);
+            assertThat(row.get("toAccount")).isEqualTo("wangq");
+            assertThat(row.get("category")).isEqualTo("安全");
+            assertThat(row.get("level")).isEqualTo("重要");
+            assertThat((String) row.get("title")).isEqualTo("异地登录提醒");
+
+            // 同 IP 再次登录：不重复提醒
+            loginWithIp("app", "wangq", "203.0.113.11");
+            assertThat(messageCountAfter(messageBaseline)).isEqualTo(1);
+        } finally {
+            jdbc.update("DELETE FROM messages WHERE id > ?", messageBaseline);
+            jdbc.update("DELETE FROM auditLogs WHERE id > ?", auditBaseline);
+        }
+    }
+
+    @Test
     void scanRateLimitReturnsTooManyRequests() throws Exception {
         String ip = "203.0.113.250";
         String code = "RATE-LIMIT-NOT-EXIST";
@@ -912,6 +1047,17 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400))
                 .andExpect(jsonPath("$.message").value("存在关联数据，无法执行该操作"));
+    }
+
+    private String loginWithIp(String portal, String account, String ip) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
+                        .header("X-Forwarded-For", ip)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "portal", portal, "account", account, "password", SEED_PASSWORD))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return json(result).path("token").asText();
     }
 
     private JsonNode createPlot(String token, String name) throws Exception {

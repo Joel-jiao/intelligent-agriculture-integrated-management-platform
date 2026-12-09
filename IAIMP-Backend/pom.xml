@@ -64,6 +64,13 @@
             <version>1.2.5</version>
         </dependency>
 
+        <!-- PDF 报表渲染（C6：通用数据集导出；CJK 字体随包 resources/fonts/） -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>1.3.43</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

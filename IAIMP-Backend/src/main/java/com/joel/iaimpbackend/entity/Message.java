@@ -23,6 +23,10 @@ public class Message {
     private Boolean read;
     @TableField("from_account")
     private String fromAccount;
+    /** 收件账号（users.account）；null = 全局消息（B4 语义） */
+    private String toAccount;
+    /** 分类：告警 / 工单 / 召回 / 安全 / 系统；null 视为告警 */
+    private String category;
     @Version
     private Integer version;
 }

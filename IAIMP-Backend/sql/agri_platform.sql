@@ -490,14 +490,18 @@ CREATE TABLE IF NOT EXISTS `messages` (
     `level` VARCHAR(16) NOT NULL COMMENT '级别：紧急/重要/一般',
     `read` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已读',
     `from_account` VARCHAR(64) NOT NULL COMMENT '来源账号（原保留字 from 改名）',
+    `toAccount` VARCHAR(64) NULL COMMENT '收件账号（users.account；NULL=全局消息，原 B4 语义）',
+    `category` VARCHAR(16) NULL COMMENT '分类：告警/工单/召回/安全/系统（NULL 视为告警，兼容历史行）',
     `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_msg_no` (`no`),
     KEY `idx_msg_level` (`level`),
     KEY `idx_msg_read` (`read`),
     KEY `idx_msg_time` (`time`),
-    CONSTRAINT `ck_msg_level` CHECK (`level` IN ('紧急','重要','一般'))
-) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内消息（from→from_account）';
+    KEY `idx_msg_to` (`toAccount`),
+    CONSTRAINT `ck_msg_level` CHECK (`level` IN ('紧急','重要','一般')),
+    CONSTRAINT `ck_msg_category` CHECK (`category` IS NULL OR `category` IN ('告警','工单','召回','安全','系统'))
+) ENGINE = InnoDB ROW_FORMAT = DYNAMIC DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '站内消息（from→from_account + 定向收件人/分类）';
 
 CREATE TABLE IF NOT EXISTS `alarmRules` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '代理主键',

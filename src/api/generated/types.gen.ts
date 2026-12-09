@@ -319,6 +319,14 @@ export type ApiResultExportRecord = {
     data?: ExportRecord;
 };
 
+export type ExportPdfRequest = {
+    title?: string;
+    subtitle?: string;
+    headers?: Array<string>;
+    rows?: Array<Array<string>>;
+    filename?: string;
+};
+
 export type DictType = {
     id?: number;
     code?: string;
@@ -432,6 +440,8 @@ export type Message = {
     level?: string;
     read?: boolean;
     fromAccount?: string;
+    toAccount?: string;
+    category?: string;
     version?: number;
 };
 
@@ -2899,6 +2909,22 @@ export type SystemExportRecordsCreateResponses = {
 
 export type SystemExportRecordsCreateResponse = SystemExportRecordsCreateResponses[keyof SystemExportRecordsCreateResponses];
 
+export type SystemExportPdfCreateData = {
+    body: ExportPdfRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system/export-pdf';
+};
+
+export type SystemExportPdfCreateResponses = {
+    /**
+     * OK
+     */
+    200: Array<string>;
+};
+
+export type SystemExportPdfCreateResponse = SystemExportPdfCreateResponses[keyof SystemExportPdfCreateResponses];
+
 export type SystemDictTypesListData = {
     body?: never;
     path?: never;
@@ -3316,6 +3342,24 @@ export type FarmWorkOrdersCreateResponses = {
 };
 
 export type FarmWorkOrdersCreateResponse = FarmWorkOrdersCreateResponses[keyof FarmWorkOrdersCreateResponses];
+
+export type FarmWorkOrdersUrgeActionData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/farm/work-orders/{id}/urge';
+};
+
+export type FarmWorkOrdersUrgeActionResponses = {
+    /**
+     * OK
+     */
+    200: ApiResultMessage;
+};
+
+export type FarmWorkOrdersUrgeActionResponse = FarmWorkOrdersUrgeActionResponses[keyof FarmWorkOrdersUrgeActionResponses];
 
 export type FarmWorkOrderPhotosListData = {
     body?: never;

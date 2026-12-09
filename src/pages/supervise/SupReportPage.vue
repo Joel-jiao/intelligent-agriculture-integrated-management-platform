@@ -4,7 +4,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
-import { createExportRecord } from '@/api/endpoints'
+import { createExportRecord, exportReportPdf, saveBlob } from '@/api/endpoints'
 import { exportRecords as exportRecordRows } from '@/api/store'
 import { batches, inspections, pesticideLedger, plotName, reloadData, supWarnings } from '@/api/store'
 import { buildCsv, downloadText, monthOffset, nowDateTime, today } from '@/utils/format'
@@ -225,9 +225,42 @@ async function exportCsv() {
   }
 }
 
-function exportPdf() {
-  // 服务端 PDF 渲染未接入，不再写一条「生成中」的假记录
-  toast.warn('PDF 导出需服务端报表服务支持，当前版本请使用 CSV')
+/** PDF：服务端 OpenPDF 渲染（数据集为前端已聚合的 previewHeaders/previewRows），留痕在服务端同事务完成 */
+async function exportPdf() {
+  if (!startDate.value || !endDate.value) {
+    toast.warn('请选择完整的时间范围后再导出')
+    return
+  }
+  if (startDate.value > endDate.value) {
+    toast.warn('开始日期不能晚于结束日期')
+    return
+  }
+  if (previewRows.value.length === 0) {
+    toast.warn('当前筛选条件下暂无可导出数据')
+    return
+  }
+  const label = activeInfo.value.name
+  const fileName = `监管报表_${label}_${endDate.value.replace(/-/g, '')}.pdf`
+  try {
+    const blob = await exportReportPdf({
+      title: `监管报表 · ${label}`,
+      subtitle: `${district.value} · ${startDate.value} 至 ${endDate.value}`,
+      headers: previewHeaders.value,
+      rows: previewRows.value,
+      filename: fileName,
+    })
+    saveBlob(fileName, blob)
+  } catch (error) {
+    toast.warn(`PDF 导出失败：${(error as Error).message}`)
+    return
+  }
+  // 导出留痕：渲染与登记在服务端同事务完成，这里刷新列表展示真实记录
+  try {
+    await reloadData(['exportRecords'])
+    toast.info(`${label}已导出为 PDF 文件，共 ${previewRows.value.length} 条记录`)
+  } catch {
+    toast.info(`${label}已导出为 PDF 文件，共 ${previewRows.value.length} 条记录`)
+  }
 }
 </script>
 
@@ -236,7 +269,7 @@ function exportPdf() {
     <PageHeader
       eyebrow="SUPERVISION REPORT"
       title="监管报表导出"
-      description="按报表类型、时间范围与辖区组合生成监管报表 · 支持 CSV 下载与 PDF 任务提交"
+      description="按报表类型、时间范围与辖区组合生成监管报表 · 支持 CSV 与 PDF 导出"
     >
       <template #actions>
         <button class="btn" type="button" @click="exportPdf">导出 PDF</button>

@@ -68,6 +68,17 @@ class PermissionCatalogTest {
     }
 
     @Test
+    void pdfExportRequiresReportOrSupReport() {
+        assertTrue(catalog.required("POST", "/api/v1/system/export-pdf").orElseThrow()
+                .contains(Permissions.REPORT));
+        assertTrue(catalog.required("POST", "/api/v1/system/export-pdf").orElseThrow()
+                .contains(Permissions.SUP_REPORT));
+        // 其它模块账号不得导出 PDF
+        assertFalse(catalog.required("POST", "/api/v1/system/export-pdf").orElseThrow()
+                .contains(Permissions.FILES));
+    }
+
+    @Test
     void appDevicesAndEnvReadingsAreReadOnly() {
         assertTrue(catalog.required("GET", "/api/v1/iot/devices").orElseThrow()
                 .contains(Permissions.APP_DEVICE));
@@ -153,6 +164,20 @@ class PermissionCatalogTest {
                 .contains(Permissions.SUP_PESTICIDE));
         assertTrue(catalog.required("GET", "/api/v1/system/export-records").orElseThrow()
                 .contains(Permissions.REPORT));
+    }
+
+    @Test
+    void messagesReadableByAnyLoginButCreateStillRequiresAlarm() {
+        Optional<Set<String>> get = catalog.required("GET", "/api/v1/message/messages");
+        assertTrue(get.isPresent());
+        assertTrue(get.orElseThrow().isEmpty(), "GET 消息应为登录即可");
+        Optional<Set<String>> patch = catalog.required("PATCH", "/api/v1/message/messages");
+        assertTrue(patch.isPresent());
+        assertTrue(patch.orElseThrow().isEmpty(), "PATCH 已读应为登录即可");
+        Optional<Set<String>> post = catalog.required("POST", "/api/v1/message/messages");
+        assertTrue(post.isPresent());
+        assertFalse(post.orElseThrow().isEmpty(), "POST 建消息仍需模块权限");
+        assertTrue(post.orElseThrow().contains(Permissions.ALARM));
     }
 
     @Test

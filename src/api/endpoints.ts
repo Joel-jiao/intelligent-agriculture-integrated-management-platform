@@ -3,7 +3,7 @@
  *
  * 统一以真实后端风格地址声明，接入后端时按实际接口调整本文件即可，页面无需改动。
  */
-import { apiDelete, apiGet, apiPatch, apiPost, apiPut, fetchBlob } from './http'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, fetchBlob, postBlob } from './http'
 import { callApi } from './client'
 import { normalizeRow, normalizeRows } from './adapters'
 import {
@@ -205,6 +205,37 @@ export const deleteWorkOrderPhoto = (id: string) =>
 /** 照片内容（图片 inline；fetch + Bearer 返回 Blob） */
 export const workOrderPhotoBlob = (id: string) =>
   fetchBlob(`/farm/work-order-photos/${encodeURIComponent(id)}/content`)
+
+export interface ReportPdfPayload {
+  /** 报表标题（页眉主标题） */
+  title: string
+  /** 副标题（筛选范围等） */
+  subtitle?: string
+  headers: string[]
+  /** 页面聚合行（单元格允许 number，服务端按文本渲染） */
+  rows: (string | number)[][]
+  filename?: string
+}
+
+/**
+ * PDF 报表导出（C6）：前端传已聚合的表头/行，服务端 OpenPDF 渲染并登记导出记录，
+ * 返回 PDF Blob（application/pdf）。行数上限 2000，超出由服务端 400。
+ */
+export const exportReportPdf = (payload: ReportPdfPayload) =>
+  postBlob('/system/export-pdf', payload)
+
+/** 通用 Blob 保存（复用 <a download> 模式；返回真实文件名） */
+export function saveBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
 
 export const fetchDevices = () =>
   fetchAllPages<Device>((query) =>
@@ -783,7 +814,7 @@ export const updateSystemSettings = (payload: Partial<SystemSettings>) =>
 export const updateScreenConfig = (payload: Record<string, unknown>) =>
   apiPatch<ScreenConfig>('/system/screen-config', payload)
 
-/** 登记一次导出（操作人、时间由服务端补齐） */
+/** 登记一次导出（status / 操作人、时间由服务端补齐，status 列有 CHECK 约束） */
 export const createExportRecord = (payload: {
   name: string
   format: string
@@ -791,7 +822,7 @@ export const createExportRecord = (payload: {
   time?: string
   operator?: string
   status?: string
-}) => apiPost<unknown>('/system/export-records', payload)
+}) => apiPost<{ status?: string }>('/system/export-records', payload)
 
 /** 上传文件（multipart 字段 file）：真正落盘 + 落库，返回元数据 */
 export const uploadFile = (file: File) =>

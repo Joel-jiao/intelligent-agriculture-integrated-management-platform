@@ -73,7 +73,11 @@ public class PermissionCatalog {
             // 告警规则仅告警模块可见：更长前缀优先，避免落入上面的农户只读规则
             new Rule("GET", "/api/v1/alarm/rules", Set.of(ALARM)),
             new Rule("*", "/api/v1/alarm/rules", Set.of(ALARM)),
-            new Rule("*", "/api/v1/message", Set.of(ALARM, APP_HOME, APP_MINE)),
+            // 站内消息是个人数据：读 / 标已读登录即可（行级过滤在 MessageController），
+            // 建 / 删仍限告警模块，避免任何登录用户往全局消息池里写
+            new Rule("GET", "/api/v1/message", AUTH_ONLY),
+            new Rule("PATCH", "/api/v1/message", AUTH_ONLY),
+            new Rule("*", "/api/v1/message", Set.of(ALARM)),
 
             // 监管
             new Rule("*", "/api/v1/supervise", Set.of(SUP_WARNING)),
@@ -97,6 +101,8 @@ public class PermissionCatalog {
             new Rule("*", "/api/v1/system/open-apis", Set.of(OPENAPI)),
             new Rule("*", "/api/v1/system/files", Set.of(FILES)),
             new Rule("*", "/api/v1/system/export-records", Set.of(REPORT, SUP_REPORT)),
+            // PDF 报表导出（C6）：消费方为综合报表（REPORT）与监管报表（SUP_REPORT）两页
+            new Rule("POST", "/api/v1/system/export-pdf", Set.of(REPORT, SUP_REPORT)),
             // 大屏配置属于大屏模块，不能落入 /system 的 USERS 兜底规则
             new Rule("*", "/api/v1/system/screen-config", Set.of(SCREEN)),
             new Rule("*", "/api/v1/system", Set.of(USERS)));

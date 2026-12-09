@@ -357,7 +357,7 @@ async function changePassword() {
               </button>
             </div>
             <div class="notice" style="margin-top: 14px">
-              <span>异地登录提醒等服务端暂未提供对应字段，暂未开放。</span>
+              <span>异地登录会通过站内消息提醒（按登录 IP 与上次成功登录比对判定）；短信通道仍未接入。</span>
             </div>
           </template>
 

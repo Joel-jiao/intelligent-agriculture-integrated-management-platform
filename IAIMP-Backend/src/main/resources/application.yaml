@@ -42,6 +42,10 @@ app:
     ttl-ms: ${AUTH_TTL_MS:43200000}
     # true = 使用默认/过短密钥时直接拒绝启动（生产建议开启）
     enforce-secret: ${AUTH_ENFORCE_SECRET:false}
+    # 异地登录提醒：登录 IP 与上次成功登录不同时写一条定向站内消息。
+    # 独立事务写入，失败不影响登录；只比 IP，XFF 可伪造 / NAT 会误报，仅作提醒。
+    login-alert:
+      enabled: ${AUTH_LOGIN_ALERT_ENABLED:true}
   cors:
     # 前端开发地址（Vite 默认 5173），生产请显式收紧
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}

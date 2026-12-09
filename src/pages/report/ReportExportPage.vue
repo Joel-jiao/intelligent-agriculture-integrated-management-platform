@@ -6,7 +6,7 @@ import LineChart from '@/components/ui/LineChart.vue'
 import BarChart from '@/components/ui/BarChart.vue'
 import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/composables/useAuth'
-import { createExportRecord } from '@/api/endpoints'
+import { createExportRecord, exportReportPdf, saveBlob } from '@/api/endpoints'
 import { batches, park, plots, waterElectric, workOrders, exportRecords as recordsSeed, cloneRows } from '@/api/store'
 import { buildCsv, downloadText, formatNumber, monthOffset, nowDateTime } from '@/utils/format'
 import StatusTag from "@/components/ui/StatusTag.vue";
@@ -29,7 +29,8 @@ interface ExportRecord {
   time: string
   rows: number
   operator: string
-  status: '成功' | '生成中'
+  /** 服务端 CHECK 枚举：待处理 / 进行中 / 已完成 / 失败（导出成功即「已完成」） */
+  status: '已完成' | '待处理' | '进行中' | '失败' | '成功' | '生成中'
 }
 
 interface WorkMonthRow {
@@ -275,10 +276,12 @@ function resetFilters() {
  * 真实导出。
  *
  * 之前 Excel 导出是把 CSV 内容存成 .xls（Excel 打开会报"格式与扩展名不符"），
- * PDF 则是写一条「生成中」的假记录后什么都不做。现在：
+ * PDF 只是弹「需服务端报表服务」提示。现在：
  *  - Excel：用 SheetJS 生成真正的 .xlsx；
  *  - CSV：保持原样（带 BOM，Excel 中文不乱码）；
- *  - 每次导出都把记录落库（/report/exports），刷新后仍在。
+ *  - PDF：服务端 OpenPDF 渲染（exportReportPdf），登记在服务端完成；
+ *  - Excel / CSV 每次导出把登记行落库（POST /system/export-records，
+ *    status / operator / time 由服务端补齐），刷新后仍在。
  */
 async function exportFile(format: 'Excel' | 'CSV') {
   if (previewRows.value.length === 0) {
@@ -310,26 +313,54 @@ async function exportFile(format: 'Excel' | 'CSV') {
 }
 
 async function saveExportRecord(name: string, format: 'Excel' | 'CSV', rows: number) {
-  const record: Omit<ExportRecord, 'id'> = {
+  // status / operator / time 由服务端补齐（status 列有 CHECK 约束，前端传值会被 400）
+  const record: Omit<ExportRecord, 'id' | 'status'> = {
     name,
     format,
     rows,
     time: nowDateTime(),
     operator: operatorName.value,
-    status: '成功',
   }
   try {
     await createExportRecord(record)
     recordSeq += 1
-    records.value.unshift({ id: recordSeq, ...record })
+    records.value.unshift({ id: recordSeq, ...record, status: '已完成' })
   } catch (error) {
     toast.error(`导出记录登记失败：${(error as Error).message}`)
   }
 }
 
-function exportPdf() {
-  // PDF 需要服务端渲染（批次 C 的报表服务），前端不做伪实现
-  toast.warn('PDF 导出需服务端报表服务支持，当前版本请使用 Excel / CSV')
+/** PDF：服务端 OpenPDF 渲染（数据集为前端已聚合的 previewHeaders/previewRows），留痕在服务端同事务完成 */
+async function exportPdf() {
+  if (previewRows.value.length === 0) {
+    toast.warn('当前筛选条件下暂无可导出数据')
+    return
+  }
+  const filename = `${activeLabel.value}_${applied.start}_${applied.end}.pdf`
+  try {
+    const blob = await exportReportPdf({
+      title: activeLabel.value,
+      subtitle: `${applied.start} 至 ${applied.end}`,
+      headers: previewHeaders.value,
+      rows: previewRows.value,
+      filename,
+    })
+    saveBlob(filename, blob)
+  } catch (error) {
+    toast.error(`PDF 导出失败：${(error as Error).message}`)
+    return
+  }
+  recordSeq += 1
+  records.value.unshift({
+    id: recordSeq,
+    name: filename,
+    format: 'PDF',
+    rows: previewRows.value.length,
+    time: nowDateTime(),
+    operator: operatorName.value,
+    status: '已完成',
+  })
+  toast.success(`${activeLabel.value}已导出为 PDF 文件，共 ${previewRows.value.length} 条记录`)
 }
 </script>
 
