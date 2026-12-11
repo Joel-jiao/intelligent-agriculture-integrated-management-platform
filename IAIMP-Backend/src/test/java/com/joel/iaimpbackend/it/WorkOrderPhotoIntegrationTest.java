@@ -2,10 +2,9 @@ package com.joel.iaimpbackend.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -31,10 +30,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
 
-    @Autowired
-    private JdbcTemplate jdbc;
-
     private final List<Long> workOrderIds = new ArrayList<>();
+
+    private String originalWangqScope;
+
+    @BeforeEach
+    void pinFarmerPlotScope() {
+        // 用例显式设定 wangq 的 plotScope 为夹具 P-01，不再依赖种子值
+        originalWangqScope = plotScopeOf("wangq");
+        setPlotScope("wangq", "P-01");
+    }
 
     @AfterEach
     void cleanupTestData() {
@@ -44,6 +49,7 @@ class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
             jdbc.update("DELETE FROM workOrders WHERE id = ?", id);
         }
         workOrderIds.clear();
+        setPlotScope("wangq", originalWangqScope);
     }
 
     @Test

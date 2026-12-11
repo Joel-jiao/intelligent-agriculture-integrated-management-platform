@@ -2,9 +2,7 @@ package com.joel.iaimpbackend.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,9 +20,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 设备所属地块不在本人 plotScope 内 403、非法 action 400。
  */
 class FarmerSelfServiceTest extends AbstractIntegrationTest {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Test
     void farmerPlotSubmitForcesServerFieldsAndBlocksCrossUserEdit() throws Exception {
@@ -98,7 +93,8 @@ class FarmerSelfServiceTest extends AbstractIntegrationTest {
                 "IT-DEV-99", "集成测试灌溉阀", "灌溉", plotId, "在线", "MQTT", 3.5);
         Long deviceId = jdbc.queryForObject("SELECT `id` FROM `devices` WHERE `no` = ?", Long.class, "IT-DEV-99");
 
-        jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", "IT-SCOPE-03", "cheng");
+        String originalScope = plotScopeOf("cheng");
+        setPlotScope("cheng", "IT-SCOPE-03");
         try {
             // 本人范围内：200 且 operator / result 由服务端决定
             mockMvc.perform(withToken(post("/api/v1/farmer/device-controls")
@@ -132,7 +128,11 @@ class FarmerSelfServiceTest extends AbstractIntegrationTest {
                             .content("{\"deviceId\":" + deviceId + ",\"action\":\"启动\"}"))
                     .andExpect(status().isUnauthorized());
         } finally {
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", "P-03", "cheng");
+            setPlotScope("cheng", originalScope);
+            // 清理自建数据：日志 → 设备 → 地块（deviceControlLogs.deviceId 外键 RESTRICT）
+            jdbc.update("DELETE FROM `deviceControlLogs` WHERE `deviceId` = ?", deviceId);
+            jdbc.update("DELETE FROM `devices` WHERE `no` = ?", "IT-DEV-99");
+            jdbc.update("DELETE FROM `plots` WHERE `code` = ?", "IT-SCOPE-03");
         }
     }
 

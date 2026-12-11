@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
@@ -57,6 +59,10 @@ abstract class AbstractIntegrationTest {
 
     @Autowired
     protected ObjectMapper objectMapper;
+
+    /** 各 IT 子类共用：直接读写测试库（夹具准备、清理与状态断言） */
+    @Autowired
+    protected JdbcTemplate jdbc;
 
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
@@ -116,5 +122,23 @@ abstract class AbstractIntegrationTest {
 
     protected JsonNode json(MvcResult result) throws Exception {
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    /** 读取账号当前 plotScope：用于「记录原值 → 临时修改 → finally 还原」，避免硬编码还原值。 */
+    protected String plotScopeOf(String account) {
+        try {
+            return jdbc.queryForObject(
+                    "SELECT `plotScope` FROM `users` WHERE `account` = ?", String.class, account);
+        } catch (EmptyResultDataAccessException ex) {
+            throw new IllegalStateException("测试账号不存在：" + account, ex);
+        }
+    }
+
+    /** 覆盖账号的 plotScope；务必在 finally 里还原为 {@link #plotScopeOf} 记录的原值。 */
+    protected void setPlotScope(String account, String scope) {
+        int rows = jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", scope, account);
+        if (rows == 0) {
+            throw new IllegalStateException("测试账号不存在：" + account);
+        }
     }
 }

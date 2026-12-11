@@ -5,7 +5,6 @@ import com.joel.iaimpbackend.support.AlarmEngine;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
@@ -21,9 +20,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 告警引擎：阈值命中生成告警 + 站内消息、冷却期去重、停用/陈旧读数不触发，以及规则接口的鉴权与校验。
  */
 class AlarmEngineIntegrationTest extends AbstractIntegrationTest {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Autowired
     private AlarmEngine engine;

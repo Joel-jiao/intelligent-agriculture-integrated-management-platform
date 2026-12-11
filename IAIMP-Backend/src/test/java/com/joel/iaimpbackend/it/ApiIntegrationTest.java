@@ -2,9 +2,7 @@ package com.joel.iaimpbackend.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
@@ -25,9 +23,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 主链路集成测试：登录 → 权限 → CRUD → 分页 → 乐观锁 → 召回级联 → 赋码两道闸 → 外键约束。
  */
 class ApiIntegrationTest extends AbstractIntegrationTest {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Test
     void screenConfigDefaultsAndUpserts() throws Exception {

@@ -7,7 +7,6 @@ import com.joel.iaimpbackend.support.EnvStreamHub;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
@@ -25,9 +24,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 实时环境采集：MQTT 报文入库（按 devices.topic 匹配）、异常报文丢弃、HTTP 校验、SSE 鉴权。
  */
 class EnvIngestIntegrationTest extends AbstractIntegrationTest {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Autowired
     private EnvIngestService ingestService;

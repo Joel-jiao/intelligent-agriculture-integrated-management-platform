@@ -4,11 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.joel.iaimpbackend.entity.DeviceCommand;
 import com.joel.iaimpbackend.support.DeviceCommandDispatcher;
 import com.joel.iaimpbackend.support.DeviceCommandService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.ArrayList;
@@ -31,13 +32,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
-    private JdbcTemplate jdbc;
-
-    @Autowired
     private DeviceCommandService service;
 
     @MockBean
     private DeviceCommandDispatcher dispatcher;
+
+    private String originalWangqScope;
+
+    @BeforeEach
+    void pinFarmerPlotScope() {
+        // 用例显式设定 wangq 的 plotScope 为夹具 P-01，不再依赖种子值
+        originalWangqScope = plotScopeOf("wangq");
+        setPlotScope("wangq", "P-01");
+    }
+
+    @AfterEach
+    void restoreFarmerPlotScope() {
+        setPlotScope("wangq", originalWangqScope);
+    }
 
     @Test
     void commandLifecycleDispatchesAcksAndTimesOut() throws Exception {
@@ -113,7 +125,7 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
         List<Long> plotIds = new ArrayList<>();
         List<Long> deviceIds = new ArrayList<>();
         try {
-            // wangq 的 plotScope 固定为 P-01：复用测试库夹具地块（只读，不加入待删列表）
+            // wangq 的 plotScope 已由 @BeforeEach 设定为夹具 P-01：复用夹具地块（只读，不加入待删列表）
             long ownPlot = plotIdByCode("P-01");
             long ownDevice = insertDevice("DEV-FARM-01", "农户灌溉泵", "灌溉", ownPlot, "在线");
             deviceIds.add(ownDevice);

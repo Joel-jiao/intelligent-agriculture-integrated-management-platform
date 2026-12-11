@@ -2,9 +2,8 @@ package com.joel.iaimpbackend.it;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
+
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.charset.StandardCharsets;
@@ -24,9 +23,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * export-records 的 status 由服务端补齐（存量 '成功' 不再违反 CHECK）。
  */
 class ExportPdfIntegrationTest extends AbstractIntegrationTest {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     private final List<Long> recordIds = new java.util.ArrayList<>();
 

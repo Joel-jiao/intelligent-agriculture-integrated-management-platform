@@ -2,9 +2,7 @@ package com.joel.iaimpbackend.it;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.HashSet;
@@ -26,19 +24,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class DataScopeListTest extends AbstractIntegrationTest {
 
-    @Autowired
-    private JdbcTemplate jdbc;
-
     @Test
     void farmerSeesOnlyOwnPlotScopeAcrossListsAndWrites() throws Exception {
         String wangq = login("app", "wangq");
         String cheng = login("app", "cheng");
         String admin = login("admin", "admin");
 
-        String wangqScope = jdbc.queryForObject(
-                "SELECT `plotScope` FROM `users` WHERE `account` = ?", String.class, "wangq");
-        String chengScope = jdbc.queryForObject(
-                "SELECT `plotScope` FROM `users` WHERE `account` = ?", String.class, "cheng");
+        String wangqScope = plotScopeOf("wangq");
+        String chengScope = plotScopeOf("cheng");
 
         cleanFixtures();
         long plotA;
@@ -61,8 +54,8 @@ class DataScopeListTest extends AbstractIntegrationTest {
             long execA = insertExecution(woA);
             insertExecution(woB);
 
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", "IT-SCOPE-A", "wangq");
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", "IT-SCOPE-B", "cheng");
+            setPlotScope("wangq", "IT-SCOPE-A");
+            setPlotScope("cheng", "IT-SCOPE-B");
 
             // 列表：wangq 仅 A，cheng 仅 B，admin 全部
             assertThat(ids(records("/api/v1/farm/plots", wangq))).containsExactly(plotA);
@@ -119,7 +112,7 @@ class DataScopeListTest extends AbstractIntegrationTest {
                     .andExpect(status().isForbidden());
 
             // 空范围 → 空分页，不退化为全量
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", "无", "wangq");
+            setPlotScope("wangq", "无");
             MvcResult empty = mockMvc.perform(withToken(get("/api/v1/farm/plots")
                             .param("page", "1").param("size", "10"), wangq))
                     .andExpect(status().isOk())
@@ -127,8 +120,8 @@ class DataScopeListTest extends AbstractIntegrationTest {
             assertThat(json(empty).path("data").path("total").asLong()).isZero();
             assertThat(json(empty).path("data").path("records").size()).isZero();
         } finally {
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", wangqScope, "wangq");
-            jdbc.update("UPDATE `users` SET `plotScope` = ? WHERE `account` = ?", chengScope, "cheng");
+            setPlotScope("wangq", wangqScope);
+            setPlotScope("cheng", chengScope);
             cleanFixtures();
         }
     }
