@@ -57,7 +57,8 @@ public class AuthInterceptor implements HandlerInterceptor {
             Map.entry("POST", "/api/v1/auth/register"),
             Map.entry("GET", "/api/v1/park/overview"),
             Map.entry("GET", "/api/v1/system/info"),
-            Map.entry("GET", "/api/v1/trace/codes/*"));
+            Map.entry("GET", "/api/v1/trace/codes/*"),
+            Map.entry("GET", "/api/v1/trace/public/batches/*"));
 
     private final JwtService jwtService;
     private final PermissionCatalog permissionCatalog;

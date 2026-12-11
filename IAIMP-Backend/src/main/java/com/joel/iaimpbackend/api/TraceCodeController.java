@@ -128,8 +128,8 @@ public class TraceCodeController {
         return ApiResult.ok(created);
     }
 
-    /** 取客户端 IP：nginx 透传的 XFF 首段优先，其次 X-Real-IP，最后直连地址 */
-    private static String resolveIp(HttpServletRequest request) {
+    /** 取客户端 IP：nginx 透传的 XFF 首段优先，其次 X-Real-IP，最后直连地址（公开查询接口共用） */
+    static String resolveIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
             return forwarded.split(",")[0].trim();

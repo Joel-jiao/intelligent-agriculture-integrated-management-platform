@@ -457,6 +457,12 @@ export interface TraceCodeResult {
   timeline: TraceTimelineItem[]
 }
 
+/** 批次号公开查询结果（GET /trace/public/batches/{batchNo} → data） */
+export interface TraceBatchResult {
+  batch: TraceBatchView | null
+  timeline: TraceTimelineItem[]
+}
+
 export interface TraceTimelineItem {
   id: string
   /** 所属批次（trace/timeline.batchId） */

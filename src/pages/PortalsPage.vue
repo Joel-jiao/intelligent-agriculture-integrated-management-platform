@@ -43,6 +43,7 @@ const entries: PortalEntry[] = [
     name: '溯源 H5',
     role: '普通消费者',
     desc: '微信扫描产品溯源码直接访问，无需登录即可查看产地、农事记录与检测报告',
+    path: '/trace/h5',
     modules: ['产地信息', '生长过程', '检测报告', '批次档案'],
   },
   {

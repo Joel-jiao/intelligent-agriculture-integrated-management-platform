@@ -79,6 +79,7 @@ import type {
   SysInfo,
   SysUser,
   TraceBatch,
+  TraceBatchResult,
   TraceCode,
   TraceCodeResult,
   TraceTimelineItem,
@@ -595,6 +596,10 @@ export const generateTraceCodes = (batchId: string | number, quantity: number) =
 /** 扫码入口（公开）：按单品码取详情 + 时间线，并累加扫码次数 */
 export const fetchTraceByCode = (code: string) =>
   apiGet<TraceCodeResult>(`/trace/codes/${encodeURIComponent(code)}`)
+
+/** 批次号查询（公开）：按批次号取批次档案 + 时间线；未命中由后端返回 404 */
+export const fetchTraceBatchByNo = (batchNo: string) =>
+  apiGet<TraceBatchResult>(`/trace/public/batches/${encodeURIComponent(batchNo)}`)
 
 /* ---------------- 控制域写操作 ---------------- */
 

@@ -63,6 +63,18 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/trace/h5',
+    name: 'trace-query',
+    component: () => import('@/pages/trace/TraceQueryPage.vue'),
+    meta: { title: '农产品溯源查询' },
+  },
+  {
+    path: '/trace/h5/batch/:batchNo',
+    name: 'trace-batch-h5',
+    component: () => import('@/pages/trace/TraceBatchH5Page.vue'),
+    meta: { title: '批次溯源档案' },
+  },
+  {
     path: '/trace/h5/:code',
     name: 'trace-h5',
     component: () => import('@/pages/trace/TraceH5Page.vue'),
