@@ -113,9 +113,8 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
         List<Long> plotIds = new ArrayList<>();
         List<Long> deviceIds = new ArrayList<>();
         try {
-            // wangq 的 plotScope 固定为 P-01
-            long ownPlot = insertPlot("P-01", "农户命令测试地块", "正常");
-            plotIds.add(ownPlot);
+            // wangq 的 plotScope 固定为 P-01：复用测试库夹具地块（只读，不加入待删列表）
+            long ownPlot = plotIdByCode("P-01");
             long ownDevice = insertDevice("DEV-FARM-01", "农户灌溉泵", "灌溉", ownPlot, "在线");
             deviceIds.add(ownDevice);
 
@@ -129,8 +128,7 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
                     .andExpect(jsonPath("$.data.total").value(1));
 
             // 范围外设备：admin 可下发，但 wangq 创建 → 403，列表与详情也不可见
-            long otherPlot = insertPlot("P-02", "范围外命令地块", "正常");
-            plotIds.add(otherPlot);
+            long otherPlot = plotIdByCode("P-02");
             long otherDevice = insertDevice("DEV-FARM-02", "范围外灌溉泵", "灌溉", otherPlot, "在线");
             deviceIds.add(otherDevice);
             JsonNode other = createCommand(admin, "/api/v1/control/device-commands", otherDevice, "停止", 200);
@@ -149,6 +147,11 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
             deleteByIds("devices", "id", deviceIds);
             deleteByIds("plots", "id", plotIds);
         }
+    }
+
+    /** 读取测试库共享夹具地块（见 {@link IntegrationTestDatabase}），只读复用，不得删除。 */
+    private long plotIdByCode(String code) {
+        return jdbc.queryForObject("SELECT id FROM plots WHERE code = ?", Long.class, code);
     }
 
     private long insertPlot(String code, String name, String status) {

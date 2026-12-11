@@ -44,15 +44,13 @@ class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
             jdbc.update("DELETE FROM workOrders WHERE id = ?", id);
         }
         workOrderIds.clear();
-        // 清理用例自建的地块（wangq 的 plotScope 按 code 匹配 P-01/P-02）
-        jdbc.update("DELETE FROM plots WHERE code IN ('P-01', 'P-02') AND name = '照片测试地块'");
     }
 
     @Test
     void farmerUploadsAndAdminSeesSamePhoto() throws Exception {
         String farmer = login("app", "wangq");
         String admin = login("admin", "admin");
-        long workOrderId = insertWorkOrder("IT-WOP-01", insertPlot("P-01"));
+        long workOrderId = insertWorkOrder("IT-WOP-01", plotIdByCode("P-01"));
         byte[] payload = "photo-content-拍照内容".getBytes(StandardCharsets.UTF_8);
 
         JsonNode photo = uploadPhoto(farmer, workOrderId, "field.jpg", "image/jpeg", payload, 200);
@@ -100,8 +98,8 @@ class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
     @Test
     void uploadRejectsOutOfScopeNonImageAndAnonymous() throws Exception {
         String farmer = login("app", "wangq");
-        long ownOrderId = insertWorkOrder("IT-WOP-02", insertPlot("P-01"));
-        long otherOrderId = insertWorkOrder("IT-WOP-03", insertPlot("P-02"));
+        long ownOrderId = insertWorkOrder("IT-WOP-02", plotIdByCode("P-01"));
+        long otherOrderId = insertWorkOrder("IT-WOP-03", plotIdByCode("P-02"));
 
         // 范围外工单（P-02 不在 wangq 的 plotScope）→ 403
         uploadPhoto(farmer, otherOrderId, "out.jpg", "image/jpeg", "x".getBytes(StandardCharsets.UTF_8), 403);
@@ -120,7 +118,7 @@ class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
     void acceptanceRequiresAtLeastOnePhoto() throws Exception {
         String farmer = login("app", "wangq");
         String admin = login("admin", "admin");
-        long workOrderId = insertWorkOrder("IT-WOP-04", insertPlot("P-01"));
+        long workOrderId = insertWorkOrder("IT-WOP-04", plotIdByCode("P-01"));
         jdbc.update("UPDATE workOrders SET status = '进行中' WHERE id = ?", workOrderId);
 
         // 无照片 → 400
@@ -161,10 +159,8 @@ class WorkOrderPhotoIntegrationTest extends AbstractIntegrationTest {
         return objectMapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
     }
 
-    private long insertPlot(String code) {
-        jdbc.update("INSERT INTO `plots` (`code`,`name`,`crop`,`variety`,`area`,`greenhouse`,`stage`,"
-                        + "`soil`,`manager`,`status`,`color`) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                code, "照片测试地块", "番茄", "粉果", 1.0, "1号温室", "苗期", "壤土", "王强", "正常", "#22c55e");
+    /** 读取测试库共享夹具地块（见 {@link IntegrationTestDatabase}），只读复用，不得删除。 */
+    private long plotIdByCode(String code) {
         return jdbc.queryForObject("SELECT id FROM plots WHERE code = ?", Long.class, code);
     }
 

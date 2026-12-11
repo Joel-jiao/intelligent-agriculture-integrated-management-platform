@@ -37,6 +37,19 @@ final class IntegrationTestDatabase {
             "?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
                     + "&useSSL=false&allowPublicKeyRetrieval=true";
 
+    /**
+     * 测试库共享夹具地块。
+     *
+     * <p>需要「本人在范围内 / 范围外」地块的用例（wangq 的 {@code plotScope} 固定为 {@code P-01}）
+     * 直接复用这两行，不得再自行 INSERT 同名编码，也不得删除；生产建表脚本不得写入。
+     * 预置后发号器会从 {@code P-03} 起发号，接口创建的用例不会再占用 P-01/P-02。
+     */
+    private static final String PLOT_FIXTURES =
+            "INSERT INTO `" + DB_NAME + "`.`plots` (`code`,`name`,`crop`,`variety`,`area`,"
+                    + "`greenhouse`,`stage`,`soil`,`manager`,`status`,`color`) VALUES "
+                    + "('P-01','集成夹具地块一','番茄','粉果',1.50,'1号温室','苗期','壤土','李明','正常','#22c55e'),"
+                    + "('P-02','集成夹具地块二','黄瓜','津优',1.20,'2号温室','苗期','壤土','李明','正常','#22c55e')";
+
     private static final String SERVER_URL = "jdbc:mysql://" + HOST + ":" + PORT + "/" + PARAMS;
     private static final String APP_URL =
             "jdbc:mysql://" + HOST + ":" + PORT + "/" + DB_NAME + PARAMS;
@@ -57,6 +70,9 @@ final class IntegrationTestDatabase {
             ScriptUtils.executeSqlScript(connection,
                     new EncodedResource(new ByteArrayResource(ddl.getBytes(StandardCharsets.UTF_8)),
                             StandardCharsets.UTF_8));
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(PLOT_FIXTURES);
+            }
         } catch (SQLException ex) {
             throw new IllegalStateException("初始化集成测试库失败（请确认本机 MySQL 8 已启动）：" + ex.getMessage(), ex);
         }
