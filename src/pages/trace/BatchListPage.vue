@@ -143,6 +143,7 @@ async function createBatch() {
     weight: Math.round(Number(form.weight)),
     weightUnit: 'kg',
     grade: form.grade,
+    status: '待赋码',
     operator: '',
   }
   let saved: TraceBatch

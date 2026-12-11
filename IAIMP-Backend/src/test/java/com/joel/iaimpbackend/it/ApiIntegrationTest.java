@@ -773,6 +773,36 @@ class ApiIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void batchCreateFillsMissingStatusAndKeepsExplicitOne() throws Exception {
+        String token = login("admin", "admin");
+        long plotId = createPlot(token, "批次缺省状态地块").path("id").asLong();
+
+        // 不传 status / warehouseStatus：服务端补「待赋码 / 待入库」，不再因缺列报 1364
+        MvcResult created = mockMvc.perform(withToken(post("/api/v1/trace/batches")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plotId\":" + plotId + ",\"crop\":\"番茄\",\"variety\":\"粉果\","
+                                + "\"grade\":\"一级\",\"weight\":12}"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("待赋码"))
+                .andExpect(jsonPath("$.data.warehouseStatus").value("待入库"))
+                .andReturn();
+        long defaultId = json(created).path("data").path("id").asLong();
+
+        // 显式传入的状态不被兜底覆盖
+        MvcResult explicit = mockMvc.perform(withToken(post("/api/v1/trace/batches")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plotId\":" + plotId + ",\"crop\":\"番茄\",\"variety\":\"粉果\","
+                                + "\"grade\":\"一级\",\"status\":\"已赋码\",\"warehouseStatus\":\"已入库\"}"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("已赋码"))
+                .andExpect(jsonPath("$.data.warehouseStatus").value("已入库"))
+                .andReturn();
+        long explicitId = json(explicit).path("data").path("id").asLong();
+
+        jdbc.update("DELETE FROM `batches` WHERE `id` IN (?, ?)", defaultId, explicitId);
+    }
+
+    @Test
     void mePatchAcceptsNotifyFlagsAndDropsPrivilegeFields() throws Exception {
         String token = login("admin", "admin");
         try {

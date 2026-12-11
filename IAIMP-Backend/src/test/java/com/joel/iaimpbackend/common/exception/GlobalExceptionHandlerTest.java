@@ -106,6 +106,22 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void missingDefaultValueReturnsMissingFieldMessage() {
+        // MySQL 1364：NOT NULL 且无默认值的列没有出现在 INSERT 语句里（前端漏传必填字段）
+        DataIntegrityViolationException exception = new DataIntegrityViolationException(
+                "could not execute statement",
+                new SQLException("Field 'status' doesn't have a default value", "HY000", 1364));
+        ResponseEntity<ApiResult<Void>> response = handler.handleIntegrity(exception);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiResult<Void> body = response.getBody();
+        assertNotNull(body);
+        assertEquals(400, body.getCode());
+        assertEquals("缺少必填字段，请补全后重试", body.getMessage());
+        assertFalse(body.getMessage().contains("status"));
+    }
+
+    @Test
     void duplicateKeyReturns409() {
         ResponseEntity<ApiResult<Void>> response = handler.handleDuplicate(
                 new DuplicateKeyException("Duplicate entry 'WO-1' for key 'uk_wo_no'"));

@@ -112,7 +112,9 @@ public class GlobalExceptionHandler {
         String message = "数据不完整或违反约束";
         if (raw != null && raw.contains("Duplicate entry")) {
             return handleDuplicate(new DuplicateKeyException(raw, ex));
-        } else if (raw != null && raw.contains("cannot be null")) {
+        } else if (raw != null && (raw.contains("cannot be null")
+                || raw.contains("doesn't have a default value"))) {
+            // 1048 = 显式 NULL；1364 = 列无默认值且未出现在 INSERT 里（如漏传 NOT NULL 字段）
             message = "缺少必填字段，请补全后重试";
         } else if (raw != null && raw.contains("foreign key")) {
             message = "存在关联数据，无法执行该操作";

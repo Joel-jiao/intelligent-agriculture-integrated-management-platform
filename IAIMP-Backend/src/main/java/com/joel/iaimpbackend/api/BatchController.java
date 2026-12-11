@@ -35,6 +35,15 @@ public class BatchController extends BaseCrudController<Batch> {
     @Operation(summary = "新增批次")
     public ApiResult<Batch> create(@RequestBody Batch batch) {
         batch.setBatchNo(generator.next("batches.batchNo", "batches", "batchNo", "TB-", 2, false));
+        // status 是 NOT NULL 且库内无默认值：MyBatis-Plus 会把 null 列整列省略，
+        // 严格模式下直接报 1364（Field 'status' doesn't have a default value），故由服务端补初始值；
+        // warehouseStatus 同样补成建表默认值，保证入参与返回值口径一致。
+        if (batch.getStatus() == null || batch.getStatus().isBlank()) {
+            batch.setStatus("待赋码");
+        }
+        if (batch.getWarehouseStatus() == null || batch.getWarehouseStatus().isBlank()) {
+            batch.setWarehouseStatus("待入库");
+        }
         mapper.insert(batch);
         return ApiResult.ok(batch);
     }
